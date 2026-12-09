@@ -31,6 +31,11 @@ func main() {
 		return
 	}
 	logf("sax-init starting (pid %d)", os.Getpid())
+	if os.Getpid() == 1 && os.Getenv(rootMovedEnv) == "" {
+		if err := moveRootToTmpfs(); err != nil {
+			logf("move root to tmpfs (continuing on initramfs): %v", err)
+		}
+	}
 	if err := setup(); err != nil {
 		logf("setup: %v", err)
 	}
@@ -44,6 +49,7 @@ func main() {
 		{"cgroups", mountCgroups},
 		{"network", setupNetwork},
 		{"docker", startDocker},
+		{"cm", startCM},
 	}
 	for _, st := range steps {
 		if err := st.fn(); err != nil {
