@@ -1,82 +1,197 @@
-# Plan: `sax cm` / `sax cmm`, containers without Docker
+# Roadmap: sax as a Docker / Podman replacement
 
-Goal: build and run Dockerfiles and compose projects **without Docker**, with containerd driven directly from sax:
+**Goal:** people uninstall Docker Desktop or Podman and use sax instead, with no loss. Their scripts, IDEs, CI tools and compose files keep working. On top of that they get things only sax does.
 
 ```
-sax cm build -t app .                 # Dockerfile → image (BuildKit)
+sax cm build -t app .                  # Dockerfile → image (BuildKit)
 sax cm run -d -p 3000:3000 --name api app
-sax cm ps | logs -f api | exec -it api sh | stop | rm | images | pull
-sax cmm up -d --build                 # compose.yaml
-sax cmm ps | logs -f | down -v
-sax -a cm.api                         # a container is a sax session/tab, like net apps
+sax cm ps | logs -f api | exec -it api sh | stop | rm | images | pull | push
+sax cmm up -d --build                  # compose.yaml
+sax -a cm.api                          # a container is a sax session/tab
+DOCKER_HOST=unix://$HOME/.sax/docker.sock docker compose up   # real docker tools keep working
 ```
 
-Built on the microVM spike (`spike/vm`, PR #16) and the research in `docs/research/microvm-sbx.md`.
+**Decisions (2026-12-09):**
+
+| # | Decision | Choice |
+|---|---|---|
+| 1 | Engine | **Our own Go engine on containerd** (+ runc/crun, BuildKit, CNI). Not dockerd, not Podman's stack. |
+| 2 | Docker API | **A Docker-compatible socket is a first-class goal** (phase 3). It's what IDEs, Testcontainers, CI and `docker compose` talk to. |
+| 3 | Platform order | **Mac first** (the sax machine VM already works: `spike/vm`, PR #16). Linux native next. Windows after that. |
+| 4 | License | **Apache-2.0** (`LICENSE` at the repo root). Matches containerd, BuildKit, moby and nerdctl, so we can borrow their code and keep their notices in `NOTICE`. |
+
+**Scope:** developer workstations and CI first. Swarm, Kubernetes orchestration and enterprise production are out of scope for now.
+
+Background: `docs/research/microvm-sbx.md`, plus the spike in `spike/vm` (178 ms boot, virtio-fs, ports, and Docker inside the VM, all proven).
 
 ---
 
-## 1. Architecture
+## 1. Competitive landscape
+
+| Product | Model | Strength | Gap sax targets |
+|---|---|---|---|
+| Docker Desktop / Engine | dockerd on containerd; one Linux VM on Mac/Windows | The standard; the whole ecosystem targets its API | Heavy, paid for larger companies, the Docker VM is a black box, sandboxes are a separate product (sbx) |
+| Podman | Daemonless, rootless, conmon/crun/netavark, machine VM on Mac | Rootless, Quadlet/systemd, Docker API compat | Mac experience lags, compose through a shim |
+| nerdctl / Finch | Docker-style CLI on containerd | Proven containerd mapping | CLI only, no Docker API, little UX |
+| OrbStack | Closed source, very fast Mac VM | Speed, file sharing, `.orb.local` names | Mac only, closed, no agent features |
+| Apple `container` | One VM per container (Virtualization.framework) | Strong isolation, native | No compose, no Docker API, young |
+| Colima / Rancher Desktop | Lima VM wrapping dockerd or containerd | Free Docker Desktop alternative | Wrapper, nothing new |
+
+## 2. What sax offers that they don't
+
+1. **Containers as terminal sessions.** `sax -a cm.api` attaches, splits and scrolls back like any tab. A compose project gets one view, with one tab per service (like `sax net up`).
+2. **vnet networking.** `<svc>.<project>.localhost` through the gateway, `.lan` names, first-match path routes and branch banners, all with no `/etc/hosts` edits and no sudo.
+3. **Agent-native.**
+   - Every action is an MCP tool.
+   - `--isolation vm` runs any container in its own microVM (about 180 ms boot).
+   - Agent sandboxes with sbx-style egress policy and credentials kept on the host.
+4. **One tool** for terminal sessions, dev networking and containers. Today that means tmux, Docker Desktop, Traefik and ngrok together.
+
+## 3. Architecture
 
 ```
-Mac (sax, unsigned)                         container machine (microVM, Linux arm64)
-┌─────────────────────────────────┐         ┌────────────────────────────────────────┐
-│ sax cm / sax cmm (CLI)          │         │ sax-init (PID 1, then OCI hook)        │
-│  ├─ containerd Go client ───────┼──unix──►│  containerd  ── runc                   │
-│  ├─ BuildKit Go client ─────────┼──unix──►│  buildkitd (containerd worker)         │
-│  ├─ compose-go (parse)          │ sockets │  CNI: bridge, portmap, firewall        │
-│  └─ sax daemon: tabs, ports,    │  over   │  iptables-legacy, /etc/hosts per net   │
-│     vnet gateway, MCP           │  vsock  │  data disk: /var/lib/{containerd,      │
-│ sax-machine (signed helper) ────┼─────────┤             buildkit,cm-volumes}       │
-│  owns the VZ VM, forwards ports │ virtio- │  $HOME shared at the same path          │
-│  and sockets                    │   fs    │                                        │
-└─────────────────────────────────┘         └────────────────────────────────────────┘
+front-ends:   sax cm / sax cmm (CLI)   Docker API socket (compat)   MCP tools
+                     └──────────────┬───────────────┘
+                     sax engine  (Go daemon, internal/engine)
+     containers · images · networks+DNS · volumes · logs · health/restart · events · build · compose
+                     │                       │                    │
+                containerd ─ runc/crun    BuildKit             CNI plugins + sax-init OCI hook
+
+Mac (phases 0–4):                                Linux (phase 5):
+┌──────────────────────────┐ vsock ┌────────────────────────┐   engine + containerd run natively,
+│ sax (unsigned): CLI, MCP,│──────►│ sax machine (VZ VM)    │   rootful or rootless
+│ tabs, vnet, docker.sock  │       │ engine + containerd +  │
+│ sax-machine (signed): VM,│virtio-│ BuildKit + CNI         │   Windows (phase 6): the same
+│ port/socket forwarding   │  fs   │ $HOME at the same path │   machine on WSL2 or Hyper-V
+└──────────────────────────┘       └────────────────────────┘
 ```
 
-Decisions (my recommendations; each one changes the plan):
-1. **One long-lived "container machine" VM**, named `default` by default, with `--machine <name>` for more. This is the Podman-machine / Docker Desktop model, not one VM per container. Boot is about 0.5 s, so the first `sax cm` command starts it automatically. The VM is the security boundary between your Mac and the containers.
-2. **containerd and BuildKit run in the VM. sax holds the clients.** The containerd v2 Go client and the BuildKit Go client are compiled into `sax` and talk to the VM's sockets. That's "containerd handling built in", with no dockerd, nerdctl or docker CLI.
-3. **A signed helper, `sax-machine`,** grown from the spike's `saxvm`, owns the VMs. It's the only binary that needs the `com.apple.security.virtualization` entitlement, so `sax` itself (Homebrew `--HEAD`, `go install`) never needs signing. It exposes the guest's containerd and BuildKit sockets as host Unix sockets in `~/.sax/machines/<name>/`, by extending the spike's vsock forwarding from TCP ports to Unix sockets.
-4. **Networking (CNI and DNS) happens in the guest.** `sax-init` doubles as the OCI hook that runc calls when creating a container (the nerdctl approach): set up CNI and write `/etc/hosts`. sax on the Mac never touches network namespaces.
-5. **Paths:** `$HOME` is shared at the same path, so `-v ./data:/data` and build contexts work unchanged. Named volumes and the image store live on the VM's data disk.
-6. **Reuse instead of rewrite** (all Apache-2.0; keep the notices):
-   - **Libraries:** `containerd/containerd/v2/client`, `moby/buildkit/client` with the `dockerfile.v0` frontend (runs inside buildkitd) and its progress UI, `compose-spec/compose-go/v2`, `containerd/go-cni` with the standard CNI plugins.
-   - **Code to borrow:** nerdctl's `pkg/composer`, `pkg/ocihook`, `pkg/portutil`, `pkg/mountutil` and its flag semantics.
+**Key choices:**
 
-Out of scope: Windows/macOS guests, Kubernetes/CRI, Swarm, a Docker API socket. A Docker-compatible socket could come later.
+- **The engine is the product.** It owns the behaviour Docker users expect: networks with DNS, restart policies, health checks, logs, events, volumes, and compose. containerd only gives us containers, snapshots and images. One codebase serves every front-end.
+- **On the Mac, the engine runs inside the VM, next to containerd.** The host `sax` is a thin client: CLI, tabs, vnet gateway, and the forwarded Docker socket. This is the same layout as Linux, where the engine runs directly on the host, so the code is identical and only the transport changes.
+- **The engine API is a Docker-compatible HTTP API from day one.** The internal API *is* the Docker Engine API (a versioned subset that grows each phase), plus `/sax/*` extensions. The `sax cm` CLI uses it too, so every CLI feature is automatically API-compatible and phase 3 becomes "finish and certify" rather than "bolt on".
+- **A signed helper, `sax-machine`,** owns the VMs. It's the only binary that needs the `com.apple.security.virtualization` entitlement, so `sax` stays unsigned (`brew --HEAD`, `go install`).
+- **Networking happens in the guest.** CNI bridge, portmap and firewall plugins, set up from a `sax-init` OCI hook, the nerdctl approach. Service-name DNS comes from a small embedded DNS server per network, as Docker does with 127.0.0.11.
+- **Paths:** `$HOME` is shared at the same path, so `-v ./data:/data` and build contexts work unchanged. The image store and named volumes live on the VM's ext4 data disk.
+- **Reuse, all Apache-2.0, with notices recorded in `NOTICE`:**
+  - **Libraries:** `containerd/containerd/v2/client`, `moby/buildkit` (client plus `dockerfile.v0`), `compose-spec/compose-go/v2`, `containerd/go-cni` and the standard CNI plugins, `moby/moby/api` types for the Docker API schema, and `docker/cli` for flag parsing and tests.
+  - **Code to borrow:** nerdctl's `pkg/composer`, `pkg/ocihook`, `pkg/portutil`, `pkg/mountutil`, `pkg/healthcheck` and its flag semantics.
 
-## 2. Milestones
+## 4. Roadmap
 
-Each milestone gets its own branch, PR with a merge commit, and a tag `vX.Y.0` on main. CmdDo items in project `sax`, group `cm`. Code goes in `internal/<pkg>` with `cmd_cm_*.go` / `cmd_cmm_*.go` at the root, like `cmd_net_*.go`. TDD, 80% coverage, files under 800 lines.
+Each phase is a set of milestones. Each milestone gets a branch, a PR with a merge commit, and a tag `vX.Y.0` on main. CmdDo project `sax` has one item per milestone in groups `cm-p0` … `cm-p8`. Code goes in `internal/<pkg>`, with `cmd_cm_*.go` / `cmd_cmm_*.go` at the root. Each milestone needs TDD, 80% coverage and files under 800 lines.
 
-| # | Branch | Scope | Done when | Effort |
-|---|---|---|---|---|
-| **S** | `spike/cm-clients` | **De-risk first.** In `spike/vm`: put containerd + buildkitd into the guest, forward their sockets to the Mac, and from a Mac Go program (1) pull and run alpine with the containerd client, (2) build a Dockerfile with the BuildKit client. | Both work from the Mac. Measure pull, run and build times. | 2–3 d |
-| 1 | `feat/cm-guest-image` | Guest root filesystem: Alpine minirootfs + containerd + runc + buildkitd + CNI plugins + iptables-legacy + e2fsprogs. The initramfs `switch_root`s into it (which fixes `pivot_root` and the `ss` limits). ext4 data disk created on first boot. Built by a script in CI and shipped as a release asset with a sha256; the kernel stays pinned to Kata 3.17.0 for now. | Boot to containerd ready in under 1 s; images survive restarts. | 3–4 d |
-| 2 | `feat/cm-machine` | `internal/machine` + the `sax-machine` helper (signed in the release workflow and installers): `sax cm machine start\|stop\|status\|rm\|ssh`, auto-start, idle stop, state in `~/.sax/machines/<name>/`, Unix-socket and TCP forwarding, `$HOME` share. | `sax cm machine start` gives containerd and BuildKit sockets on the Mac. Install scripts and Homebrew updated. | 4–6 d |
-| 3 | `feat/cm-run` | `internal/cm` on the containerd client: `pull`, `images`, `rmi`, `run` (`-d -it --rm -e --env-file -p -v -w --name --entrypoint --user`), `ps`, `stop`, `start`, `rm`, `logs [-f]`, `exec [-it]`, `inspect`. Containers become sax sessions (`sax -a cm.<name>`). `-p` goes through machine port forwarding. Default network: CNI bridge with NAT, via the `sax-init` OCI hook. Namespace `sax`. | Day-to-day `run` flows match Docker. Unit tests for flag→OCI spec; integration tests against real containerd. | 6–9 d |
-| 4 | `feat/cm-build` | `sax cm build` on the BuildKit client: `-t -f --build-arg --target --no-cache --platform linux/arm64`, context streamed from the Mac, `.dockerignore`, plain and TTY progress, output straight into containerd's image store, cache on the data disk. | Real projects (Node, Go, multi-stage) build. A rebuild with nothing changed uses the cache and finishes in under 2 s. | 3–5 d |
-| 5 | `feat/cmm-compose` | `sax cmm` on compose-go: `up [-d] [--build]`, `down [-v]`, `ps`, `logs [-f]`, `build`, `exec`, `restart`, `pull`. Supports `services` (image/build/command/env/env_file/ports/volumes/working_dir/user), `depends_on` with `service_healthy`, `healthcheck`, named volumes, project network with service-name DNS (`/etc/hosts` from the hook), `restart` (unless-stopped handled by sax), and profiles. One view session per project, one tab per service, like `sax net up`. | Your Angular + Nest + Postgres compose stacks come up with `sax cmm up`. | 7–10 d |
-| 6 | `feat/cm-integrations` | vnet gateway routes for compose services (`<svc>.<project>.localhost`, `.lan` names after `sax net register`), `sax_cm_*` / `sax_cmm_*` MCP tools, `runtime: cm` apps in `.sax.lan`, and status-bar ports. | Agents can drive `sax cm` over MCP; compose apps sit behind the gateway. | 3–5 d |
-| 7 | later | Linux host: containerd directly or a KVM machine. Windows host: WSL machine. Docker API socket. | | |
+### Phase 0: Foundations (Mac)
 
-**Totals:**
-- **MVP**, building and running Dockerfiles on the Mac without Docker (S + 1–4): **18–27 days, about 4–5 weeks.**
-- **Including compose:** add 7–10 days. **Including integrations:** add 3–5 days. The whole plan is **28–42 days, about 6–8 weeks.**
+| # | Milestone | Done when |
+|---|---|---|
+| 0.1 | **Spike `spike/cm-engine`:** containerd + buildkitd in the spike guest, sockets forwarded to the Mac. From a Mac Go program, pull and run alpine with the containerd client and build a Dockerfile with the BuildKit client. Measure pull, run, build and bind-mount speed. | Both work. Numbers are in the research doc. Go or no-go on the design. |
+| 0.2 | **Guest image:** Alpine minirootfs + containerd + runc + buildkitd + CNI + iptables + e2fsprogs. The initramfs `switch_root`s into it. ext4 data disk created on first boot. Built reproducibly in CI and shipped as a release asset with a sha256. Kernel pinned (Kata 6.12) and later our own config with nftables and TUN. | Boot to containerd ready in under 1 s. Images survive restarts. |
+| 0.3 | **`internal/machine` + `sax-machine`:** `sax cm machine start\|stop\|status\|rm\|ssh\|df`, auto-start on the first `sax cm` command, idle stop, state in `~/.sax/machines/<name>/`, Unix-socket and TCP forwarding over vsock, `$HOME` share. Signing in the release workflow and installers. | `sax cm machine start` gives working sockets on the Mac. brew and curl installers are tested. |
+| 0.4 | **Engine skeleton `internal/engine`:** a daemon in the guest serving `/_ping`, `/version` and `/info` on a Docker-API socket, plus an e2e harness (`//go:build vm`) and a Linux CI job that runs the engine on a real containerd without a VM. | `docker -H unix://… version` answers from sax. |
 
-## 3. Working style
+### Phase 1: Core runtime
 
-- **Spike the risky part (S) before building anything around it,** as with `spike/vnet` and `spike/vm`. If the containerd or BuildKit client over forwarded sockets is slow or awkward, change direction there, not in milestone 3.
-- **Integration tests run against a real containerd without a VM.** The host-side code only needs a socket, so Linux CI (GitHub Actions ubuntu) runs containerd + buildkitd directly and tests `internal/cm` with `-race`. VM e2e tests run locally on the Mac (`//go:build vm`), because macOS runners can't nest virtualization.
-- **One CmdDo item per milestone,** with sub-items for each command. Update them as work goes.
-- **Release on every milestone:** branch → PR → merge commit → tag. Milestone 2 is the first one that changes installers and signing, so test `brew` and the curl installer there.
-- **Keep the binary size in check:** the containerd and BuildKit clients add roughly 15–25 MB to `sax`. Track it per release and build-tag them out if needed.
+| # | Milestone | Done when |
+|---|---|---|
+| 1.1 | **Images:** pull, push, login (credential helpers, keychain), images, rmi, tag, inspect, save, load, multi-arch selection. | Docker Hub, GHCR, ECR and private registries work. |
+| 1.2 | **Containers:** create, run, start, stop, kill, rm, ps, inspect, rename, wait, with the common `run` flags (`-d -it --rm -e --env-file -p -v --mount -w --name --entrypoint --user --hostname --label --cpus --memory --init`). | Unit tests map flags to the OCI spec, using docker's own flag tests as the reference. |
+| 1.3 | **I/O:** logs (`-f`, `--since`, `--tail`, json-file plus rotation), attach, exec (`-it`), cp, top, stats. Containers are sax sessions (`sax -a cm.<name>`). | `exec -it` and attach feel native, with resize and signals. |
+| 1.4 | **Networks:** create, ls, rm, connect and disconnect; bridge networks with an embedded DNS server (service and alias names); `-p` through machine forwarding; `--network host\|none\|container:`. | Containers reach each other by name. Published ports are reachable from the Mac. |
+| 1.5 | **Volumes and lifecycle:** named volumes, tmpfs, health checks, restart policies (supervised by the engine), events, `system df`, `system prune`. | Restart and health behave like Docker in table tests. |
 
-## 4. Risks
+### Phase 2: Build
+
+| # | Milestone | Done when |
+|---|---|---|
+| 2.1 | `sax cm build` on BuildKit: `-t -f --build-arg --target --no-cache --pull`, `.dockerignore`, context streamed from the Mac, plain and TTY progress, output straight into containerd's store. | Node, Go and multi-stage projects build. A rebuild with nothing changed finishes in under 2 s. |
+| 2.2 | Secrets (`--secret`), `--ssh`, cache import and export (registry, local), `--output`, build contexts, multi-platform (`--platform linux/amd64,linux/arm64` with QEMU or Rosetta in the guest). | Real-world Dockerfiles from popular repos build identically to Docker. |
+| 2.3 | `buildx`-compatible API surface (`/build`, BuildKit session over the Docker API). | `docker build` and `docker buildx build` work against the sax socket. |
+
+### Phase 3: Docker API compatibility, certified
+
+| # | Milestone | Done when |
+|---|---|---|
+| 3.1 | Fill in the remaining Engine API endpoints and versions (target API ≥ 1.47), `/events` streaming, hijacked attach and exec, `/containers/{id}/archive`, `/system/df`. | Endpoint coverage matrix ≥ 95% of what real clients call (measured from traffic captures). |
+| 3.2 | **A compatibility suite in CI**, run against sax: the docker CLI e2e subset, `docker compose` e2e, testcontainers-go and testcontainers-java examples, the devcontainers CLI, and the VS Code Dev Containers smoke test. | The suite is green. It is the definition of done for every later change. |
+| 3.3 | `DOCKER_HOST` integration: `sax cm context use`, a docker-context entry, an optional `/var/run/docker.sock` symlink (with consent). | IDEs pick up sax with no configuration. |
+
+### Phase 4: Compose and sax UX
+
+| # | Milestone | Done when |
+|---|---|---|
+| 4.1 | Native `sax cmm` on compose-go: up, down, ps, logs, build, exec, restart, pull, config. Supports `depends_on` conditions, health checks, profiles, named volumes, project networks, `restart`, `env_file`, extends and include. | Your Angular + Nest + Postgres stacks and the top open-source compose files come up. Unsupported keys give a clear error. |
+| 4.2 | One view per project with one tab per service, status-bar ports, `runtime: cm` apps in `.sax.lan`. | `sax cmm up` looks like `sax net up`. |
+| 4.3 | vnet: `<svc>.<project>.localhost` gateway routes, `.lan` names, routes for compose services. | Compose apps sit behind the gateway with real names. |
+
+### Phase 5: Linux native
+
+| # | Milestone | Done when |
+|---|---|---|
+| 5.1 | The engine runs directly on Linux (rootful) against the system containerd or a bundled one. Packaged as deb, rpm and a static tarball, with a systemd unit. | The phase 3 suite passes on ubuntu, fedora and arch with no VM. |
+| 5.2 | Rootless: rootlesskit, slirp4netns or pasta, user namespaces, fuse-overlayfs or native overlay. | Rootless passes the suite. |
+| 5.3 | Security defaults: a seccomp profile (Docker's), capabilities, no-new-privileges, AppArmor and SELinux labels, cgroup v2 limits. Generate systemd units from compose and sax files (Quadlet-style). | It's usable on servers and CI runners. |
+
+### Phase 6: Windows and emulation
+
+| # | Milestone | Done when |
+|---|---|---|
+| 6.1 | A Windows host with the machine on WSL2 (the sax WSL code already exists) or Hyper-V, plus a named-pipe Docker socket. | The suite passes on Windows. |
+| 6.2 | x86 images on ARM: Rosetta in the VZ guest, binfmt and QEMU fallback, in both build and run. | `--platform linux/amd64` works on Apple silicon. |
+
+### Phase 7: Differentiators
+
+| # | Milestone | Done when |
+|---|---|---|
+| 7.1 | `--isolation vm`: one microVM per container (spike `saxvm` model), with the same CLI and API. | Untrusted images run with a VM boundary. Boot is under 300 ms. |
+| 7.2 | Agent sandboxes: an egress policy proxy (allow-list, deny-all), a credential proxy (secrets stay on the host), workspace mounts at the same path. | sbx-equivalent `sax cm sandbox`. |
+| 7.3 | Full MCP: `sax_cm_*` / `sax_cmm_*` tools for everything, with structured status. | An agent can drive the whole lifecycle. |
+
+### Phase 8: Distribution and proof
+
+| # | Milestone | Done when |
+|---|---|---|
+| 8.1 | Signed and notarized Mac installer, brew cask, apt and rpm repos, winget, auto-update (the updater exists). | One-line install on every OS. |
+| 8.2 | Docs site, a migration guide ("from Docker Desktop", "from Podman"), and published reproducible benchmarks against Docker Desktop, Podman and OrbStack (boot, pull, build, bind-mount I/O, memory). | Public numbers. |
+
+## 5. Working rules
+
+- **Compatibility is measured, not assumed.** From phase 0.4, every engine endpoint is tested against Docker's behaviour. From phase 3, the real clients' suites gate every merge.
+- **Parity before differentiators.** Phases 1–4 come first. Nobody switches for vnet names if `docker run` flags behave differently.
+- **Spike the risky part first** (0.1, then 7.1), as with `spike/vnet` and `spike/vm`.
+- **CI layout:** Linux runners run containerd + buildkitd + the engine directly (no VM) for `internal/engine` integration tests with `-race`. VM end-to-end tests run on the Mac (`//go:build vm`), because hosted macOS runners can't nest virtualization. Add a self-hosted Mac runner when phase 3 starts.
+- **Release on every milestone:** branch → PR → merge commit → tag.
+- **Binary size:** the containerd client only lives in the engine (guest/Linux), not in the Mac CLI. The Mac `sax` only speaks the Docker API over a socket, which keeps it small.
+- **Licensing:** keep upstream copyright headers on borrowed files and list the sources in `NOTICE`.
+
+## 6. Estimates (one developer with AI)
+
+| Phase | Effort |
+|---|---|
+| 0 Foundations | 3–4 weeks |
+| 1 Core runtime | 6–8 weeks |
+| 2 Build | 3–4 weeks |
+| 3 Docker API certified | 4–6 weeks |
+| 4 Compose + UX | 4–5 weeks |
+| 5 Linux native | 5–8 weeks |
+| 6 Windows + emulation | 4–6 weeks |
+| 7 Differentiators | 4–6 weeks |
+| 8 Distribution | 3–4 weeks |
+
+**Milestones along the way:**
+- **Usable daily on the Mac** (phases 0–2): about 3–4 months.
+- **Replaces Docker Desktop on the Mac**, with tools working through the API (phases 0–4): about 5–7 months.
+- **Credible Docker/Podman replacement on Mac, Linux and Windows** (all phases): about 10–14 months.
+
+## 7. Risks
 
 | Risk | Mitigation |
 |---|---|
+| Docker API surface is large and quirky | Use moby's own API types. Capture real client traffic to prioritise. The phase 3 suite catches regressions. |
+| Bind-mount speed (virtio-fs) on `node_modules`-heavy repos | Measure in 0.1. Virtio-fs caching. Suggest a named volume for `node_modules`. Later, look at the approaches of OrbStack and Docker's VirtioFS work. |
 | Signing and the entitlement in installers | Only `sax-machine` is signed. `sax` stays unsigned. |
-| Bind-mount speed (virtio-fs) on `node_modules`-heavy repos | Virtio-fs cache on. Document a named volume for `node_modules`. Measure in S. |
-| CNI hook complexity | Borrow nerdctl `pkg/ocihook`. Start with one bridge network, add per-project networks in milestone 5. |
-| compose-go version drift | Pin it. Reject unsupported keys with a clear error rather than silently ignoring them. |
-| Disk space (the Mac had 131 MB free) | Sparse data disk with a size cap, plus `sax cm machine df` and `sax cm system prune`. |
+| Kernel features (nftables, TUN, modules) | Move from the Kata kernel to our own pinned config in 0.2 or 1.4. |
+| Upstream drift (containerd, BuildKit, compose-go) | Pin versions. Renovate. The compatibility suite runs on every bump. |
+| Disk space | A sparse data disk with a size cap, plus `sax cm machine df` and `sax cm system prune`. |
+| Scope creep toward Kubernetes or production | Out of scope until phase 8 is done. |
