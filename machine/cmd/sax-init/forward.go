@@ -16,7 +16,7 @@ import (
 	"github.com/mdlayher/vsock"
 	"golang.org/x/sys/unix"
 
-	"saxvm/proto"
+	"github.com/asc/sax/machine/proto"
 )
 
 // loopbackUp brings up "lo"; the kernel then assigns 127.0.0.1/8 and ::1 itself.

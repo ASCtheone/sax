@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 	"sync"
@@ -13,12 +14,26 @@ import (
 
 	"golang.org/x/term"
 
-	"saxvm/proto"
+	"github.com/asc/sax/machine/proto"
 )
 
-// run executes argv in the guest without a TTY, streaming output to out.
+// execDialer opens one stream to sax-init's exec service: vsock directly,
+// or the daemon's agent.sock relay.
+type execDialer func() (net.Conn, error)
+
+func (m *machine) dialExec() (net.Conn, error) { return m.sock.Connect(proto.ExecPort) }
+
 func (m *machine) run(argv []string, dir string, in io.Reader, out io.Writer) (int, error) {
-	c, err := m.sock.Connect(proto.ExecPort)
+	return runExec(m.dialExec, argv, dir, in, out)
+}
+
+func (m *machine) interactive(argv []string, dir string) int {
+	return interactiveExec(m.dialExec, argv, dir)
+}
+
+// runExec executes argv in the guest without a TTY, streaming output to out.
+func runExec(dial execDialer, argv []string, dir string, in io.Reader, out io.Writer) (int, error) {
+	c, err := dial()
 	if err != nil {
 		return -1, fmt.Errorf("connect exec: %w", err)
 	}
@@ -31,11 +46,11 @@ func (m *machine) run(argv []string, dir string, in io.Reader, out io.Writer) (i
 	return readUntilExit(c, out)
 }
 
-// interactive runs argv in a guest PTY wired to the local terminal.
-func (m *machine) interactive(argv []string, dir string) int {
-	c, err := m.sock.Connect(proto.ExecPort)
+// interactiveExec runs argv in a guest PTY wired to the local terminal.
+func interactiveExec(dial execDialer, argv []string, dir string) int {
+	c, err := dial()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "saxvm: connect exec:", err)
+		fmt.Fprintln(os.Stderr, "sax-machine: connect exec:", err)
 		return 1
 	}
 	defer c.Close()
@@ -44,7 +59,7 @@ func (m *machine) interactive(argv []string, dir string) int {
 		Env: map[string]string{"TERM": envOr("TERM", "xterm-256color")}}
 	var wmu sync.Mutex
 	if err := proto.WriteJSON(c, proto.TypeRequest, req); err != nil {
-		fmt.Fprintln(os.Stderr, "saxvm:", err)
+		fmt.Fprintln(os.Stderr, "sax-machine:", err)
 		return 1
 	}
 	if term.IsTerminal(fd) {
@@ -56,7 +71,7 @@ func (m *machine) interactive(argv []string, dir string) int {
 	go forwardStdin(c, &wmu, os.Stdin)
 	code, err := readUntilExit(c, os.Stdout)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "saxvm:", err)
+		fmt.Fprintln(os.Stderr, "sax-machine:", err)
 		return 1
 	}
 	return code

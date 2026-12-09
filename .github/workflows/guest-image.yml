@@ -1,11 +1,11 @@
 name: Guest image
 
-# Builds the container-machine guest root filesystem (spike/vm/image/Dockerfile).
+# Builds the container-machine guest root filesystem (machine/image/Dockerfile).
 # Pull requests that touch it get a build check. A guest-v* tag publishes
 # rootfs.erofs + rootfs.erofs.sha256 as a GitHub release.
 on:
   pull_request:
-    paths: ["spike/vm/image/**", ".github/workflows/guest-image.yml"]
+    paths: ["machine/image/**", ".github/workflows/guest-image.yml"]
   push:
     tags: ["guest-v*"]
   workflow_dispatch:
@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
       - name: Build rootfs.erofs
-        run: docker buildx build --output type=local,dest=out/image spike/vm/image
+        run: docker buildx build --output type=local,dest=out/image machine/image
       - name: Verify checksum
         working-directory: out/image
         run: |

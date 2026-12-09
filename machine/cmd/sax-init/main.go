@@ -20,7 +20,7 @@ import (
 	"github.com/mdlayher/vsock"
 	"golang.org/x/sys/unix"
 
-	"saxvm/proto"
+	"github.com/asc/sax/machine/proto"
 )
 
 const hostCID = 2

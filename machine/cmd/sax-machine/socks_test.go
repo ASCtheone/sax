@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"saxvm/proto"
+	"github.com/asc/sax/machine/proto"
 )
 
 func TestParseSock(t *testing.T) {

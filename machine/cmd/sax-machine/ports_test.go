@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"saxvm/proto"
+	"github.com/asc/sax/machine/proto"
 )
 
 func TestParsePort(t *testing.T) {

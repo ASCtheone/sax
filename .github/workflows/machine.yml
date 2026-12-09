@@ -1,0 +1,38 @@
+name: Machine
+
+# Tests the container-machine module (machine/): the sax-machine host binary
+# (darwin, cgo, Virtualization.framework) and sax-init (linux guest agent).
+# Booting VMs needs nested virtualization, which hosted runners lack, so VM
+# end-to-end tests run locally.
+on:
+  pull_request:
+    paths: ["machine/**", ".github/workflows/machine.yml"]
+  push:
+    branches: [main]
+    paths: ["machine/**"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: machine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: machine/go.mod
+          cache-dependency-path: machine/go.sum
+      - name: Vet (darwin host, linux guest)
+        run: |
+          go vet ./...
+          GOOS=linux GOARCH=arm64 go vet ./cmd/sax-init ./proto ./disk
+      - name: Test
+        run: go test -race -cover ./...
+      - name: Build
+        run: |
+          GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o /tmp/sax-init ./cmd/sax-init
+          go build -o /tmp/sax-machine ./cmd/sax-machine

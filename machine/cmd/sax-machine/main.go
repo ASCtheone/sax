@@ -1,15 +1,17 @@
 //go:build darwin
 
-// saxvm boots a Linux microVM with Virtualization.framework (Code-Hex/vz),
-// shares a workspace over virtio-fs at the same absolute path, waits for
-// sax-init to say hello over vsock, then runs commands in the guest.
+// sax-machine boots a Linux microVM with Virtualization.framework
+// (Code-Hex/vz), shares host directories over virtio-fs, waits for sax-init
+// to say hello over vsock, then runs commands in the guest. It is the only
+// sax binary that needs the com.apple.security.virtualization entitlement.
 //
-//	saxvm -ws $PWD -shell                  share $PWD at the same path, interactive PTY
-//	saxvm -ws ./test:/test -shell          share ./test at /test
-//	saxvm -ws ./src:/src -ws ~/data:/data:ro -shell   several mounts, read-only
-//	saxvm -ws $PWD -p 8080:80 -shell       host 127.0.0.1:8080 -> guest port 80
-//	saxvm -docker -- docker run --rm --network host alpine echo hi   private Docker engine
-//	saxvm -ws $PWD -bench 5                boot+exec timing
+//	sax-machine -ws $PWD -shell                  share $PWD at the same path, interactive PTY
+//	sax-machine -ws ./test:/test -shell          share ./test at /test
+//	sax-machine -ws $PWD -p 8080:80 -shell       host 127.0.0.1:8080 -> guest port 80
+//	sax-machine -docker -- docker run --rm --network host alpine echo hi   private Docker engine
+//	sax-machine -cm -state DIR -daemon           container machine (what `sax cm machine start` runs)
+//	sax-machine attach -state DIR [-- cmd...]    shell or command in a running daemon's VM
+//	sax-machine -ws $PWD -bench 5                boot+exec timing
 package main
 
 import (
@@ -25,7 +27,7 @@ import (
 
 	"github.com/Code-Hex/vz/v4"
 
-	"saxvm/proto"
+	"github.com/asc/sax/machine/proto"
 )
 
 type options struct {
@@ -40,8 +42,12 @@ type options struct {
 	memMiB                  uint64
 	shell, net, docker, cm  bool
 	bench                   int
+	state                   string // daemon run directory (status, sockets, logs)
+	daemon                  bool
 	argv                    []string
 }
+
+const logPrefix = "sax-machine:"
 
 func parseFlags() options {
 	exe, _ := os.Executable()
@@ -56,7 +62,7 @@ func parseFlags() options {
 	flag.Var(&o.ports, "p", "map a port [HOSTIP:]HOSTPORT[:GUESTPORT] (repeatable; binds 127.0.0.1 unless HOSTIP is given)")
 	flag.Var(&o.socks, "sock", "forward a host unix socket HOSTPATH:GUESTPATH to a guest socket under /run (repeatable)")
 	flag.StringVar(&o.console, "console", filepath.Join(outDir, "console.log"), "guest serial console log")
-	flag.StringVar(&o.logPath, "log", filepath.Join(outDir, "saxvm.log"), "host log (port-forward errors)")
+	flag.StringVar(&o.logPath, "log", filepath.Join(outDir, "machine.log"), "host log (port-forward errors)")
 	flag.UintVar(&o.cpus, "cpus", 2, "vCPUs")
 	flag.Uint64Var(&o.memMiB, "mem", 512, "memory MiB")
 	flag.BoolVar(&o.shell, "shell", false, "interactive shell (/bin/ss) in a PTY")
@@ -64,19 +70,45 @@ func parseFlags() options {
 	flag.BoolVar(&o.docker, "docker", false, "start a private dockerd in the guest (implies -net; binaries from out/docker)")
 	flag.BoolVar(&o.cm, "cm", false, "start containerd + buildkitd in the guest (implies -net; binaries from out/cm; sockets in out/)")
 	flag.IntVar(&o.bench, "bench", 0, "boot the VM N times and report timings")
+	flag.StringVar(&o.state, "state", "", "run directory: status file, agent and daemon sockets, logs, default data disk")
+	flag.BoolVar(&o.daemon, "daemon", false, "keep the VM running until SIGTERM (needs -state); no command is run")
 	flag.Parse()
 	o.argv = flag.Args()
+	runDir := outDir
+	if o.state != "" {
+		runDir = o.state
+		applyStateDefaults(&o)
+	}
 	if o.docker {
 		applyDockerDefaults(&o, outDir)
 	}
 	if o.cm {
-		applyCMDefaults(&o, outDir)
+		applyCMDefaults(&o, outDir, runDir)
 	}
 	return o
 }
 
+// applyStateDefaults keeps logs in the run directory unless given.
+func applyStateDefaults(o *options) {
+	set := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	if !set["console"] {
+		o.console = filepath.Join(o.state, "console.log")
+	}
+	if !set["log"] {
+		o.logPath = filepath.Join(o.state, "machine.log")
+	}
+}
+
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "attach" {
+		os.Exit(attachMain(os.Args[2:]))
+	}
 	o := parseFlags()
+	if o.daemon && o.state == "" {
+		fmt.Fprintln(os.Stderr, logPrefix, "-daemon needs -state DIR")
+		os.Exit(2)
+	}
 	if o.bench > 0 {
 		os.Exit(runBench(o))
 	}
@@ -86,36 +118,39 @@ func main() {
 func runOnce(o options) int {
 	m, err := boot(o)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "saxvm:", err)
+		fmt.Fprintln(os.Stderr, logPrefix, err)
 		return 1
 	}
 	defer m.shutdown()
-	fmt.Fprintf(os.Stderr, "saxvm: booted in %v (guest init ready)\n", m.bootTime.Round(time.Millisecond))
+	fmt.Fprintf(os.Stderr, logPrefix+" booted in %v (guest init ready)\n", m.bootTime.Round(time.Millisecond))
 
 	if len(o.ports) > 0 {
 		fwd, err := startPorts(o, m)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "saxvm:", err)
+			fmt.Fprintln(os.Stderr, logPrefix, err)
 			return 1
 		}
 		defer fwd.close()
 		for _, p := range o.ports {
-			fmt.Fprintf(os.Stderr, "saxvm: port %s\n", p)
+			fmt.Fprintf(os.Stderr, logPrefix+" port %s\n", p)
 		}
 	}
 
 	if len(o.socks) > 0 {
 		fwd, err := startSockForwards(o, m)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "saxvm:", err)
+			fmt.Fprintln(os.Stderr, logPrefix, err)
 			return 1
 		}
 		defer fwd.close()
 		for _, s := range o.socks {
-			fmt.Fprintf(os.Stderr, "saxvm: socket %s\n", s)
+			fmt.Fprintf(os.Stderr, logPrefix+" socket %s\n", s)
 		}
 	}
 
+	if o.daemon {
+		return runDaemon(o, m)
+	}
 	argv := o.argv
 	if o.shell || len(argv) == 0 {
 		return m.interactive(defaultShell(o), o.mounts.workdir())
@@ -123,10 +158,10 @@ func runOnce(o options) int {
 	start := time.Now()
 	code, err := m.run(argv, o.mounts.workdir(), os.Stdin, os.Stdout)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "saxvm:", err)
+		fmt.Fprintln(os.Stderr, logPrefix, err)
 		return 1
 	}
-	fmt.Fprintf(os.Stderr, "saxvm: exec round-trip %v, exit %d\n", time.Since(start).Round(time.Millisecond), code)
+	fmt.Fprintf(os.Stderr, logPrefix+" exec round-trip %v, exit %d\n", time.Since(start).Round(time.Millisecond), code)
 	return code
 }
 
@@ -140,7 +175,7 @@ func runBench(o options) int {
 		t0 := time.Now()
 		m, err := boot(o)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "saxvm:", err)
+			fmt.Fprintln(os.Stderr, logPrefix, err)
 			return 1
 		}
 		t1 := time.Now()
@@ -148,7 +183,7 @@ func runBench(o options) int {
 		t2 := time.Now()
 		m.shutdown()
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "saxvm:", err)
+			fmt.Fprintln(os.Stderr, logPrefix, err)
 			return 1
 		}
 		boots = append(boots, t1.Sub(t0))
@@ -306,7 +341,7 @@ func defaultShell(o options) []string {
 // out/. With the guest image (out/image/rootfs.erofs) the daemons come from
 // the image and state persists on out/data.img; without it they come from
 // out/cm shared read-only at /opt/cm and state lives in RAM.
-func applyCMDefaults(o *options, outDir string) {
+func applyCMDefaults(o *options, outDir, runDir string) {
 	o.net = true
 	if !memFlagSet() {
 		o.memMiB = dockerMemMiB
@@ -320,14 +355,14 @@ func applyCMDefaults(o *options, outDir string) {
 		}
 	}
 	if o.image != "" && o.data == "" {
-		o.data = filepath.Join(outDir, "data.img")
+		o.data = filepath.Join(runDir, "data.img")
 	}
 	if o.image == "" {
 		o.mounts = append(o.mounts, mountSpec{Host: filepath.Join(outDir, "cm"), Guest: "/opt/cm", ReadOnly: true})
 	}
 	for _, s := range []sockSpec{
-		{HostPath: filepath.Join(outDir, "containerd.sock"), GuestPath: "/run/containerd/containerd.sock"},
-		{HostPath: filepath.Join(outDir, "buildkitd.sock"), GuestPath: "/run/buildkit/buildkitd.sock"},
+		{HostPath: filepath.Join(runDir, "containerd.sock"), GuestPath: "/run/containerd/containerd.sock"},
+		{HostPath: filepath.Join(runDir, "buildkitd.sock"), GuestPath: "/run/buildkit/buildkitd.sock"},
 	} {
 		if !hasHostSock(o.socks, s.HostPath) {
 			o.socks = append(o.socks, s)
