@@ -93,6 +93,8 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 
 **0.1 result (2026-12-09): go.** containerd + buildkitd are ready about 150 ms after boot. `buildctl build` from the Mac works over a forwarded socket (cached rebuild in 0.2 s). The containerd client can't attach stdio from the Mac (FIFOs), which confirms the engine-in-guest design. Small-file I/O on bind mounts is 35–50× slower than tmpfs, so dependency-directory volumes are needed. Details are in `spike/vm/README.md`.
 
+**0.2 result (2026-12-09): done.** `spike/vm/image/Dockerfile` produces a 137 MB erofs root (Alpine 3.25, static containerd, runc, BuildKit and CNI, iptables-legacy, all pinned by sha256). It boots read-only under a tmpfs overlay, with a sparse ext4 data disk formatted on first boot. containerd + buildkitd are ready in 0.3–0.5 s, and images survive restarts. CI builds it on `ubuntu-24.04-arm`, and a `guest-v*` tag publishes it. Our own kernel config (nftables, TUN) is still to do: 1.4 needs it.
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |

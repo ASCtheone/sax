@@ -21,7 +21,7 @@ const (
 )
 
 // guestPath is PATH for sax-init's children and dockerd.
-const guestPath = "/bin:/usr/bin:/sbin:/usr/sbin:" + dockerBinDir + ":" + cmBinDir
+const guestPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:" + dockerBinDir + ":" + cmBinDir
 
 // mountCgroups mounts the unified cgroup v2 hierarchy and enables every
 // controller for children, which dockerd/runc need.
@@ -78,9 +78,11 @@ func prepareDockerDirs() error {
 			return fmt.Errorf("mkdir %s: %w", d, err)
 		}
 	}
-	// Image layers live in guest RAM for the spike (no data disk yet).
-	if err := unix.Mount("tmpfs", "/var/lib/docker", "tmpfs", 0, "mode=0711"); err != nil {
-		return fmt.Errorf("mount /var/lib/docker: %w", err)
+	// Without a data disk, image layers live in guest RAM.
+	if !hasDataDisk() {
+		if err := unix.Mount("tmpfs", "/var/lib/docker", "tmpfs", 0, "mode=0711"); err != nil {
+			return fmt.Errorf("mount /var/lib/docker: %w", err)
+		}
 	}
 	_ = os.Remove("/var/run/docker.sock")
 	return os.Symlink(dockerSock, "/var/run/docker.sock")

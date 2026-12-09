@@ -31,7 +31,13 @@ func main() {
 		return
 	}
 	logf("sax-init starting (pid %d)", os.Getpid())
+	_ = os.Setenv("PATH", guestPath) // the kernel starts PID 1 without one
 	if os.Getpid() == 1 && os.Getenv(rootMovedEnv) == "" {
+		if name := earlyCmdline("sax.root"); name != "" {
+			if err := enterImage(name); err != nil {
+				logf("enter root image %s (falling back): %v", name, err)
+			}
+		}
 		if err := moveRootToTmpfs(); err != nil {
 			logf("move root to tmpfs (continuing on initramfs): %v", err)
 		}
@@ -47,6 +53,7 @@ func main() {
 		{"etc", writeEtc},
 		{"loopback", loopbackUp},
 		{"cgroups", mountCgroups},
+		{"data", mountData},
 		{"network", setupNetwork},
 		{"docker", startDocker},
 		{"cm", startCM},

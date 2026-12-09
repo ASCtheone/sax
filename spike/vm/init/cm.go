@@ -51,8 +51,19 @@ func (d daemon) start() error {
 	return nil
 }
 
+// imageBinDir holds containerd/buildkitd in the guest root image.
+const imageBinDir = "/usr/local/bin"
+
+// cmBinaries prefers the root image's binaries over the /opt/cm share.
+func cmBinaries() string {
+	if _, err := os.Stat(imageBinDir + "/containerd"); err == nil {
+		return imageBinDir
+	}
+	return cmBinDir
+}
+
 // startCM runs containerd, then buildkitd on its containerd worker, when
-// sax.cm=1. Images and build cache live in the tmpfs root for the spike.
+// sax.cm=1. State is on the data disk when there is one, else in RAM.
 func startCM() error {
 	if cmdlineValue("sax.cm") != "1" {
 		return nil
@@ -62,23 +73,26 @@ func startCM() error {
 			return fmt.Errorf("mkdir %s: %w", dir, err)
 		}
 	}
+	bin := cmBinaries()
 	env := []string{"PATH=" + guestPath, "HOME=/root"}
 	daemons := []daemon{
 		{
 			name: "containerd",
-			argv: []string{cmBinDir + "/containerd",
+			argv: []string{bin + "/containerd",
 				"--address", containerdSock, "--root", "/var/lib/containerd", "--state", "/run/containerd"},
 			env: env, sock: containerdSock, logPath: "/run/containerd.log", timeout: 30 * time.Second,
 		},
 		{
 			name: "buildkitd",
-			argv: []string{cmBinDir + "/buildkitd",
+			argv: []string{bin + "/buildkitd",
 				"--addr", "unix://" + buildkitSock, "--root", "/var/lib/buildkit",
 				"--oci-worker=false", "--containerd-worker=true",
 				"--containerd-worker-addr=" + containerdSock,
 				"--containerd-worker-namespace=" + cmNamespace,
 				"--containerd-worker-net=host"},
-			env: env, sock: buildkitSock, logPath: "/run/buildkitd.log", timeout: 30 * time.Second,
+			// HTTP/2 downloads (Dockerfile ADD from GitHub's CDN) fail through
+			// the VZ NAT with PROTOCOL_ERROR; HTTP/1.1 works.
+			env: append(env, "GODEBUG=http2client=0"), sock: buildkitSock, logPath: "/run/buildkitd.log", timeout: 30 * time.Second,
 		},
 	}
 	for _, d := range daemons {

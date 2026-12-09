@@ -31,7 +31,13 @@ func moveRootToTmpfs() error {
 	if err := copyTree("/", newRoot); err != nil {
 		return fmt.Errorf("copy root: %w", err)
 	}
-	if err := os.Chdir(newRoot); err != nil {
+	return enterRoot(newRoot, "/init")
+}
+
+// enterRoot makes dir the root (MS_MOVE + chroot) and re-executes sax-init
+// from initPath inside it. Only returns on failure.
+func enterRoot(dir, initPath string) error {
+	if err := os.Chdir(dir); err != nil {
 		return fmt.Errorf("chdir: %w", err)
 	}
 	if err := unix.Mount(".", "/", "", unix.MS_MOVE, ""); err != nil {
@@ -44,7 +50,7 @@ func moveRootToTmpfs() error {
 		return fmt.Errorf("chdir /: %w", err)
 	}
 	env := append(os.Environ(), rootMovedEnv+"=1")
-	return syscall.Exec("/init", os.Args, env)
+	return syscall.Exec(initPath, os.Args, env)
 }
 
 // copyTree copies dirs, regular files, symlinks and device nodes from src

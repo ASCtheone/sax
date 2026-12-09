@@ -133,6 +133,13 @@ func writeResolvConf(dns []net.IP, fallback net.IP) error {
 }
 
 // writeEtc creates the minimal files tools expect to find.
+var keepExisting = map[string]bool{"/etc/passwd": true, "/etc/group": true}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
 func writeEtc() error {
 	files := map[string]string{
 		"/etc/hosts":    "127.0.0.1 localhost saxvm\n::1 localhost\n",
@@ -146,6 +153,9 @@ func writeEtc() error {
 		}
 	}
 	for path, content := range files {
+		if keepExisting[path] && fileExists(path) {
+			continue // the root image ships its own users and groups
+		}
 		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 			return fmt.Errorf("write %s: %w", path, err)
 		}

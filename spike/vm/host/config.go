@@ -25,6 +25,13 @@ func buildConfig(o options) (*vz.VirtualMachineConfiguration, error) {
 	if o.cm {
 		cmdline = append(cmdline, "sax.cm=1")
 	}
+	if o.data != "" {
+		if err := ensureDataDisk(o.data, o.dataGiB<<30); err != nil {
+			return nil, err
+		}
+	}
+	disks, diskArgs := diskLayout(o.image, o.data)
+	cmdline = append(cmdline, diskArgs...)
 	boot, err := vz.NewLinuxBootLoader(o.kernel,
 		vz.WithCommandLine(strings.Join(cmdline, " ")),
 		vz.WithInitrd(o.initrd))
@@ -45,6 +52,9 @@ func buildConfig(o options) (*vz.VirtualMachineConfiguration, error) {
 		return nil, err
 	}
 	if err := addMounts(cfg, o.mounts); err != nil {
+		return nil, err
+	}
+	if err := addDisks(cfg, disks); err != nil {
 		return nil, err
 	}
 	if o.net {
