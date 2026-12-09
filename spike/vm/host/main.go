@@ -1,0 +1,257 @@
+//go:build darwin
+
+// saxvm boots a Linux microVM with Virtualization.framework (Code-Hex/vz),
+// shares a workspace over virtio-fs at the same absolute path, waits for
+// sax-init to say hello over vsock, then runs commands in the guest.
+//
+//	saxvm -ws $PWD -shell                  share $PWD at the same path, interactive PTY
+//	saxvm -ws ./test:/test -shell          share ./test at /test
+//	saxvm -ws ./src:/src -ws ~/data:/data:ro -shell   several mounts, read-only
+//	saxvm -ws $PWD -p 8080:80 -shell       host 127.0.0.1:8080 -> guest port 80
+//	saxvm -docker -- docker run --rm --network host alpine echo hi   private Docker engine
+//	saxvm -ws $PWD -bench 5                boot+exec timing
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/Code-Hex/vz/v4"
+
+	"saxvm/proto"
+)
+
+type options struct {
+	kernel, initrd, console string
+	logPath                 string
+	mounts                  mountList
+	ports                   portList
+	cpus                    uint
+	memMiB                  uint64
+	shell, net, docker      bool
+	bench                   int
+	argv                    []string
+}
+
+func parseFlags() options {
+	exe, _ := os.Executable()
+	outDir := filepath.Dir(exe)
+	var o options
+	flag.StringVar(&o.kernel, "kernel", filepath.Join(outDir, "vmlinux"), "uncompressed arm64 kernel Image")
+	flag.StringVar(&o.initrd, "initrd", filepath.Join(outDir, "initrd.gz"), "initramfs")
+	flag.Var(&o.mounts, "ws", "share HOST[:GUEST][:ro] over virtio-fs (repeatable; GUEST defaults to the same path)")
+	flag.Var(&o.ports, "p", "map a port [HOSTIP:]HOSTPORT[:GUESTPORT] (repeatable; binds 127.0.0.1 unless HOSTIP is given)")
+	flag.StringVar(&o.console, "console", filepath.Join(outDir, "console.log"), "guest serial console log")
+	flag.StringVar(&o.logPath, "log", filepath.Join(outDir, "saxvm.log"), "host log (port-forward errors)")
+	flag.UintVar(&o.cpus, "cpus", 2, "vCPUs")
+	flag.Uint64Var(&o.memMiB, "mem", 512, "memory MiB")
+	flag.BoolVar(&o.shell, "shell", false, "interactive shell (/bin/ss) in a PTY")
+	flag.BoolVar(&o.net, "net", false, "add a NAT network card (guest gets an address over DHCP)")
+	flag.BoolVar(&o.docker, "docker", false, "start a private dockerd in the guest (implies -net; binaries from out/docker)")
+	flag.IntVar(&o.bench, "bench", 0, "boot the VM N times and report timings")
+	flag.Parse()
+	o.argv = flag.Args()
+	if o.docker {
+		applyDockerDefaults(&o, outDir)
+	}
+	return o
+}
+
+func main() {
+	o := parseFlags()
+	if o.bench > 0 {
+		os.Exit(runBench(o))
+	}
+	os.Exit(runOnce(o))
+}
+
+func runOnce(o options) int {
+	m, err := boot(o)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "saxvm:", err)
+		return 1
+	}
+	defer m.shutdown()
+	fmt.Fprintf(os.Stderr, "saxvm: booted in %v (guest init ready)\n", m.bootTime.Round(time.Millisecond))
+
+	if len(o.ports) > 0 {
+		fwd, err := startPorts(o, m)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "saxvm:", err)
+			return 1
+		}
+		defer fwd.close()
+		for _, p := range o.ports {
+			fmt.Fprintf(os.Stderr, "saxvm: port %s\n", p)
+		}
+	}
+
+	argv := o.argv
+	if o.shell || len(argv) == 0 {
+		return m.interactive([]string{"/bin/ss"}, o.mounts.workdir())
+	}
+	start := time.Now()
+	code, err := m.run(argv, o.mounts.workdir(), os.Stdin, os.Stdout)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "saxvm:", err)
+		return 1
+	}
+	fmt.Fprintf(os.Stderr, "saxvm: exec round-trip %v, exit %d\n", time.Since(start).Round(time.Millisecond), code)
+	return code
+}
+
+func runBench(o options) int {
+	argv := o.argv
+	if len(argv) == 0 {
+		argv = []string{"/bin/ss", "-c", "true"}
+	}
+	var boots, execs []time.Duration
+	for i := 0; i < o.bench; i++ {
+		t0 := time.Now()
+		m, err := boot(o)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "saxvm:", err)
+			return 1
+		}
+		t1 := time.Now()
+		_, err = m.run(argv, o.mounts.workdir(), strings.NewReader(""), discard{})
+		t2 := time.Now()
+		m.shutdown()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "saxvm:", err)
+			return 1
+		}
+		boots = append(boots, t1.Sub(t0))
+		execs = append(execs, t2.Sub(t1))
+		fmt.Printf("run %d: boot %v  exec %v  stop %v\n", i+1, t1.Sub(t0).Round(time.Millisecond),
+			t2.Sub(t1).Round(time.Millisecond), time.Since(t2).Round(time.Millisecond))
+	}
+	fmt.Printf("median boot %v, median exec %v\n", median(boots), median(execs))
+	return 0
+}
+
+type discard struct{}
+
+func (discard) Write(p []byte) (int, error) { return len(p), nil }
+
+// machine is one running VM.
+type machine struct {
+	vm       *vz.VirtualMachine
+	sock     *vz.VirtioSocketDevice
+	bootTime time.Duration
+}
+
+func boot(o options) (*machine, error) {
+	start := time.Now()
+	cfg, err := buildConfig(o)
+	if err != nil {
+		return nil, err
+	}
+	vm, err := vz.NewVirtualMachine(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("new vm: %w", err)
+	}
+	socks := vm.SocketDevices()
+	if len(socks) == 0 {
+		return nil, errors.New("no vsock device")
+	}
+	ln, err := socks[0].Listen(proto.HelloPort)
+	if err != nil {
+		return nil, fmt.Errorf("listen vsock %d: %w", proto.HelloPort, err)
+	}
+	defer ln.Close()
+	if err := vm.Start(); err != nil {
+		return nil, fmt.Errorf("start vm: %w", err)
+	}
+	if err := waitHello(ln, 10*time.Second); err != nil {
+		_ = vm.Stop()
+		return nil, fmt.Errorf("%w (see %s)", err, o.console)
+	}
+	return &machine{vm: vm, sock: socks[0], bootTime: time.Since(start)}, nil
+}
+
+func waitHello(ln *vz.VirtioSocketListener, timeout time.Duration) error {
+	type result struct{ err error }
+	ch := make(chan result, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			ch <- result{fmt.Errorf("accept hello: %w", err)}
+			return
+		}
+		defer c.Close()
+		_, _, err = proto.Read(c)
+		ch <- result{err}
+	}()
+	select {
+	case r := <-ch:
+		return r.err
+	case <-time.After(timeout):
+		return errors.New("guest did not say hello in time")
+	}
+}
+
+func (m *machine) shutdown() {
+	if c, err := m.sock.Connect(proto.ExecPort); err == nil {
+		_ = proto.Write(c, proto.TypePowerOff, nil)
+		_ = c.Close()
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if m.vm.State() == vz.VirtualMachineStateStopped {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if m.vm.CanStop() {
+		_ = m.vm.Stop()
+	}
+}
+
+func median(d []time.Duration) time.Duration {
+	s := append([]time.Duration(nil), d...)
+	for i := range s {
+		for j := i + 1; j < len(s); j++ {
+			if s[j] < s[i] {
+				s[i], s[j] = s[j], s[i]
+			}
+		}
+	}
+	return s[len(s)/2].Round(time.Millisecond)
+}
+
+// startPorts binds the host side of every -p mapping, forwarding into d.
+func startPorts(o options, d guestDialer) (*forwarder, error) {
+	f, err := os.OpenFile(o.logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return nil, fmt.Errorf("open log: %w", err)
+	}
+	return startForwards(o.ports, d, log.New(f, "", log.LstdFlags))
+}
+
+// dialGuest opens a vsock stream to sax-init's forward service.
+func (m *machine) dialGuest() (net.Conn, error) {
+	return m.sock.Connect(proto.ForwardPort)
+}
+
+const dockerMemMiB = 2048
+
+// applyDockerDefaults turns on networking, shares the static Docker binaries
+// read-only at /opt/docker, and raises memory unless -mem was given
+// (image layers live in guest RAM for now).
+func applyDockerDefaults(o *options, outDir string) {
+	o.net = true
+	memSet := false
+	flag.Visit(func(f *flag.Flag) { memSet = memSet || f.Name == "mem" })
+	if !memSet {
+		o.memMiB = dockerMemMiB
+	}
+	o.mounts = append(o.mounts, mountSpec{Host: filepath.Join(outDir, "docker"), Guest: "/opt/docker", ReadOnly: true})
+}
