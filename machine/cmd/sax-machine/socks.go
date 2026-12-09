@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"saxvm/proto"
+	"github.com/asc/sax/machine/proto"
 )
 
 // sockSpec is one -sock value: HOSTPATH:GUESTPATH, both unix sockets.

@@ -10,7 +10,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"saxvm/disk"
+	"github.com/asc/sax/machine/disk"
 )
 
 const (

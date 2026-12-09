@@ -22,7 +22,7 @@ DOCKER_HOST=unix://$HOME/.sax/docker.sock docker compose up   # real docker tool
 
 **Scope:** developer workstations and CI first. Swarm, Kubernetes orchestration and enterprise production are out of scope for now.
 
-Background: `docs/research/microvm-sbx.md`, plus the spike in `spike/vm` (178 ms boot, virtio-fs, ports, and Docker inside the VM, all proven).
+Background: `docs/research/microvm-sbx.md`, plus the spike in `spike/vm`, now `machine/` (178 ms boot, virtio-fs, ports, and Docker inside the VM, all proven).
 
 ---
 
@@ -91,9 +91,14 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 | 0.3 | **`internal/machine` + `sax-machine`:** `sax cm machine start\|stop\|status\|rm\|ssh\|df`, auto-start on the first `sax cm` command, idle stop, state in `~/.sax/machines/<name>/`, Unix-socket and TCP forwarding over vsock, `$HOME` share. Signing in the release workflow and installers. | `sax cm machine start` gives working sockets on the Mac. brew and curl installers are tested. |
 | 0.4 | **Engine skeleton `internal/engine`:** a daemon in the guest serving `/_ping`, `/version` and `/info` on a Docker-API socket, plus an e2e harness (`//go:build vm`) and a Linux CI job that runs the engine on a real containerd without a VM. | `docker -H unix://… version` answers from sax. |
 
-**0.1 result (2026-12-09): go.** containerd + buildkitd are ready about 150 ms after boot. `buildctl build` from the Mac works over a forwarded socket (cached rebuild in 0.2 s). The containerd client can't attach stdio from the Mac (FIFOs), which confirms the engine-in-guest design. Small-file I/O on bind mounts is 35–50× slower than tmpfs, so dependency-directory volumes are needed. Details are in `spike/vm/README.md`.
+**0.1 result (2026-12-09): go.** containerd + buildkitd are ready about 150 ms after boot. `buildctl build` from the Mac works over a forwarded socket (cached rebuild in 0.2 s). The containerd client can't attach stdio from the Mac (FIFOs), which confirms the engine-in-guest design. Small-file I/O on bind mounts is 35–50× slower than tmpfs, so dependency-directory volumes are needed. Details are in `machine/README.md`.
 
-**0.2 result (2026-12-09): done.** `spike/vm/image/Dockerfile` produces a 137 MB erofs root (Alpine 3.25, static containerd, runc, BuildKit and CNI, iptables-legacy, all pinned by sha256). It boots read-only under a tmpfs overlay, with a sparse ext4 data disk formatted on first boot. containerd + buildkitd are ready in 0.3–0.5 s, and images survive restarts. CI builds it on `ubuntu-24.04-arm`, and a `guest-v*` tag publishes it. Our own kernel config (nftables, TUN) is still to do: 1.4 needs it.
+**0.2 result (2026-12-09): done.** `machine/image/Dockerfile` produces a 137 MB erofs root (Alpine 3.25, static containerd, runc, BuildKit and CNI, iptables-legacy, all pinned by sha256). It boots read-only under a tmpfs overlay, with a sparse ext4 data disk formatted on first boot. containerd + buildkitd are ready in 0.3–0.5 s, and images survive restarts. CI builds it on `ubuntu-24.04-arm`, and a `guest-v*` tag publishes it. Our own kernel config (nftables, TUN) is still to do: 1.4 needs it.
+
+**0.3 status (2026-12-09): lifecycle done, distribution pending.**
+- The spike moved to its own module, `machine/`, which builds `sax-machine` (signed helper) and `sax-init`.
+- `sax cm machine start|stop|status|ls|ssh|df|rm` (`internal/machine`) runs the helper detached with state in `~/.sax/machines/<name>/`. `start` is ready in 0.8 s.
+- Still to do: signing in the release workflow, installers and Homebrew, downloading the released `guest-v*` assets, auto-start and idle stop.
 
 ### Phase 1: Core runtime
 

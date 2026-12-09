@@ -152,6 +152,12 @@ func main() {
 		return
 	}
 
+	// Container machines: sax cm machine <command>
+	if len(args) > 0 && args[0] == "cm" {
+		doCM(args[1:])
+		return
+	}
+
 	// cuc dev-container subcommand: sax cuc <command>
 	if len(args) > 0 && args[0] == "cuc" {
 		cucArgs := args[1:]
@@ -431,6 +437,10 @@ agent: sax --tail <name> [n]        last N lines from active pane (default 10)
                                     validate ./.sax.lan and ~/.sax.net (or -f file)
        sax -x <name> --net <router> <command...>
                                     run any session inside a router
+
+    cm: sax cm machine start [name]  boot a container machine (Linux VM with containerd and
+                                    BuildKit; macOS); also stop, status, ls, ssh, df, rm
+                                    (sax cm machine help)
 
 detach: Ctrl+S then d (prefix + d). Screen-style Ctrl+A Ctrl+D: put
        "set prefix C-a" and "bind C-d detach" in ~/.saxrc`)

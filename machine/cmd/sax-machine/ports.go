@@ -12,7 +12,7 @@ import (
 	"strings"
 	"sync"
 
-	"saxvm/proto"
+	"github.com/asc/sax/machine/proto"
 )
 
 const defaultBindIP = "127.0.0.1"

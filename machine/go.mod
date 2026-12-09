@@ -1,4 +1,4 @@
-module saxvm
+module github.com/asc/sax/machine
 
 go 1.26.5
 

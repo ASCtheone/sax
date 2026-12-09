@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 
-	"saxvm/proto"
+	"github.com/asc/sax/machine/proto"
 )
 
 func decodeRequest(b []byte) (proto.Request, error) {
