@@ -26,7 +26,8 @@ const cmUsage = `usage: sax cm machine <command> [name]      container machines 
        sax cm machine rm [name] [-f]                delete it and its data disk (-f: stop first)
 
 name defaults to "default". State lives in ~/.sax/machines/<name>/; with the
-machine running, containerd.sock and buildkitd.sock there reach the engine.
+machine running, docker.sock there is the Docker API (DOCKER_HOST=unix://...),
+and containerd.sock and buildkitd.sock reach the runtimes directly.
 --disk applies when the data disk is created. $HOME is shared at the same
 path unless --no-home.`
 
@@ -155,7 +156,7 @@ func cmMachineStart(m *machine.Manager, args []string, out io.Writer) int {
 }
 
 func printSockets(out io.Writer, st *machine.Status) {
-	for _, k := range []string{"containerd", "buildkitd"} {
+	for _, k := range []string{"docker", "containerd", "buildkitd"} {
 		if p, ok := st.Sockets[k]; ok {
 			fmt.Fprintf(out, "  %-10s unix://%s\n", k, p)
 		}

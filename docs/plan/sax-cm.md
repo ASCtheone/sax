@@ -100,6 +100,12 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - `sax cm machine start|stop|status|ls|ssh|df|rm` (`internal/machine`) runs the helper detached with state in `~/.sax/machines/<name>/`. `start` is ready in 0.8 s.
 - Still to do: signing in the release workflow, installers and Homebrew, downloading the released `guest-v*` assets, auto-start and idle stop.
 
+**0.4 result (2026-12-09): done.**
+- New module `engine/` (`sax-engine`): a Docker Engine API server (moby's own types, API 1.57, minimum 1.44) on containerd's v2 client.
+- It runs in the machine after containerd and is forwarded to `~/.sax/machines/<name>/docker.sock`.
+- **The real `docker` CLI (29.8) on the Mac gets answers to `docker version` and `docker info` from sax.**
+- CI runs the engine on the runner's containerd and checks it with the docker CLI.
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |

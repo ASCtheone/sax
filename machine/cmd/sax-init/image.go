@@ -70,7 +70,10 @@ func enterImage(name string) error {
 	if err := unix.Mount("overlay", newRoot, "overlay", 0, opts); err != nil {
 		return fmt.Errorf("mount overlay root: %w", err)
 	}
-	for from, to := range map[string]string{"/init": "/sbin/sax-init", "/bin/ss": "/usr/local/bin/ss"} {
+	for from, to := range map[string]string{"/init": "/sbin/sax-init", "/bin/ss": "/usr/local/bin/ss", engineInitrd: engineImage} {
+		if _, err := os.Stat(from); err != nil && from != "/init" {
+			continue // optional extras
+		}
 		if err := copyFile(from, newRoot+to, 0o755); err != nil {
 			return fmt.Errorf("copy %s into image: %w", from, err)
 		}
