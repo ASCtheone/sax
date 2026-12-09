@@ -30,6 +30,8 @@ import (
 
 type options struct {
 	kernel, initrd, console string
+	image, data             string
+	dataGiB                 int64
 	logPath                 string
 	mounts                  mountList
 	ports                   portList
@@ -47,6 +49,9 @@ func parseFlags() options {
 	var o options
 	flag.StringVar(&o.kernel, "kernel", filepath.Join(outDir, "vmlinux"), "uncompressed arm64 kernel Image")
 	flag.StringVar(&o.initrd, "initrd", filepath.Join(outDir, "initrd.gz"), "initramfs")
+	flag.StringVar(&o.image, "image", "", "read-only root filesystem image (erofs, from build-image.sh); -cm uses out/image/rootfs.erofs when present, \"none\" to skip it")
+	flag.StringVar(&o.data, "data", "", "persistent data disk (raw, sparse; created and formatted ext4 on first use); -cm defaults to out/data.img with an image")
+	flag.Int64Var(&o.dataGiB, "data-size", defaultDataGiB, "size in GiB of a new data disk")
 	flag.Var(&o.mounts, "ws", "share HOST[:GUEST][:ro] over virtio-fs (repeatable; GUEST defaults to the same path)")
 	flag.Var(&o.ports, "p", "map a port [HOSTIP:]HOSTPORT[:GUESTPORT] (repeatable; binds 127.0.0.1 unless HOSTIP is given)")
 	flag.Var(&o.socks, "sock", "forward a host unix socket HOSTPATH:GUESTPATH to a guest socket under /run (repeatable)")
@@ -113,7 +118,7 @@ func runOnce(o options) int {
 
 	argv := o.argv
 	if o.shell || len(argv) == 0 {
-		return m.interactive([]string{"/bin/ss"}, o.mounts.workdir())
+		return m.interactive(defaultShell(o), o.mounts.workdir())
 	}
 	start := time.Now()
 	code, err := m.run(argv, o.mounts.workdir(), os.Stdin, os.Stdout)
@@ -285,14 +290,41 @@ func memFlagSet() bool {
 	return set
 }
 
-// applyCMDefaults turns on networking, shares containerd/runc/buildkitd from
-// out/cm read-only at /opt/cm, and forwards both daemon sockets to out/.
+// noImage (-image none) makes -cm ignore out/image and use the out/cm share,
+// which is how build-image.sh builds a new image.
+const noImage = "none"
+
+// defaultShell is busybox sh in the guest image, else the initramfs's ss.
+func defaultShell(o options) []string {
+	if o.image != "" {
+		return []string{"/bin/sh", "-l"}
+	}
+	return []string{"/bin/ss"}
+}
+
+// applyCMDefaults turns on networking and forwards both daemon sockets to
+// out/. With the guest image (out/image/rootfs.erofs) the daemons come from
+// the image and state persists on out/data.img; without it they come from
+// out/cm shared read-only at /opt/cm and state lives in RAM.
 func applyCMDefaults(o *options, outDir string) {
 	o.net = true
 	if !memFlagSet() {
 		o.memMiB = dockerMemMiB
 	}
-	o.mounts = append(o.mounts, mountSpec{Host: filepath.Join(outDir, "cm"), Guest: "/opt/cm", ReadOnly: true})
+	switch o.image {
+	case noImage:
+		o.image = ""
+	case "":
+		if img := filepath.Join(outDir, "image", "rootfs.erofs"); fileExists(img) {
+			o.image = img
+		}
+	}
+	if o.image != "" && o.data == "" {
+		o.data = filepath.Join(outDir, "data.img")
+	}
+	if o.image == "" {
+		o.mounts = append(o.mounts, mountSpec{Host: filepath.Join(outDir, "cm"), Guest: "/opt/cm", ReadOnly: true})
+	}
 	for _, s := range []sockSpec{
 		{HostPath: filepath.Join(outDir, "containerd.sock"), GuestPath: "/run/containerd/containerd.sock"},
 		{HostPath: filepath.Join(outDir, "buildkitd.sock"), GuestPath: "/run/buildkit/buildkitd.sock"},
@@ -301,6 +333,11 @@ func applyCMDefaults(o *options, outDir string) {
 			o.socks = append(o.socks, s)
 		}
 	}
+}
+
+func fileExists(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.Mode().IsRegular()
 }
 
 func hasHostSock(l sockList, p string) bool {

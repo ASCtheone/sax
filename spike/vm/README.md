@@ -115,3 +115,32 @@ Findings:
 - **The BuildKit client works from the Mac** through a vsock-forwarded Unix socket, including the session that streams the build context. So `sax cm build` can run on the host, or in the engine.
 - **containerd's client must not run on the Mac.** Task stdio uses FIFOs that the *client* creates on its own filesystem and the shim opens, and logs and attach work the same way. A Mac-side containerd client can only manage images and metadata. That confirms the roadmap choice: **the engine runs in the guest, next to containerd**, and the Mac talks to the engine (Docker API) over a forwarded socket.
 - **Small-file I/O on bind mounts is the main performance risk** (node_modules). Plan: named volumes or a volume cache for dependency directories, virtio-fs cache tuning, and measuring against Docker Desktop's VirtioFS in phase 1.
+
+## Guest image + data disk (roadmap 0.2)
+`image/Dockerfile` builds the container-machine root filesystem:
+- Alpine 3.25 (pinned by digest), with ca-certificates, e2fsprogs and iptables-legacy (the kernel has xtables but no nf_tables).
+- Static builds of containerd 2.4.2, runc 1.5.3, BuildKit 0.35.1 (buildkitd + buildctl) and CNI plugins 1.10.0 (bridge, host-local, loopback, portmap, firewall, tuning).
+
+Every download is pinned by sha256, and the build fails on any dynamically linked binary. The output is `rootfs.erofs`, about 137 MB, compressed with lz4hc, all files owned by root, with fixed mtimes, plus a `.sha256` file.
+
+```
+./build-image.sh                  # BuildKit in the spike VM builds it → out/image/ (uses -cm -image none, so it needs out/cm)
+./out/saxvm -cm -- ctr -n sax images ls   # -cm now boots the image + out/data.img when out/image/rootfs.erofs exists
+./out/saxvm -cm -shell            # busybox sh in the image
+```
+CI (`.github/workflows/guest-image.yml`, ubuntu-24.04-arm) builds the same Dockerfile with `docker buildx` on PRs that touch it. A `guest-v*` tag publishes it as a release asset.
+
+**Boot path.** The host passes the disks as virtio-blk devices and tells sax-init which is which on the kernel command line (`sax.root=vda sax.data=vdb`). Then:
+1. sax-init in the initramfs mounts the erofs image read-only and puts a tmpfs overlay on top.
+2. It copies itself to `/sbin/sax-init` in the overlay, makes the overlay the root (MS_MOVE + chroot) and re-executes itself.
+3. It mounts the data disk at `/var/lib/sax` and bind-mounts `/var/lib/{containerd,buildkit,docker}` onto it.
+
+`out/data.img` is a sparse raw file (64 GiB by default, `-data-size`). sax-init formats it ext4 on first boot when it has no ext4 superblock, and never touches an existing one. `-image none` skips the image.
+
+Results (2026-12-09):
+| Test | Result |
+|---|---|
+| Boot with image, data disk, DHCP, containerd + buildkitd ready | 297–535 ms (first boot includes `mkfs.ext4`, which takes about 0.1 s with lazy init) |
+| Image built in one boot (`buildctl` from the Mac) is listed and runs in the next boot | ✓ |
+| Data disk on the Mac after alpine + a build | 43 MB actually allocated (sparse) |
+| Building the image itself in the VM | ✓ about 1 min cold. Needs `GODEBUG=http2client=0` for buildkitd: GitHub's CDN gives HTTP/2 `PROTOCOL_ERROR` through the VZ NAT. |
