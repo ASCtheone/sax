@@ -66,7 +66,7 @@ mkdir -p out && curl -sSL https://download.docker.com/linux/static/stable/aarch6
 ```
 
 Guest setup for it: clock from `sax.time=` (TLS), `/etc/{hosts,passwd,group,resolv.conf}`, host CA bundle at
-`/etc/ssl/certs/ca-certificates.crt`, cgroup2 at `/sys/fs/cgroup`, tmpfs `/var/lib/docker`, `DOCKER_RAMDISK=true` (initramfs root has no pivot_root).
+`/etc/ssl/certs/ca-certificates.crt`, cgroup2 at `/sys/fs/cgroup`, tmpfs `/var/lib/docker`. (Earlier this needed `DOCKER_RAMDISK=true`. The root is now a tmpfs; see `-cm` below.)
 dockerd log: `/run/dockerd.log`.
 
 Results (2026-12-09, Docker 29.10.1, containerd 2.4.2, runc 1.5.3):
@@ -81,3 +81,37 @@ Results (2026-12-09, Docker 29.10.1, containerd 2.4.2, runc 1.5.3):
 | `docker run -p 8080:80 nginx` + `saxvm -p 18080:8080`, curl from the Mac | ✓ |
 
 Gaps: images live in guest RAM and vanish on exit (no data disk); bridge containers have no internet; no buildx/compose plugins.
+
+## containerd + BuildKit without Docker (`-cm`, roadmap 0.1)
+`-cm` turns on `-net`, shares `out/cm` read-only at `/opt/cm`, defaults to 2 GiB RAM, and sax-init starts **containerd**, then
+**buildkitd** with its containerd worker (namespace `sax`, host network for `RUN`). Both sockets are forwarded to the Mac with the new
+`-sock HOSTPATH:GUESTPATH` flag (`out/containerd.sock`, `out/buildkitd.sock`). `-sock` can forward any guest socket under `/run`, which the guest enforces too.
+
+```
+mkdir -p out/cm && for b in containerd containerd-shim-runc-v2 ctr runc; do ln -f out/docker/$b out/cm/$b; done
+curl -sSL https://github.com/moby/buildkit/releases/download/v0.35.1/buildkit-v0.35.1.linux-arm64.tar.gz  | tar -xz -C out/cm --strip-components=1 bin/buildkitd
+curl -sSL https://github.com/moby/buildkit/releases/download/v0.35.1/buildkit-v0.35.1.darwin-arm64.tar.gz | tar -xz -C out    --strip-components=1 bin/buildctl
+./out/saxvm -cm -- /opt/cm/ctr -n sax version
+./out/saxvm -cm -ws ./app:/app -- /bin/ss     # then, from another Mac terminal:
+./out/buildctl --addr unix://$PWD/out/buildkitd.sock build --frontend dockerfile.v0 \
+  --local context=./app --local dockerfile=./app --output type=image,name=docker.io/library/app:latest
+```
+
+**pivot_root fixed:** sax-init now copies the initramfs into a tmpfs, moves it to `/` and re-executes itself, so runc can `pivot_root`.
+There's no `DOCKER_RAMDISK` and no `--no-pivot`. `-docker` still works.
+
+Results (2026-12-09, containerd 2.4.2, runc 1.5.3, BuildKit 0.35.1, 2 vCPU / 2 GiB, Wi-Fi). The full driver run is in the PR description.
+| Test | Result |
+|---|---|
+| Boot incl. root move, DHCP, containerd + buildkitd ready | 405–646 ms (containerd ~100 ms, buildkitd ~50 ms, DHCP ~120–290 ms) |
+| `ctr images pull alpine:3.22` (4 MiB) | 3.9–12.5 s: network and registry time, which varies between runs |
+| `ctr run --rm alpine echo` | ~0.15 s, including polling overhead |
+| **`buildctl build` from the Mac** over the forwarded socket, multi-stage, `RUN apk add`, context streamed from the Mac | ✓ cold 7.5 s, **cached 0.2 s** |
+| Built image is in containerd's store and runs with `ctr run` | ✓ |
+| Bind mount (virtio-fs) vs container tmpfs: 200 MB write / read | 100 / 50 ms vs 20 / 10 ms |
+| Bind mount vs tmpfs: create 5000 small files / stat walk / read all | **1030** / 20 / **480 ms** vs 30 / 0 / 10 ms (~35–50× slower) |
+
+Findings:
+- **The BuildKit client works from the Mac** through a vsock-forwarded Unix socket, including the session that streams the build context. So `sax cm build` can run on the host, or in the engine.
+- **containerd's client must not run on the Mac.** Task stdio uses FIFOs that the *client* creates on its own filesystem and the shim opens, and logs and attach work the same way. A Mac-side containerd client can only manage images and metadata. That confirms the roadmap choice: **the engine runs in the guest, next to containerd**, and the Mac talks to the engine (Docker API) over a forwarded socket.
+- **Small-file I/O on bind mounts is the main performance risk** (node_modules). Plan: named volumes or a volume cache for dependency directories, virtio-fs cache tuning, and measuring against Docker Desktop's VirtioFS in phase 1.

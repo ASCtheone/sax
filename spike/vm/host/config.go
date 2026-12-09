@@ -22,6 +22,9 @@ func buildConfig(o options) (*vz.VirtualMachineConfiguration, error) {
 	if o.docker {
 		cmdline = append(cmdline, "sax.docker=1")
 	}
+	if o.cm {
+		cmdline = append(cmdline, "sax.cm=1")
+	}
 	boot, err := vz.NewLinuxBootLoader(o.kernel,
 		vz.WithCommandLine(strings.Join(cmdline, " ")),
 		vz.WithInitrd(o.initrd))

@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"path"
+	"strings"
 )
 
 const (
@@ -35,9 +37,11 @@ const (
 	TypeConnect  byte = 8 // host->guest: JSON Connect, on ForwardPort
 )
 
-// Connect asks the guest to open a TCP connection to one of its own ports.
+// Connect asks the guest to open a TCP connection to one of its own loopback
+// ports, or (Path set) to a unix socket under /run.
 type Connect struct {
-	Port uint16 `json:"port"`
+	Port uint16 `json:"port,omitempty"`
+	Path string `json:"path,omitempty"`
 }
 
 // Request starts one process in the guest.
@@ -109,4 +113,12 @@ func ExitCode(b []byte) int {
 		return -1
 	}
 	return int(int32(binary.BigEndian.Uint32(b)))
+}
+
+// SockRoot is the only guest directory a forwarded unix socket may live in.
+const SockRoot = "/run/"
+
+// ValidSockPath reports whether p is a clean absolute path under SockRoot.
+func ValidSockPath(p string) bool {
+	return path.IsAbs(p) && path.Clean(p) == p && strings.HasPrefix(p, SockRoot) && len(p) > len(SockRoot)
 }

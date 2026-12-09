@@ -104,7 +104,14 @@ type guestDialer interface {
 	dialGuest() (net.Conn, error)
 }
 
-// forwarder owns the host listeners for every -p mapping of one VM.
+// target is one host listener and what the guest should connect it to.
+type target struct {
+	network, addr string // host side: "tcp" or "unix"
+	label         string
+	req           proto.Connect
+}
+
+// forwarder owns the host listeners for every -p / -sock mapping of one VM.
 type forwarder struct {
 	dial guestDialer
 	logf func(format string, args ...any)
@@ -112,57 +119,67 @@ type forwarder struct {
 	wg   sync.WaitGroup
 }
 
-// startForwards binds every host port first, so a busy port fails the run
-// before anything is served, then accepts in the background.
+// startForwards binds every -p host port, forwarding to guest TCP ports.
 func startForwards(ports portList, d guestDialer, logger *log.Logger) (*forwarder, error) {
+	ts := make([]target, len(ports))
+	for i, p := range ports {
+		ts[i] = target{network: "tcp", addr: p.hostAddr(), label: "-p " + p.String(), req: proto.Connect{Port: p.GuestPort}}
+	}
+	return startTargets(ts, d, logger)
+}
+
+// startTargets binds every host listener first, so a busy address fails the
+// run before anything is served, then accepts in the background.
+func startTargets(ts []target, d guestDialer, logger *log.Logger) (*forwarder, error) {
 	f := &forwarder{dial: d, logf: logger.Printf}
-	for _, p := range ports {
-		ln, err := net.Listen("tcp", p.hostAddr())
+	for _, t := range ts {
+		ln, err := net.Listen(t.network, t.addr)
 		if err != nil {
 			f.close()
-			return nil, fmt.Errorf("-p %s: %w", p.hostAddr(), err)
+			return nil, fmt.Errorf("%s: %w", t.label, err)
 		}
 		f.lns = append(f.lns, ln)
 	}
-	for i, p := range ports {
+	for i, t := range ts {
 		f.wg.Add(1)
-		go f.accept(f.lns[i], p)
+		go f.accept(f.lns[i], t)
 	}
 	return f, nil
 }
 
-func (f *forwarder) accept(ln net.Listener, p portSpec) {
+func (f *forwarder) accept(ln net.Listener, t target) {
 	defer f.wg.Done()
 	for {
 		c, err := ln.Accept()
 		if err != nil {
 			if !errors.Is(err, net.ErrClosed) {
-				f.logf("port %s: accept: %v", p, err)
+				f.logf("%s: accept: %v", t.label, err)
 			}
 			return
 		}
-		go f.handle(c, p)
+		go f.handle(c, t)
 	}
 }
 
-func (f *forwarder) handle(client net.Conn, p portSpec) {
+func (f *forwarder) handle(client net.Conn, t target) {
 	defer client.Close()
-	guest, err := f.openGuest(p.GuestPort)
+	guest, err := f.openGuest(t.req)
 	if err != nil {
-		f.logf("port %s: %v", p, err)
+		f.logf("%s: %v", t.label, err)
 		return
 	}
 	defer guest.Close()
 	splice(client, guest)
 }
 
-// openGuest dials the guest forward service and asks for a TCP port.
-func (f *forwarder) openGuest(port uint16) (net.Conn, error) {
+// openGuest dials the guest forward service and asks for a TCP port or a
+// unix socket path.
+func (f *forwarder) openGuest(req proto.Connect) (net.Conn, error) {
 	c, err := f.dial.dialGuest()
 	if err != nil {
 		return nil, fmt.Errorf("dial guest: %w", err)
 	}
-	if err := proto.WriteJSON(c, proto.TypeConnect, proto.Connect{Port: port}); err != nil {
+	if err := proto.WriteJSON(c, proto.TypeConnect, req); err != nil {
 		c.Close()
 		return nil, fmt.Errorf("send connect: %w", err)
 	}

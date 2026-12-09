@@ -33,9 +33,10 @@ type options struct {
 	logPath                 string
 	mounts                  mountList
 	ports                   portList
+	socks                   sockList
 	cpus                    uint
 	memMiB                  uint64
-	shell, net, docker      bool
+	shell, net, docker, cm  bool
 	bench                   int
 	argv                    []string
 }
@@ -48,6 +49,7 @@ func parseFlags() options {
 	flag.StringVar(&o.initrd, "initrd", filepath.Join(outDir, "initrd.gz"), "initramfs")
 	flag.Var(&o.mounts, "ws", "share HOST[:GUEST][:ro] over virtio-fs (repeatable; GUEST defaults to the same path)")
 	flag.Var(&o.ports, "p", "map a port [HOSTIP:]HOSTPORT[:GUESTPORT] (repeatable; binds 127.0.0.1 unless HOSTIP is given)")
+	flag.Var(&o.socks, "sock", "forward a host unix socket HOSTPATH:GUESTPATH to a guest socket under /run (repeatable)")
 	flag.StringVar(&o.console, "console", filepath.Join(outDir, "console.log"), "guest serial console log")
 	flag.StringVar(&o.logPath, "log", filepath.Join(outDir, "saxvm.log"), "host log (port-forward errors)")
 	flag.UintVar(&o.cpus, "cpus", 2, "vCPUs")
@@ -55,11 +57,15 @@ func parseFlags() options {
 	flag.BoolVar(&o.shell, "shell", false, "interactive shell (/bin/ss) in a PTY")
 	flag.BoolVar(&o.net, "net", false, "add a NAT network card (guest gets an address over DHCP)")
 	flag.BoolVar(&o.docker, "docker", false, "start a private dockerd in the guest (implies -net; binaries from out/docker)")
+	flag.BoolVar(&o.cm, "cm", false, "start containerd + buildkitd in the guest (implies -net; binaries from out/cm; sockets in out/)")
 	flag.IntVar(&o.bench, "bench", 0, "boot the VM N times and report timings")
 	flag.Parse()
 	o.argv = flag.Args()
 	if o.docker {
 		applyDockerDefaults(&o, outDir)
+	}
+	if o.cm {
+		applyCMDefaults(&o, outDir)
 	}
 	return o
 }
@@ -90,6 +96,18 @@ func runOnce(o options) int {
 		defer fwd.close()
 		for _, p := range o.ports {
 			fmt.Fprintf(os.Stderr, "saxvm: port %s\n", p)
+		}
+	}
+
+	if len(o.socks) > 0 {
+		fwd, err := startSockForwards(o, m)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "saxvm:", err)
+			return 1
+		}
+		defer fwd.close()
+		for _, s := range o.socks {
+			fmt.Fprintf(os.Stderr, "saxvm: socket %s\n", s)
 		}
 	}
 
@@ -229,11 +247,28 @@ func median(d []time.Duration) time.Duration {
 
 // startPorts binds the host side of every -p mapping, forwarding into d.
 func startPorts(o options, d guestDialer) (*forwarder, error) {
+	logger, err := hostLogger(o)
+	if err != nil {
+		return nil, err
+	}
+	return startForwards(o.ports, d, logger)
+}
+
+// startSockForwards binds every -sock host socket, forwarding into d.
+func startSockForwards(o options, d guestDialer) (*forwarder, error) {
+	logger, err := hostLogger(o)
+	if err != nil {
+		return nil, err
+	}
+	return startSocks(o.socks, d, logger)
+}
+
+func hostLogger(o options) (*log.Logger, error) {
 	f, err := os.OpenFile(o.logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		return nil, fmt.Errorf("open log: %w", err)
 	}
-	return startForwards(o.ports, d, log.New(f, "", log.LstdFlags))
+	return log.New(f, "", log.LstdFlags), nil
 }
 
 // dialGuest opens a vsock stream to sax-init's forward service.
@@ -243,14 +278,46 @@ func (m *machine) dialGuest() (net.Conn, error) {
 
 const dockerMemMiB = 2048
 
+// memFlagSet reports whether -mem was given explicitly.
+func memFlagSet() bool {
+	set := false
+	flag.Visit(func(f *flag.Flag) { set = set || f.Name == "mem" })
+	return set
+}
+
+// applyCMDefaults turns on networking, shares containerd/runc/buildkitd from
+// out/cm read-only at /opt/cm, and forwards both daemon sockets to out/.
+func applyCMDefaults(o *options, outDir string) {
+	o.net = true
+	if !memFlagSet() {
+		o.memMiB = dockerMemMiB
+	}
+	o.mounts = append(o.mounts, mountSpec{Host: filepath.Join(outDir, "cm"), Guest: "/opt/cm", ReadOnly: true})
+	for _, s := range []sockSpec{
+		{HostPath: filepath.Join(outDir, "containerd.sock"), GuestPath: "/run/containerd/containerd.sock"},
+		{HostPath: filepath.Join(outDir, "buildkitd.sock"), GuestPath: "/run/buildkit/buildkitd.sock"},
+	} {
+		if !hasHostSock(o.socks, s.HostPath) {
+			o.socks = append(o.socks, s)
+		}
+	}
+}
+
+func hasHostSock(l sockList, p string) bool {
+	for _, s := range l {
+		if s.HostPath == p {
+			return true
+		}
+	}
+	return false
+}
+
 // applyDockerDefaults turns on networking, shares the static Docker binaries
 // read-only at /opt/docker, and raises memory unless -mem was given
 // (image layers live in guest RAM for now).
 func applyDockerDefaults(o *options, outDir string) {
 	o.net = true
-	memSet := false
-	flag.Visit(func(f *flag.Flag) { memSet = memSet || f.Name == "mem" })
-	if !memSet {
+	if !memFlagSet() {
 		o.memMiB = dockerMemMiB
 	}
 	o.mounts = append(o.mounts, mountSpec{Host: filepath.Join(outDir, "docker"), Guest: "/opt/docker", ReadOnly: true})

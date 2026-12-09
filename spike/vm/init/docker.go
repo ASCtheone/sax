@@ -21,7 +21,7 @@ const (
 )
 
 // guestPath is PATH for sax-init's children and dockerd.
-const guestPath = "/bin:/usr/bin:/sbin:/usr/sbin:" + dockerBinDir
+const guestPath = "/bin:/usr/bin:/sbin:/usr/sbin:" + dockerBinDir + ":" + cmBinDir
 
 // mountCgroups mounts the unified cgroup v2 hierarchy and enables every
 // controller for children, which dockerd/runc need.
@@ -58,9 +58,8 @@ func startDocker() error {
 		"--exec-root=/run/docker",
 		"--iptables=false", "--ip6tables=false", // no iptables binary in the guest yet
 	)
-	// DOCKER_RAMDISK: the guest root is the initramfs, where pivot_root fails;
-	// runc then uses MS_MOVE + chroot instead.
-	cmd.Env = []string{"PATH=" + guestPath, "HOME=/root", "DOCKER_RAMDISK=true"}
+	// The root is a tmpfs (moveRootToTmpfs), so runc can pivot_root.
+	cmd.Env = []string{"PATH=" + guestPath, "HOME=/root"}
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start dockerd: %w", err)

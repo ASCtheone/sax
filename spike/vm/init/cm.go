@@ -1,0 +1,90 @@
+//go:build linux
+
+package main
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"time"
+)
+
+const (
+	cmBinDir       = "/opt/cm" // shared read-only from the host (out/cm)
+	containerdSock = "/run/containerd/containerd.sock"
+	buildkitSock   = "/run/buildkit/buildkitd.sock"
+	cmNamespace    = "sax"
+)
+
+// daemon is one long-running guest service started by sax-init.
+type daemon struct {
+	name    string
+	argv    []string
+	env     []string
+	sock    string
+	logPath string
+	timeout time.Duration
+}
+
+// start runs the daemon, logs to logPath and waits for its socket.
+func (d daemon) start() error {
+	if _, err := os.Stat(d.argv[0]); err != nil {
+		return fmt.Errorf("%s not found: %w", d.argv[0], err)
+	}
+	logFile, err := os.Create(d.logPath)
+	if err != nil {
+		return fmt.Errorf("create %s: %w", d.logPath, err)
+	}
+	t0 := time.Now()
+	cmd := exec.Command(d.argv[0], d.argv[1:]...)
+	cmd.Env = d.env
+	cmd.Stdout, cmd.Stderr = logFile, logFile
+	if err := cmd.Start(); err != nil {
+		logFile.Close()
+		return fmt.Errorf("start %s: %w", d.name, err)
+	}
+	go func() { _ = cmd.Wait(); logf("%s exited: %v", d.name, cmd.ProcessState) }()
+	if err := waitForSocket(d.sock, d.timeout); err != nil {
+		return fmt.Errorf("%s not ready (see %s): %w", d.name, d.logPath, err)
+	}
+	logf("%s ready in %v", d.name, time.Since(t0).Round(time.Millisecond))
+	return nil
+}
+
+// startCM runs containerd, then buildkitd on its containerd worker, when
+// sax.cm=1. Images and build cache live in the tmpfs root for the spike.
+func startCM() error {
+	if cmdlineValue("sax.cm") != "1" {
+		return nil
+	}
+	for _, dir := range []string{"/var/lib/containerd", "/var/lib/buildkit", "/run/containerd", "/run/buildkit"} {
+		if err := os.MkdirAll(dir, 0o711); err != nil {
+			return fmt.Errorf("mkdir %s: %w", dir, err)
+		}
+	}
+	env := []string{"PATH=" + guestPath, "HOME=/root"}
+	daemons := []daemon{
+		{
+			name: "containerd",
+			argv: []string{cmBinDir + "/containerd",
+				"--address", containerdSock, "--root", "/var/lib/containerd", "--state", "/run/containerd"},
+			env: env, sock: containerdSock, logPath: "/run/containerd.log", timeout: 30 * time.Second,
+		},
+		{
+			name: "buildkitd",
+			argv: []string{cmBinDir + "/buildkitd",
+				"--addr", "unix://" + buildkitSock, "--root", "/var/lib/buildkit",
+				"--oci-worker=false", "--containerd-worker=true",
+				"--containerd-worker-addr=" + containerdSock,
+				"--containerd-worker-namespace=" + cmNamespace,
+				"--containerd-worker-net=host"},
+			env: env, sock: buildkitSock, logPath: "/run/buildkitd.log", timeout: 30 * time.Second,
+		},
+	}
+	for _, d := range daemons {
+		if err := d.start(); err != nil {
+			return err
+		}
+	}
+	return nil
+}

@@ -65,11 +65,11 @@ func forward(c net.Conn) {
 		return
 	}
 	var req proto.Connect
-	if err := json.Unmarshal(b, &req); err != nil || req.Port == 0 {
+	if err := json.Unmarshal(b, &req); err != nil || (req.Port == 0) == (req.Path == "") {
 		_ = proto.Write(c, proto.TypeError, []byte("bad connect request"))
 		return
 	}
-	target, err := dialLocal(req.Port)
+	target, err := dialTarget(req)
 	if err != nil {
 		_ = proto.Write(c, proto.TypeError, []byte(err.Error()))
 		return
@@ -79,6 +79,22 @@ func forward(c net.Conn) {
 		return
 	}
 	splice(c, target)
+}
+
+// dialTarget opens the guest end: a loopback TCP port or a unix socket
+// under proto.SockRoot.
+func dialTarget(req proto.Connect) (net.Conn, error) {
+	if req.Path == "" {
+		return dialLocal(req.Port)
+	}
+	if !proto.ValidSockPath(req.Path) {
+		return nil, fmt.Errorf("socket path %q not allowed", req.Path)
+	}
+	c, err := net.DialTimeout("unix", req.Path, 2*time.Second)
+	if err != nil {
+		return nil, fmt.Errorf("guest socket %s: %w", req.Path, err)
+	}
+	return c, nil
 }
 
 // dialLocal tries IPv4 then IPv6 loopback, so servers bound to either work.
