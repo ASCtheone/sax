@@ -83,6 +83,19 @@ jobs:
           docker logs iso | grep -q '^1$'
           ! docker run -d -p 8080:80 alpine:3.22 true
           docker container prune -f
+          # I/O: foreground run, piped stdin, exec, logs -f
+          test "$(docker run --rm alpine:3.22 sh -c 'echo out; echo err >&2' 2>/dev/null)" = out
+          docker run --rm alpine:3.22 sh -c 'exit 3' || test $? -eq 3
+          test "$(docker run --rm alpine:3.22 echo hi)" = hi
+          test "$(printf 'a\nb\n' | docker run --rm -i alpine:3.22 wc -l)" = 2
+          docker run -d --name ex alpine:3.22 sleep 300
+          test "$(docker exec ex sh -c 'echo inside')" = inside
+          docker exec ex sh -c 'exit 5' || test $? -eq 5
+          test "$(echo x y z | docker exec -i ex wc -w)" = 3
+          docker rm -f ex
+          docker run -d --name tick alpine:3.22 sh -c 'for i in 1 2 3; do echo t$i; sleep 0.5; done'
+          test "$(docker logs -f tick | wc -l)" -eq 3
+          docker rm -f tick
           # the archive sax wrote loads into real dockerd too
           DOCKER_HOST= docker load -i /tmp/alpine.tar | grep -q 'Loaded image: alpine:3.22'
       - name: Engine log

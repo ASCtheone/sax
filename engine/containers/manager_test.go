@@ -3,6 +3,7 @@ package containers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"syscall"
@@ -19,12 +20,28 @@ import (
 // --- fake runtime ---
 
 type fakeTask struct {
-	pid        int
-	ignoreTerm bool
-	mu         sync.Mutex
-	signals    []syscall.Signal
-	exited     chan Exit
-	once       sync.Once
+	pid         int
+	ignoreTerm  bool
+	mu          sync.Mutex
+	signals     []syscall.Signal
+	sizes       []string
+	stdinClosed bool
+	exited      chan Exit
+	once        sync.Once
+}
+
+func (t *fakeTask) Resize(_ context.Context, w, h uint32) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.sizes = append(t.sizes, fmt.Sprintf("%dx%d", w, h))
+	return nil
+}
+
+func (t *fakeTask) CloseStdin(context.Context) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.stdinClosed = true
+	return nil
 }
 
 func (t *fakeTask) Pid() int            { return t.pid }
@@ -55,6 +72,41 @@ type fakeRuntime struct {
 	ignoreTerm bool
 	reattach   map[string]*fakeTask
 	deleteErr  error
+	cat        bool // tasks copy stdin to stdout and exit 0 on EOF
+	execs      []ExecSpec
+	lastExec   *fakeTask
+}
+
+func (f *fakeRuntime) Exec(_ context.Context, id, execID string, spec ExecSpec, io StdIO) (Task, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if spec.Args[0] == "nope" {
+		return nil, errors.New(`exec: "nope": executable file not found in $PATH`)
+	}
+	f.execs = append(f.execs, spec)
+	t := &fakeTask{pid: 99, exited: make(chan Exit, 1)}
+	f.lastExec = t
+	go func() {
+		if io.Stdin != nil {
+			b, _ := readAll(io.Stdin)
+			_, _ = io.Stdout.Write(b)
+		}
+		_, _ = io.Stdout.Write([]byte("exec:" + strings.Join(spec.Args, " ") + "\n"))
+		t.exit(len(spec.Args))
+	}()
+	return t, nil
+}
+
+func readAll(r interface{ Read([]byte) (int, error) }) ([]byte, error) {
+	var out []byte
+	buf := make([]byte, 512)
+	for {
+		n, err := r.Read(buf)
+		out = append(out, buf[:n]...)
+		if err != nil {
+			return out, nil
+		}
+	}
 }
 
 func newFakeRuntime() *fakeRuntime {
@@ -87,6 +139,22 @@ func (f *fakeRuntime) Start(_ context.Context, id string, io StdIO) (Task, error
 	f.tasks[id] = t
 	if f.output != "" {
 		_, _ = io.Stdout.Write([]byte(f.output))
+	}
+	if !f.cat && io.Stdin != nil { // containerd's cio always drains stdin into the FIFO
+		go func() { _, _ = readAll(io.Stdin) }()
+	}
+	if f.cat && io.Stdin != nil {
+		go func() {
+			buf := make([]byte, 512)
+			for {
+				n, err := io.Stdin.Read(buf)
+				_, _ = io.Stdout.Write(buf[:n])
+				if err != nil {
+					t.exit(0)
+					return
+				}
+			}
+		}()
 	}
 	return t, nil
 }
@@ -246,19 +314,20 @@ func TestStartLogsStopWait(t *testing.T) {
 	if len(all) != 1 || !strings.HasPrefix(all[0].Status, "Exited (143)") {
 		t.Fatalf("ps -a = %+v", all)
 	}
-	tty, entries, err := m.ContainerLogs(ctx, "web", api.LogsOptions{Stdout: true, Stderr: true, Tail: -1})
+	ls, err := m.ContainerLogs(ctx, "web", api.LogsOptions{Stdout: true, Stderr: true, Tail: -1})
+	tty, entries := ls.TTY, ls.Entries
 	if err != nil || tty || len(entries) != 1 || string(entries[0].Line) != "hello\n" {
 		t.Fatalf("logs = %v %+v %v", tty, entries, err)
 	}
-	if _, _, err := m.ContainerLogs(ctx, "web", api.LogsOptions{Stdout: true, Follow: true}); errs.Status(err) != 400 {
-		t.Fatalf("follow = %v", err)
+	if ls, err := m.ContainerLogs(ctx, "web", api.LogsOptions{Stdout: true, Follow: true}); err != nil || ls.Follow != nil {
+		t.Fatalf("follow of a stopped container must end at once: %+v %v", ls, err)
 	}
 	// restart appends to the same log
 	if err := m.RestartContainer(ctx, "web", api.StopOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, entries, _ := m.ContainerLogs(ctx, "web", api.LogsOptions{Stdout: true, Tail: -1}); len(entries) != 2 {
-		t.Fatalf("log after restart = %d entries", len(entries))
+	if ls, _ := m.ContainerLogs(ctx, "web", api.LogsOptions{Stdout: true, Tail: -1}); len(ls.Entries) != 2 {
+		t.Fatalf("log after restart = %d entries", len(ls.Entries))
 	}
 }
 

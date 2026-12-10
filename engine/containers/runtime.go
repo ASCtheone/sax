@@ -32,10 +32,20 @@ type CreateSpec struct {
 	Labels                  map[string]string
 }
 
-// StdIO is where a task's output goes.
+// StdIO is a process's standard streams; nil Stdin means no stdin.
 type StdIO struct {
+	Stdin          io.Reader
 	Stdout, Stderr io.Writer
 	TTY            bool
+}
+
+// ExecSpec is a process to run inside a running container.
+type ExecSpec struct {
+	Args       []string
+	Env        []string
+	Cwd, User  string
+	TTY        bool
+	Privileged bool
 }
 
 // Exit is how a task ended.
@@ -49,6 +59,8 @@ type Exit struct {
 type Task interface {
 	Pid() int
 	Signal(ctx context.Context, sig syscall.Signal) error
+	Resize(ctx context.Context, width, height uint32) error
+	CloseStdin(ctx context.Context) error
 	Exited() <-chan Exit
 }
 
@@ -61,4 +73,6 @@ type Runtime interface {
 	Reattach(ctx context.Context, id string, io StdIO) (Task, error)
 	// Delete removes the container, its task and its snapshot.
 	Delete(ctx context.Context, id string) error
+	// Exec starts an extra process in the running container id.
+	Exec(ctx context.Context, id, execID string, spec ExecSpec, io StdIO) (Task, error)
 }

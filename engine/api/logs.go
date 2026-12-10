@@ -19,6 +19,15 @@ type LogsOptions struct {
 	Since, Until   time.Time
 }
 
+// LogStream is the log so far and, when following, the lines still to
+// come (closed when the container stops). Stop ends following early.
+type LogStream struct {
+	TTY     bool
+	Entries []LogEntry
+	Follow  <-chan LogEntry
+	Stop    func()
+}
+
 // LogEntry is one logged line (Line keeps its newline).
 type LogEntry struct {
 	Stream string // stdout or stderr
@@ -39,27 +48,55 @@ func (s *Server) containerLogs(w http.ResponseWriter, r *http.Request, ref strin
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	tty, entries, err := s.backend.ContainerLogs(r.Context(), ref, o)
+	ls, err := s.backend.ContainerLogs(r.Context(), ref, o)
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
+	if ls.Stop != nil {
+		defer ls.Stop()
+	}
 	ct := multiplexedType
-	if tty {
+	if ls.TTY {
 		ct = rawStreamType
 	}
 	w.Header().Set("Content-Type", ct)
 	w.WriteHeader(http.StatusOK)
-	for _, e := range entries {
+	write := func(e LogEntry) {
 		line := e.Line
 		if o.Timestamps {
 			line = append([]byte(e.Time.UTC().Format(time.RFC3339Nano)+" "), line...)
 		}
-		if tty {
+		if ls.TTY {
 			_, _ = w.Write(line)
-			continue
+			return
 		}
 		_, _ = w.Write(frame(e.Stream, line))
+	}
+	for _, e := range ls.Entries {
+		write(e)
+	}
+	flush(w)
+	if ls.Follow == nil {
+		return
+	}
+	for {
+		select {
+		case e, ok := <-ls.Follow:
+			if !ok {
+				return
+			}
+			write(e)
+			flush(w)
+		case <-r.Context().Done():
+			return
+		}
+	}
+}
+
+func flush(w http.ResponseWriter) {
+	if f, ok := w.(http.Flusher); ok {
+		f.Flush()
 	}
 }
 

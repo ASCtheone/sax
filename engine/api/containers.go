@@ -57,13 +57,14 @@ type ContainerLifecycle interface {
 type ContainerQuery interface {
 	ListContainers(ctx context.Context, o ContainerListOptions) ([]container.Summary, error)
 	InspectContainer(ctx context.Context, ref string) (container.InspectResponse, error)
-	ContainerLogs(ctx context.Context, ref string, o LogsOptions) (tty bool, entries []LogEntry, err error)
+	ContainerLogs(ctx context.Context, ref string, o LogsOptions) (LogStream, error)
 }
 
 // ContainerBackend manages containers.
 type ContainerBackend interface {
 	ContainerLifecycle
 	ContainerQuery
+	ContainerIO
 }
 
 const maxCreateBody = 4 << 20
@@ -85,6 +86,12 @@ func (s *Server) containers(w http.ResponseWriter, r *http.Request) {
 		s.inspectContainer(w, r, ref)
 	case action == "logs" && r.Method == http.MethodGet:
 		s.containerLogs(w, r, ref)
+	case action == "attach" && r.Method == http.MethodPost:
+		s.attachContainer(w, r, ref)
+	case action == "resize" && r.Method == http.MethodPost:
+		s.resizeContainer(w, r, ref)
+	case action == "exec" && r.Method == http.MethodPost:
+		s.createExec(w, r, ref)
 	case r.Method == http.MethodPost:
 		s.containerAction(w, r, ref, action)
 	default:
