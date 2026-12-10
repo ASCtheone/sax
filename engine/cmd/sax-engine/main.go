@@ -26,6 +26,7 @@ import (
 	"github.com/asc/sax/engine/containers"
 	"github.com/asc/sax/engine/host"
 	"github.com/asc/sax/engine/networks"
+	"github.com/asc/sax/engine/ports"
 )
 
 // Set with -ldflags "-X main.version=... -X main.commit=...".
@@ -80,15 +81,12 @@ func run(o options) error {
 		return err
 	}
 	defer nets.Close()
-	mgr := containers.NewManager(context.Background(), store, b.Runtime(), nets)
+	mgr := containers.NewManager(context.Background(), store, b.Runtime(), nets, ports.New())
 	ln, err := listenUnix(o.listen)
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{
-		Handler:           api.New(api.Config{Version: version, GitCommit: commit, ID: id, RootDir: o.root}, engine{b, mgr}, host.Real{}),
-		ReadHeaderTimeout: 10 * time.Second,
-	}
+	srv := newHTTPServer(api.New(api.Config{Version: version, GitCommit: commit, ID: id, RootDir: o.root}, engine{b, mgr}, host.Real{}))
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	log.Printf("sax-engine %s: Docker API on unix://%s (containerd %s, namespace %s)", version, o.listen, o.containerd, o.namespace)
@@ -104,6 +102,21 @@ func run(o options) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return srv.Shutdown(ctx)
+}
+
+// closer ends long-lived streams (api.Server.Close).
+type closer interface {
+	http.Handler
+	Close()
+}
+
+// newHTTPServer serves h. Shutdown first ends h's long-lived streams
+// (the machine's port watch, logs -f, wait), so it finishes promptly;
+// other requests, such as a start or a pull, still run to completion.
+func newHTTPServer(h closer) *http.Server {
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second}
+	srv.RegisterOnShutdown(h.Close)
+	return srv
 }
 
 // listenUnix replaces a stale socket and restricts it to its owner group.

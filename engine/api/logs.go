@@ -48,7 +48,9 @@ func (s *Server) containerLogs(w http.ResponseWriter, r *http.Request, ref strin
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	ls, err := s.backend.ContainerLogs(r.Context(), ref, o)
+	ctx, cancel := s.streamContext(r)
+	defer cancel()
+	ls, err := s.backend.ContainerLogs(ctx, ref, o)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -88,7 +90,7 @@ func (s *Server) containerLogs(w http.ResponseWriter, r *http.Request, ref strin
 			}
 			write(e)
 			flush(w)
-		case <-r.Context().Done():
+		case <-ctx.Done():
 			return
 		}
 	}

@@ -131,6 +131,23 @@ jobs:
           docker logs cnet-app-1 | grep -q 'Name:.*db'
           (cd /tmp/cnet && docker compose -p cnet down)
           test -z "$(docker network ls -q --filter name=cnet)"
+          # published ports: -p, -P, loopback ranges, conflicts, release on stop
+          docker run -d --name ci-p -p 18080:80 --expose 81 -P alpine:3.22 sh -c 'while true; do hostname | nc -l -p 80; done'
+          sleep 1
+          curl -s --http0.9 -m5 http://127.0.0.1:18080/ | grep -q "$(docker inspect -f '{{.Config.Hostname}}' ci-p)"
+          docker port ci-p 80/tcp | grep -q '0.0.0.0:18080'
+          docker port ci-p 81/tcp | grep -Eq '0.0.0.0:(3[2-9]|[45][0-9]|60)[0-9]{3}'
+          docker ps --filter name=ci-p --format '{{.Ports}}' | grep -q '0.0.0.0:18080->80/tcp'
+          ! docker run -d --name ci-p2 -p 18080:80 alpine:3.22 sh -c 'while true; do hostname | nc -l -p 80; done' 2>/tmp/p2.err
+          grep -q 'port is already allocated' /tmp/p2.err
+          docker stop -t 1 ci-p
+          ! curl -sf --http0.9 -m3 http://127.0.0.1:18080/
+          docker start ci-p2
+          sleep 1
+          curl -s --http0.9 -m5 http://127.0.0.1:18080/ | grep -q "$(docker inspect -f '{{.Config.Hostname}}' ci-p2)"
+          docker run -d --name ci-p3 -p 127.0.0.1:18090-18095:80 alpine:3.22 sh -c 'while true; do hostname | nc -l -p 80; done'
+          docker port ci-p3 80/tcp | grep -q '127.0.0.1:1809[0-5]'
+          docker rm -f ci-p ci-p2 ci-p3
           # the archive sax wrote loads into real dockerd too
           DOCKER_HOST= docker load -i /tmp/alpine.tar | grep -q 'Loaded image: alpine:3.22'
       - name: Engine log

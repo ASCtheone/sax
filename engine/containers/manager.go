@@ -14,6 +14,7 @@ import (
 	"github.com/asc/sax/engine/api"
 	"github.com/asc/sax/engine/errs"
 	"github.com/asc/sax/engine/networks"
+	"github.com/asc/sax/engine/ports"
 )
 
 const (
@@ -27,6 +28,7 @@ type Manager struct {
 	store *Store
 	rt    Runtime
 	nets  *networks.Manager
+	ports *ports.Proxy
 	now   func() time.Time
 
 	mu    sync.Mutex // guards tasks, notes, ops, hubs and execs
@@ -58,8 +60,8 @@ type notifier struct{ exit, removed *event }
 
 // NewManager loads the store, reattaches to tasks that outlived a
 // previous engine and answers DNS for the networks' containers.
-func NewManager(ctx context.Context, store *Store, rt Runtime, nets *networks.Manager) *Manager {
-	m := &Manager{store: store, rt: rt, nets: nets, now: time.Now,
+func NewManager(ctx context.Context, store *Store, rt Runtime, nets *networks.Manager, proxy *ports.Proxy) *Manager {
+	m := &Manager{store: store, rt: rt, nets: nets, ports: proxy, now: time.Now,
 		tasks: map[string]*running{}, notes: map[string]*notifier{}, ops: map[string]*sync.Mutex{},
 		hubs: map[string]*hub{}, execs: map[string]*execRec{}, netMu: map[string]*sync.Mutex{}}
 	nets.SetResolver(m.resolveName)
@@ -177,6 +179,10 @@ func (m *Manager) CreateContainer(ctx context.Context, o api.CreateOptions) (con
 	if err != nil {
 		return container.CreateResponse{}, err
 	}
+	warnings, err := portConfig(&cfg, &hc, img.Config.ExposedPorts)
+	if err != nil {
+		return container.CreateResponse{}, err
+	}
 	r, err := m.newRecord(name, cfg, hc, img)
 	if err != nil {
 		return container.CreateResponse{}, err
@@ -195,7 +201,7 @@ func (m *Manager) CreateContainer(ctx context.Context, o api.CreateOptions) (con
 		_ = m.store.Remove(r.ID)
 		return container.CreateResponse{}, fmt.Errorf("create container: %w", err)
 	}
-	return container.CreateResponse{ID: r.ID, Warnings: []string{}}, nil
+	return container.CreateResponse{ID: r.ID, Warnings: append([]string{}, warnings...)}, nil
 }
 
 // newRecord fills Docker's defaults from the image.
@@ -272,6 +278,10 @@ func (m *Manager) startLocked(ctx context.Context, r Record) error {
 	}
 	r, err := m.setupNetwork(ctx, r)
 	if err != nil { // wakes docker run's waiter and honours --rm
+		return m.startFailed(r.ID, err)
+	}
+	if r, err = m.publish(r); err != nil {
+		m.teardownNetwork(r.ID)
 		return m.startFailed(r.ID, err)
 	}
 	log, err := openLog(m.logPath(r.ID))
@@ -384,6 +394,12 @@ func (m *Manager) autoRemove(id string) {
 		_ = m.removeLocked(context.Background(), r)
 	}
 }
+
+// PublishedPorts lists every published port (for the machine's mirror).
+func (m *Manager) PublishedPorts() []ports.Mapping { return m.ports.Snapshot() }
+
+// WatchPorts signals changes of the published ports until stop.
+func (m *Manager) WatchPorts() (<-chan struct{}, func()) { return m.ports.Watch() }
 
 // exitingEvent is the exit event of a task that ended but is still
 // tearing down, or nil.
@@ -718,6 +734,7 @@ func (m *Manager) readopt(ctx context.Context, r Record) {
 			m.mu.Lock()
 			m.tasks[r.ID] = rn
 			m.mu.Unlock()
+			m.republish(r)
 			go m.watch(r.ID, rn)
 			return
 		}
