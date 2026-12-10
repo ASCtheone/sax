@@ -33,6 +33,18 @@ type CreateSpec struct {
 	HostsFile, ResolvFile, HostnameFile string
 	CapAdd, CapDrop                     []string
 	Labels                              map[string]string
+	Mounts                              []MountSpec // parents before children
+}
+
+// MountSpec is one resolved mount of a container.
+type MountSpec struct {
+	Type        string // "bind" or "tmpfs"
+	Source      string
+	Destination string
+	Options     []string
+	// a volume: if its directory is empty at create, the image's content
+	// at Destination is copied into it, as Docker does
+	CopyUp bool
 }
 
 // StdIO is a process's standard streams; nil Stdin means no stdin.

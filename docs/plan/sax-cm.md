@@ -182,6 +182,24 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - preserving the client's source address (the proxy shows the gateway, as docker-proxy does);
   - sax-init does not reap orphans yet, so a restarted engine or an exited shim stays a zombie.
 
+
+**1.5a result (2026-12-10): volumes done; events, restart policies and health checks follow in 1.5b, `system df`/`prune` in 1.5c.**
+- `docker volume create/ls/inspect/rm/prune` (local driver) with Docker's filters (`name`, `label`, `dangling`, `driver`) and errors (409 for a volume any container mounts, `rm -f` ignores a missing one). Prune takes only anonymous volumes unless `all=true`, as API 1.42 and later do. Volumes live in `<root>/volumes/<name>/_data`.
+- `-v`, `--mount` (bind, volume, tmpfs), `--tmpfs`, `--volumes-from` (with `:ro`), and the image's and the config's `VOLUME` as anonymous volumes.
+  - Docker's rules: absolute destinations other than `/`, no duplicate mount points, `-v` creates a missing bind source while `--mount` refuses it, and the modes `ro`, `rw`, `nocopy` and propagation (`z`, `Z` and Desktop's consistency hints are accepted and ignored).
+  - A named volume is created on first use. An empty volume gets the image's content at its mount point (copy-up, with owners and modes), read from the container's new snapshot. Paths resolve inside the rootfs, so an image symlink cannot reach the host.
+  - Mounts are ordered parents first. A user mount at `/etc/hosts`, `resolv.conf` or `hostname` replaces the generated file.
+  - `rm -v` and the engine's own `--rm` removal take the container's anonymous volumes (also those shared through `--volumes-from`) once no other container mounts them; named volumes stay. A failed create removes only the volumes it made that nobody else uses.
+  - Copy-ups are serialised per volume, so containers created at once on a new volume copy into it once.
+- Bind mounts from the Mac work under the shared home directory, which the machine mounts at the same path in the guest: `-v $PWD:/app` behaves as with Docker Desktop.
+- `inspect` (`Mounts`, `Config.Volumes`) and `ps` show the mounts as Docker does.
+- Working with the real CLI from the Mac: named and anonymous volumes, copy-up, read-write and read-only binds from the Mac, tmpfs, `--volumes-from`, rm in use, `rm -v`, prune with and without `-a`, and compose named volumes with `down -v`.
+- Not yet:
+  - volume driver options (`type`, `device`, `o`: NFS and tmpfs volumes) and volume subpaths;
+  - non-recursive bind options;
+  - Mac paths outside the shared home directory (they resolve in the guest);
+  - `UsageData` sizes, which come with `system df` (1.5c).
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |

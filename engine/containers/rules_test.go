@@ -100,25 +100,19 @@ func TestParseSignal(t *testing.T) {
 }
 
 func TestUnsupported(t *testing.T) {
-	ok := []container.HostConfig{{}, {NetworkMode: "host"}, {NetworkMode: "none"}, {NetworkMode: "bridge"}, {NetworkMode: "default"}, {Privileged: true, AutoRemove: true}}
+	ok := []container.HostConfig{{}, {Binds: []string{"/a:/b"}}, {Mounts: []mount.Mount{{Type: mount.TypeBind}}}, {VolumesFrom: []string{"x"}}, {NetworkMode: "host"}, {NetworkMode: "none"}, {NetworkMode: "bridge"}, {NetworkMode: "default"}, {Privileged: true, AutoRemove: true}}
 	for _, hc := range ok {
 		if err := unsupported(&container.Config{}, &hc); err != nil {
 			t.Errorf("unsupported(%+v) = %v", hc, err)
 		}
 	}
 	bad := []container.HostConfig{
-		{Binds: []string{"/a:/b"}},
-		{Mounts: []mount.Mount{{Type: mount.TypeBind}}},
 		{RestartPolicy: container.RestartPolicy{Name: "always"}},
-		{VolumesFrom: []string{"x"}},
 	}
 	for _, hc := range bad {
 		err := unsupported(&container.Config{}, &hc)
 		if err == nil || !strings.Contains(err.Error(), "sax") {
 			t.Errorf("unsupported(%+v) = %v", hc, err)
 		}
-	}
-	if err := unsupported(&container.Config{Volumes: map[string]struct{}{"/data": {}}}, &container.HostConfig{}); err == nil {
-		t.Error("anonymous volumes accepted")
 	}
 }

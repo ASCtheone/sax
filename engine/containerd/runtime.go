@@ -103,7 +103,7 @@ func (r runtime) Create(ctx context.Context, s containers.CreateSpec) error {
 		labels[k] = v
 	}
 	opts := append([]oci.SpecOpts{oci.WithImageConfig(img)}, specOpts(s)...)
-	_, err = r.b.client.NewContainer(ctx, s.ID,
+	c, err := r.b.client.NewContainer(ctx, s.ID,
 		client.WithImage(img),
 		client.WithSnapshotter(snapshotter),
 		client.WithNewSnapshot(s.ID, img),
@@ -111,7 +111,14 @@ func (r runtime) Create(ctx context.Context, s containers.CreateSpec) error {
 		client.WithContainerLabels(labels),
 		client.WithNewSpec(opts...),
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	if err := r.copyUp(ctx, s); err != nil {
+		_ = c.Delete(context.WithoutCancel(ctx), client.WithSnapshotCleanup)
+		return err
+	}
+	return nil
 }
 
 // Start creates and starts the task with output to io.

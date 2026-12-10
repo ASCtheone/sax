@@ -27,6 +27,7 @@ import (
 	"github.com/asc/sax/engine/host"
 	"github.com/asc/sax/engine/networks"
 	"github.com/asc/sax/engine/ports"
+	"github.com/asc/sax/engine/volumes"
 )
 
 // Set with -ldflags "-X main.version=... -X main.commit=...".
@@ -81,7 +82,11 @@ func run(o options) error {
 		return err
 	}
 	defer nets.Close()
-	mgr := containers.NewManager(context.Background(), store, b.Runtime(), nets, ports.New())
+	vols, err := volumes.Open(filepath.Join(o.root, "volumes"))
+	if err != nil {
+		return err
+	}
+	mgr := containers.NewManager(context.Background(), store, b.Runtime(), nets, ports.New(), vols)
 	ln, err := listenUnix(o.listen)
 	if err != nil {
 		return err

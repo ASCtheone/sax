@@ -15,6 +15,7 @@ import (
 	"github.com/asc/sax/engine/errs"
 	"github.com/asc/sax/engine/networks"
 	"github.com/asc/sax/engine/ports"
+	"github.com/asc/sax/engine/volumes"
 )
 
 const (
@@ -29,6 +30,8 @@ type Manager struct {
 	rt    Runtime
 	nets  *networks.Manager
 	ports *ports.Proxy
+	vols  *volumes.Store
+	volMu sync.Mutex // volume use changes: taken before mu, never under it
 	now   func() time.Time
 
 	mu    sync.Mutex // guards tasks, notes, ops, hubs and execs
@@ -60,8 +63,8 @@ type notifier struct{ exit, removed *event }
 
 // NewManager loads the store, reattaches to tasks that outlived a
 // previous engine and answers DNS for the networks' containers.
-func NewManager(ctx context.Context, store *Store, rt Runtime, nets *networks.Manager, proxy *ports.Proxy) *Manager {
-	m := &Manager{store: store, rt: rt, nets: nets, ports: proxy, now: time.Now,
+func NewManager(ctx context.Context, store *Store, rt Runtime, nets *networks.Manager, proxy *ports.Proxy, vols *volumes.Store) *Manager {
+	m := &Manager{store: store, rt: rt, nets: nets, ports: proxy, vols: vols, now: time.Now,
 		tasks: map[string]*running{}, notes: map[string]*notifier{}, ops: map[string]*sync.Mutex{},
 		hubs: map[string]*hub{}, execs: map[string]*execRec{}, netMu: map[string]*sync.Mutex{}}
 	nets.SetResolver(m.resolveName)
@@ -183,6 +186,10 @@ func (m *Manager) CreateContainer(ctx context.Context, o api.CreateOptions) (con
 	if err != nil {
 		return container.CreateResponse{}, err
 	}
+	mreq, err := parseMounts(cfg, hc, img.Config.Volumes)
+	if err != nil {
+		return container.CreateResponse{}, err
+	}
 	r, err := m.newRecord(name, cfg, hc, img)
 	if err != nil {
 		return container.CreateResponse{}, err
@@ -190,15 +197,16 @@ func (m *Manager) CreateContainer(ctx context.Context, o api.CreateOptions) (con
 	r.Networks = eps
 	unlock := m.lockOp(r.ID) // a concurrent rm waits until containerd has it
 	defer unlock()
-	if err := m.store.Add(r); err != nil {
+	r, undoVolumes, err := m.storeWithMounts(r, mreq)
+	if err != nil {
 		return container.CreateResponse{}, err
 	}
 	if err := m.writeNetFiles(r); err != nil { // bind mount sources must exist
-		_ = m.store.Remove(r.ID)
+		m.unstore(r.ID, undoVolumes)
 		return container.CreateResponse{}, err
 	}
 	if err := m.rt.Create(ctx, m.createSpec(r)); err != nil {
-		_ = m.store.Remove(r.ID)
+		m.unstore(r.ID, undoVolumes)
 		return container.CreateResponse{}, fmt.Errorf("create container: %w", err)
 	}
 	return container.CreateResponse{ID: r.ID, Warnings: append([]string{}, warnings...)}, nil
@@ -249,6 +257,7 @@ func (m *Manager) createSpec(r Record) CreateSpec {
 		CapAdd:   r.HostConfig.CapAdd, CapDrop: r.HostConfig.CapDrop, Labels: r.Config.Labels,
 	}
 	m.netSpec(r, &s)
+	s.Mounts = m.mountSpecs(r)
 	return s
 }
 
@@ -391,7 +400,7 @@ func (m *Manager) autoRemove(id string) {
 	}
 	defer unlock()
 	if !m.isRunning(id) {
-		_ = m.removeLocked(context.Background(), r)
+		_ = m.autoRemoveLocked(context.Background(), r)
 	}
 }
 
@@ -581,7 +590,13 @@ func (m *Manager) RemoveContainer(ctx context.Context, ref string, o api.RemoveO
 			return err
 		}
 	}
-	return m.removeLocked(ctx, r)
+	if err := m.removeLocked(ctx, r); err != nil {
+		return err
+	}
+	if o.Volumes { // rm -v
+		m.dropAnonymousVolumes(r)
+	}
+	return nil
 }
 
 func (m *Manager) removeLocked(ctx context.Context, r Record) error {
@@ -600,19 +615,35 @@ func (m *Manager) removeLocked(ctx context.Context, r Record) error {
 		m.fireRemoved(r.ID, 0, "removal failed: "+err.Error(), false)
 		return fmt.Errorf("remove container: %w", err)
 	}
-	m.mu.Lock() // removal and its event are atomic for WaitContainer
-	defer m.mu.Unlock()
-	final, _ := m.store.Get(r.ID)
-	if err := m.store.Remove(r.ID); err != nil {
+	return m.forget(r.ID)
+}
+
+// autoRemoveLocked is the engine's own removal of a --rm container, which
+// takes the container's anonymous volumes along, as Docker's does.
+func (m *Manager) autoRemoveLocked(ctx context.Context, r Record) error {
+	if err := m.removeLocked(ctx, r); err != nil {
 		return err
 	}
-	m.fireRemovedLocked(r.ID, final.State.ExitCode, "", true)
-	delete(m.ops, r.ID)
-	delete(m.hubs, r.ID)
-	delete(m.netMu, r.ID)
-	for id, e := range m.execs {
-		if e.containerID == r.ID {
-			delete(m.execs, id)
+	m.dropAnonymousVolumes(r)
+	return nil
+}
+
+// forget drops a removed container's record and state, and fires its
+// removal (atomically for WaitContainer).
+func (m *Manager) forget(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	final, _ := m.store.Get(id)
+	if err := m.store.Remove(id); err != nil {
+		return err
+	}
+	m.fireRemovedLocked(id, final.State.ExitCode, "", true)
+	delete(m.ops, id)
+	delete(m.hubs, id)
+	delete(m.netMu, id)
+	for eid, e := range m.execs {
+		if e.containerID == id {
+			delete(m.execs, eid)
 		}
 	}
 	return nil
@@ -705,47 +736,4 @@ func (m *Manager) PruneContainers(ctx context.Context, filters map[string][]stri
 		unlock()
 	}
 	return report, nil
-}
-
-// reconcile adopts tasks that outlived the engine and settles containers
-// whose task vanished (a machine restart).
-func (m *Manager) reconcile(ctx context.Context) {
-	for _, r := range m.store.List() {
-		switch r.State.Status {
-		case container.StateRunning:
-			m.readopt(ctx, r)
-		case container.StateRemoving, container.StateDead:
-			_ = m.removeLocked(ctx, r)
-		case container.StateExited:
-			if r.HostConfig.AutoRemove {
-				_ = m.removeLocked(ctx, r)
-			}
-		}
-	}
-}
-
-func (m *Manager) readopt(ctx context.Context, r Record) {
-	log, err := openLog(m.logPath(r.ID))
-	if err == nil {
-		rn := &running{log: log, out: log.stream("stdout"), err: log.stream("stderr")}
-		task, terr := m.rt.Reattach(ctx, r.ID, m.streams(r, rn))
-		if terr == nil {
-			rn.task = task
-			m.mu.Lock()
-			m.tasks[r.ID] = rn
-			m.mu.Unlock()
-			m.republish(r)
-			go m.watch(r.ID, rn)
-			return
-		}
-		_ = log.Close()
-	}
-	m.teardownNetwork(r.ID)
-	_, _ = m.store.Update(r.ID, func(r Record) Record {
-		r.State.Status, r.State.Pid, r.State.ExitCode, r.State.FinishedAt = container.StateExited, 0, lostExitCode, m.now().UTC()
-		return r
-	})
-	if r.HostConfig.AutoRemove {
-		_ = m.removeLocked(ctx, r)
-	}
 }

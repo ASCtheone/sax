@@ -36,7 +36,9 @@ func (m *Manager) ListContainers(_ context.Context, o api.ContainerListOptions) 
 		if !match.ok(r) {
 			continue
 		}
-		out = append(out, summary(r, now))
+		sum := summary(r, now)
+		sum.Mounts = m.mountPoints(r)
+		out = append(out, sum)
 		if o.Limit > 0 && len(out) == o.Limit {
 			break
 		}
@@ -172,7 +174,7 @@ func (m *Manager) InspectContainer(_ context.Context, ref string) (container.Ins
 		},
 		Image: r.ImageID, Name: "/" + r.Name, RestartCount: r.RestartCount, Driver: storageDriver,
 		Platform: "linux", LogPath: m.logPath(r.ID), HostConfig: &hc, Config: &cfg,
-		Mounts: []container.MountPoint{}, ExecIDs: nil,
+		Mounts: m.mountPoints(r), ExecIDs: nil,
 		NetworkSettings: m.networkSettings(r),
 	}, nil
 }

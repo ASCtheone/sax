@@ -22,6 +22,7 @@ import (
 	"github.com/asc/sax/engine/containers"
 	"github.com/asc/sax/engine/networks"
 	"github.com/asc/sax/engine/ports"
+	"github.com/asc/sax/engine/volumes"
 )
 
 var (
@@ -103,7 +104,7 @@ func TestContainerLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t), ports.New())
+	m := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t), ports.New(), itVols(t))
 
 	id := newCtr(t, m, "it-exit", "sh", "-c", "echo out; echo err >&2; exit 7")
 	ch, _ := m.WaitContainer(ctx, id, container.WaitConditionNextExit)
@@ -159,13 +160,13 @@ func TestReattachAfterRestart(t *testing.T) {
 	b := ctrBackend(t)
 	dir := t.TempDir()
 	store, _ := containers.OpenStore(dir)
-	first := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t), ports.New())
+	first := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t), ports.New(), itVols(t))
 	id := newCtr(t, first, "it-survivor", "sh", "-c", "trap 'exit 5' TERM; while true; do sleep 0.1; done")
 	if err := first.StartContainer(ctx, id); err != nil {
 		t.Fatal(err)
 	}
 	store2, _ := containers.OpenStore(dir)
-	second := containers.NewManager(ctx, store2, b.Runtime(), sharedNets(t), ports.New())
+	second := containers.NewManager(ctx, store2, b.Runtime(), sharedNets(t), ports.New(), itVols(t))
 	insp, err := second.InspectContainer(ctx, id)
 	if err != nil || !insp.State.Running {
 		t.Fatalf("after restart = %+v %v", insp.State, err)
@@ -196,7 +197,7 @@ func TestAttachExecFollow(t *testing.T) {
 	ctx := context.Background()
 	b := ctrBackend(t)
 	store, _ := containers.OpenStore(t.TempDir())
-	m := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t), ports.New())
+	m := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t), ports.New(), itVols(t))
 
 	resp, err := m.CreateContainer(ctx, api.CreateOptions{Req: container.CreateRequest{
 		Config:     &container.Config{Image: "alpine:3.22", Cmd: []string{"wc", "-l"}, OpenStdin: true, StdinOnce: true, AttachStdin: true},
@@ -295,7 +296,7 @@ func TestNetworking(t *testing.T) {
 	ctx := context.Background()
 	b := ctrBackend(t)
 	store, _ := containers.OpenStore(t.TempDir())
-	m := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t), ports.New())
+	m := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t), ports.New(), itVols(t))
 	if _, err := m.NetworkCreate(ctx, network.CreateRequest{Name: "it-app", IPAM: &network.IPAM{Config: []network.IPAMConfig{{Subnet: netip.MustParsePrefix("10.123.0.0/24")}}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -342,7 +343,7 @@ func TestPublishedPorts(t *testing.T) {
 	ctx := context.Background()
 	b := ctrBackend(t)
 	store, _ := containers.OpenStore(t.TempDir())
-	m := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t), ports.New())
+	m := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t), ports.New(), itVols(t))
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -382,5 +383,46 @@ func TestPublishedPorts(t *testing.T) {
 	if c, err := net.DialTimeout("tcp", "127.0.0.1:"+hostPort, time.Second); err == nil {
 		c.Close()
 		t.Fatal("port still published after stop")
+	}
+}
+
+func itVols(t *testing.T) *volumes.Store {
+	t.Helper()
+	v, err := volumes.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// Volumes get the image's content on first use; binds and tmpfs mount.
+func TestVolumeMounts(t *testing.T) {
+	ctx := context.Background()
+	b := ctrBackend(t)
+	store, _ := containers.OpenStore(t.TempDir())
+	vols := itVols(t)
+	m := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t), ports.New(), vols)
+	host := t.TempDir()
+	if err := os.WriteFile(host+"/h", []byte("host"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hc := container.HostConfig{Binds: []string{"it-etc:/etc", host + ":/b:ro"}, Tmpfs: map[string]string{"/scratch": "size=1m"}}
+	code, out := runIn(t, m, hc, nil, "sh", "-c", "cat /b/h && mount | grep ' /scratch ' && ! touch /b/x 2>/dev/null")
+	if code != 0 || !strings.Contains(out, "host") || !strings.Contains(out, "tmpfs") {
+		t.Fatalf("mounts: %d %s", code, out)
+	}
+	// a regular file: alpine's os-release is a relative symlink, copied as is
+	if fi, err := os.Lstat(vols.Path("it-etc") + "/passwd"); err != nil || !fi.Mode().IsRegular() {
+		t.Fatalf("copy-up: %v", err)
+	}
+	if fi, err := os.Lstat(vols.Path("it-etc") + "/os-release"); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("copy-up kept symlinks: %v", err)
+	}
+	// a second use of the (no longer empty) volume sees the same files
+	if code, out := runIn(t, m, container.HostConfig{Binds: []string{"it-etc:/x"}}, nil, "test", "-f", "/x/os-release"); code != 0 {
+		t.Fatalf("reuse: %d %s", code, out)
+	}
+	if err := m.VolumeRemove(ctx, "it-etc", false); err != nil {
+		t.Fatal(err)
 	}
 }
