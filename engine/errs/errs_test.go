@@ -17,6 +17,7 @@ func TestStatus(t *testing.T) {
 		{Invalid("bad ref"), http.StatusBadRequest},
 		{Unauthorized("denied"), http.StatusUnauthorized},
 		{NotModified("already started"), http.StatusNotModified},
+		{Forbidden("predefined"), http.StatusForbidden},
 		{fmt.Errorf("wrapped: %w", NotFound("x")), http.StatusNotFound},
 		{errors.New("boom"), http.StatusInternalServerError},
 	}

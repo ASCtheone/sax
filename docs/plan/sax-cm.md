@@ -146,6 +146,23 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - `docker logs -f`, which ends when the container exits.
 - Still open: attach over websocket (not used by the CLI); log rotation, including the `max-size` option.
 
+**1.4a result (2026-12-10): networks done; `-p` follows in 1.4b.**
+- `docker network create/ls/inspect/rm/prune/connect/disconnect`, with Docker's filters, its errors (403 for predefined networks and active endpoints) and the predefined `bridge`, `host` and `none` networks.
+- Bridge networks run on CNI (bridge, host-local IPAM, firewall), with leases and the result cache on tmpfs so a reboot starts clean.
+  - Each container gets a network namespace pinned at `/run/sax/netns/<id>`, created at every start and removed at exit. The stable path lets `container:<id>` be fixed at create time.
+  - Subnets come from Docker's default pools (172.17–31/16, then 192.168/20s), skipping the host's own networks. `--subnet`, `--gateway`, `--ip-range`, `--ip`, `--internal` and the bridge name option are supported.
+  - `network rm` deletes the bridge interface.
+- An embedded DNS server listens on each user-defined network's gateway. It finds the asking container by its source address, resolves container names, aliases and short IDs across all of that container's networks, and forwards everything else to the host's resolvers (systemd-resolved's real ones on a stub host). As in Docker, the default bridge has no name resolution.
+- Generated `/etc/hosts`, `resolv.conf` and `hostname` are bind-mounted into the container. `--network host`, `none` and `container:<id>` (which shares the target's hostname and files) work.
+- Like Docker, an unknown network is an error at start, not at create, so the CLI does not try to pull the image first.
+- Working with the real CLI: name and alias resolution, live connect and disconnect, egress through NAT, every network mode, and `docker compose up -d` (services find each other by name).
+- Not yet:
+  - attached `compose up`, which needs `/events` (1.5); `GET /volumes` answers an empty list until then;
+  - isolation between different bridge networks (Docker's DOCKER-ISOLATION chains);
+  - IPv6;
+  - legacy `--link`;
+  - a DNS name index (each lookup scans the container records, which is fine at compose scale).
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |

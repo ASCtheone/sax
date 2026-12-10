@@ -65,6 +65,29 @@ func TestSpecHostNetwork(t *testing.T) {
 	}
 }
 
+func TestSpecSandbox(t *testing.T) {
+	s := applySpec(t, specOpts(saxc.CreateSpec{Path: "/x", NetNS: "/run/sax/netns/c1",
+		HostsFile: "/d/hosts", ResolvFile: "/d/resolv.conf", HostnameFile: "/d/hostname"}))
+	var path string
+	for _, ns := range s.Linux.Namespaces {
+		if ns.Type == specs.NetworkNamespace {
+			path = ns.Path
+		}
+	}
+	if path != "/run/sax/netns/c1" {
+		t.Fatalf("netns = %q", path)
+	}
+	got := map[string]string{}
+	for _, m := range s.Mounts {
+		if m.Type == "bind" {
+			got[m.Destination] = m.Source
+		}
+	}
+	if got["/etc/hosts"] != "/d/hosts" || got["/etc/resolv.conf"] != "/d/resolv.conf" || got["/etc/hostname"] != "/d/hostname" {
+		t.Fatalf("mounts = %v", got)
+	}
+}
+
 func TestCapNames(t *testing.T) {
 	if got := strings.Join(capNames([]string{"net_admin", "CAP_SYS_TIME"}), ","); got != "CAP_NET_ADMIN,CAP_SYS_TIME" {
 		t.Fatalf("capNames = %s", got)

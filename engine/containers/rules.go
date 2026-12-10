@@ -148,11 +148,7 @@ func unsupported(cfg *container.Config, hc *container.HostConfig) error {
 	case hc.RestartPolicy.Name != "" && hc.RestartPolicy.Name != container.RestartPolicyDisabled:
 		return later("restart policies", "milestone 1.5")
 	}
-	switch hc.NetworkMode {
-	case "", "default", "bridge", "host", "none":
-		return nil
-	}
-	return later("network mode "+string(hc.NetworkMode), "milestone 1.4")
+	return nil
 }
 
 // mergeLabels overlays container labels on image labels.

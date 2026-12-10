@@ -25,6 +25,7 @@ import (
 	"github.com/asc/sax/engine/containerd"
 	"github.com/asc/sax/engine/containers"
 	"github.com/asc/sax/engine/host"
+	"github.com/asc/sax/engine/networks"
 )
 
 // Set with -ldflags "-X main.version=... -X main.commit=...".
@@ -35,6 +36,7 @@ var (
 
 type options struct {
 	listen, containerd, namespace, root string
+	cniBin, bridge, runDir              string
 }
 
 func main() {
@@ -43,6 +45,9 @@ func main() {
 	flag.StringVar(&o.containerd, "containerd", "/run/containerd/containerd.sock", "containerd socket")
 	flag.StringVar(&o.namespace, "namespace", "sax", "containerd namespace")
 	flag.StringVar(&o.root, "root", "/var/lib/sax/engine", "engine state directory")
+	flag.StringVar(&o.runDir, "run", "/run/sax", "runtime state directory (network namespaces, IP leases): tmpfs")
+	flag.StringVar(&o.cniBin, "cni-bin", "/opt/cni/bin", "CNI plugin directory")
+	flag.StringVar(&o.bridge, "bridge", "sax0", "interface name of the default bridge network")
 	flag.Parse()
 	if err := run(o); err != nil {
 		log.Fatalf("sax-engine: %v", err)
@@ -66,7 +71,16 @@ func run(o options) error {
 	if err != nil {
 		return err
 	}
-	mgr := containers.NewManager(context.Background(), store, b.Runtime())
+	resolv := hostResolvConf("/etc/resolv.conf", "/run/systemd/resolve/resolv.conf")
+	nets, err := networks.New(networks.Options{
+		Dir: filepath.Join(o.root, "networks"), NetNSDir: filepath.Join(o.runDir, "netns"), CNIDir: filepath.Join(o.runDir, "cni"),
+		BinDir: o.cniBin, HostResolvConf: resolv, DefaultBridge: o.bridge,
+	})
+	if err != nil {
+		return err
+	}
+	defer nets.Close()
+	mgr := containers.NewManager(context.Background(), store, b.Runtime(), nets)
 	ln, err := listenUnix(o.listen)
 	if err != nil {
 		return err
@@ -121,6 +135,20 @@ func listenUnix(path string) (net.Listener, error) {
 type engine struct {
 	*containerd.Backend
 	*containers.Manager
+}
+
+// hostResolvConf is the host's resolv.conf, or systemd-resolved's real
+// one when the first lists only a loopback stub (containers cannot reach
+// it), as Docker does.
+func hostResolvConf(primary, resolved string) []byte {
+	b, _ := os.ReadFile(primary)
+	if len(networks.Upstreams(b)) > 0 {
+		return b
+	}
+	if alt, err := os.ReadFile(resolved); err == nil && len(networks.Upstreams(alt)) > 0 {
+		return alt
+	}
+	return b
 }
 
 // engineID is a stable random ID kept in <root>/engine-id.

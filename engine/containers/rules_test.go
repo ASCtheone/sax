@@ -112,7 +112,6 @@ func TestUnsupported(t *testing.T) {
 		{Binds: []string{"/a:/b"}},
 		{Mounts: []mount.Mount{{Type: mount.TypeBind}}},
 		{PortBindings: network.PortMap{port: nil}},
-		{NetworkMode: "container:x"},
 		{RestartPolicy: container.RestartPolicy{Name: "always"}},
 		{VolumesFrom: []string{"x"}},
 	}

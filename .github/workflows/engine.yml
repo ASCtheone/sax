@@ -30,6 +30,17 @@ jobs:
         run: go test -race -cover ./...
       - name: Local registry for push tests
         run: docker run -d -p 5000:5000 --name registry registry:2
+      - name: CNI plugins
+        env:
+          CNI_VERSION: "1.10.0"
+        run: |
+          base=https://github.com/containernetworking/plugins/releases/download/v${CNI_VERSION}
+          f=cni-plugins-linux-amd64-v${CNI_VERSION}.tgz
+          curl -fsSLo /tmp/$f $base/$f
+          curl -fsSLo /tmp/$f.sha256 $base/$f.sha256
+          (cd /tmp && sha256sum -c $f.sha256)
+          sudo mkdir -p /opt/cni/bin
+          sudo tar -xzf /tmp/$f -C /opt/cni/bin ./bridge ./host-local ./loopback ./firewall
       - name: Integration tests (real containerd, as root)
         run: |
           go test -c -tags integration -o /tmp/containerd.test ./containerd
@@ -96,6 +107,30 @@ jobs:
           docker run -d --name tick alpine:3.22 sh -c 'for i in 1 2 3; do echo t$i; sleep 0.5; done'
           test "$(docker logs -f tick | wc -l)" -eq 3
           docker rm -f tick
+          # networks: DNS by name and alias, live connect, modes, compose
+          docker network create ci-app
+          docker network ls --filter type=custom --format '{{.Name}}' | grep -qx ci-app
+          docker run -d --name ci-web --network ci-app --network-alias www alpine:3.22 sleep 300
+          docker run --rm --network ci-app alpine:3.22 sh -c 'nslookup ci-web && ping -c1 -W3 www'
+          ! docker run --rm alpine:3.22 nslookup ci-web
+          docker run --rm alpine:3.22 wget -q -T 10 -O /dev/null http://example.com
+          docker run -d --name ci-other alpine:3.22 sleep 300
+          docker network connect --alias db ci-app ci-other
+          docker exec ci-web nslookup db
+          docker network disconnect ci-app ci-other
+          test "$(docker run --rm --network container:ci-web alpine:3.22 cat /etc/hostname)" = "$(docker inspect -f '{{.Config.Hostname}}' ci-web)"
+          docker network inspect ci-app --format '{{len .Containers}}' | grep -qx 1
+          ! docker network rm ci-app
+          ! docker run --rm --network ci-nope alpine:3.22 true
+          docker rm -f ci-web ci-other
+          docker network rm ci-app
+          ! docker network rm bridge
+          mkdir -p /tmp/cnet && printf 'services:\n  db:\n    image: alpine:3.22\n    command: sleep 300\n  app:\n    image: alpine:3.22\n    command: sh -c "nslookup db && sleep 300"\n    depends_on: [db]\n' > /tmp/cnet/compose.yaml
+          (cd /tmp/cnet && docker compose -p cnet up -d)
+          sleep 3
+          docker logs cnet-app-1 | grep -q 'Name:.*db'
+          (cd /tmp/cnet && docker compose -p cnet down)
+          test -z "$(docker network ls -q --filter name=cnet)"
           # the archive sax wrote loads into real dockerd too
           DOCKER_HOST= docker load -i /tmp/alpine.tar | grep -q 'Loaded image: alpine:3.22'
       - name: Engine log

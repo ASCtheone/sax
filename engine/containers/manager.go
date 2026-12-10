@@ -13,6 +13,7 @@ import (
 
 	"github.com/asc/sax/engine/api"
 	"github.com/asc/sax/engine/errs"
+	"github.com/asc/sax/engine/networks"
 )
 
 const (
@@ -25,6 +26,7 @@ const (
 type Manager struct {
 	store *Store
 	rt    Runtime
+	nets  *networks.Manager
 	now   func() time.Time
 
 	mu    sync.Mutex // guards tasks, notes, ops, hubs and execs
@@ -33,12 +35,14 @@ type Manager struct {
 	ops   map[string]*sync.Mutex
 	hubs  map[string]*hub
 	execs map[string]*execRec
+	netMu map[string]*sync.Mutex // per container: network changes vs teardown
 }
 
 type running struct {
 	task     Task
 	log      *logFile
 	out, err *lineWriter
+	exiting  bool // the task ended; its network is being torn down
 }
 
 // event fires once; code is valid after done is closed.
@@ -52,14 +56,29 @@ func newEvent() *event { return &event{done: make(chan struct{})} }
 
 type notifier struct{ exit, removed *event }
 
-// NewManager loads the store and reattaches to tasks that outlived a
-// previous engine.
-func NewManager(ctx context.Context, store *Store, rt Runtime) *Manager {
-	m := &Manager{store: store, rt: rt, now: time.Now,
+// NewManager loads the store, reattaches to tasks that outlived a
+// previous engine and answers DNS for the networks' containers.
+func NewManager(ctx context.Context, store *Store, rt Runtime, nets *networks.Manager) *Manager {
+	m := &Manager{store: store, rt: rt, nets: nets, now: time.Now,
 		tasks: map[string]*running{}, notes: map[string]*notifier{}, ops: map[string]*sync.Mutex{},
-		hubs: map[string]*hub{}, execs: map[string]*execRec{}}
+		hubs: map[string]*hub{}, execs: map[string]*execRec{}, netMu: map[string]*sync.Mutex{}}
+	nets.SetResolver(m.resolveName)
 	m.reconcile(ctx)
+	nets.Adopt(m.attachedNetworks())
 	return m
+}
+
+// attachedNetworks lists networks with running members.
+func (m *Manager) attachedNetworks() []string {
+	var ids []string
+	for _, r := range m.store.List() {
+		for _, e := range r.Networks {
+			if e.attached() {
+				ids = append(ids, e.NetworkID)
+			}
+		}
+	}
+	return ids
 }
 
 func (m *Manager) logPath(id string) string {
@@ -150,6 +169,10 @@ func (m *Manager) CreateContainer(ctx context.Context, o api.CreateOptions) (con
 	if err := unsupported(&cfg, &hc); err != nil {
 		return container.CreateResponse{}, err
 	}
+	eps, err := m.netConfig(&cfg, &hc, o.Req.NetworkingConfig)
+	if err != nil {
+		return container.CreateResponse{}, err
+	}
 	img, err := m.rt.ResolveImage(ctx, cfg.Image, o.Platform)
 	if err != nil {
 		return container.CreateResponse{}, err
@@ -158,12 +181,17 @@ func (m *Manager) CreateContainer(ctx context.Context, o api.CreateOptions) (con
 	if err != nil {
 		return container.CreateResponse{}, err
 	}
+	r.Networks = eps
 	unlock := m.lockOp(r.ID) // a concurrent rm waits until containerd has it
 	defer unlock()
 	if err := m.store.Add(r); err != nil {
 		return container.CreateResponse{}, err
 	}
-	if err := m.rt.Create(ctx, createSpec(r)); err != nil {
+	if err := m.writeNetFiles(r); err != nil { // bind mount sources must exist
+		_ = m.store.Remove(r.ID)
+		return container.CreateResponse{}, err
+	}
+	if err := m.rt.Create(ctx, m.createSpec(r)); err != nil {
 		_ = m.store.Remove(r.ID)
 		return container.CreateResponse{}, fmt.Errorf("create container: %w", err)
 	}
@@ -195,9 +223,6 @@ func (m *Manager) newRecord(name string, cfg container.Config, hc container.Host
 	if cfg.Hostname == "" {
 		cfg.Hostname = id[:12]
 	}
-	if hc.NetworkMode == "" || hc.NetworkMode == "default" {
-		hc.NetworkMode = "bridge"
-	}
 	return Record{
 		ID: id, Name: name, Created: m.now().UTC(), ImageID: img.ID, ImageName: img.Name, Platform: img.Platform,
 		Path: path, Args: args, Config: cfg, HostConfig: hc, State: State{Status: container.StateCreated},
@@ -209,14 +234,16 @@ func (m *Manager) nameTaken(n string) bool {
 	return err == nil
 }
 
-func createSpec(r Record) CreateSpec {
-	return CreateSpec{
+func (m *Manager) createSpec(r Record) CreateSpec {
+	s := CreateSpec{
 		ID: r.ID, ImageName: r.ImageName, Platform: r.Platform, Path: r.Path, Args: r.Args, Env: r.Config.Env,
 		WorkingDir: r.Config.WorkingDir, User: r.Config.User, Hostname: r.Config.Hostname, Domainname: r.Config.Domainname,
 		TTY: r.Config.Tty, OpenStdin: r.Config.OpenStdin, Privileged: r.HostConfig.Privileged,
-		ReadOnly: r.HostConfig.ReadonlyRootfs, HostNetwork: r.HostConfig.NetworkMode != "none",
-		CapAdd: r.HostConfig.CapAdd, CapDrop: r.HostConfig.CapDrop, Labels: r.Config.Labels,
+		ReadOnly: r.HostConfig.ReadonlyRootfs,
+		CapAdd:   r.HostConfig.CapAdd, CapDrop: r.HostConfig.CapDrop, Labels: r.Config.Labels,
 	}
+	m.netSpec(r, &s)
+	return s
 }
 
 // StartContainer implements api.ContainerBackend.
@@ -230,20 +257,33 @@ func (m *Manager) StartContainer(ctx context.Context, ref string) error {
 }
 
 func (m *Manager) startLocked(ctx context.Context, r Record) error {
+	if ev := m.exitingEvent(r.ID); ev != nil { // let the old task finish its teardown
+		<-ev.done
+		var err error
+		if r, err = m.store.Get(r.ID); err != nil {
+			return err
+		}
+	}
 	if m.isRunning(r.ID) {
 		return errs.NotModified("container already started")
 	}
 	if r.State.Status == container.StateRemoving || r.State.Status == container.StateDead {
 		return errs.Conflict(fmt.Sprintf("cannot start container %s: it is %s", r.ID[:12], r.State.Status))
 	}
+	r, err := m.setupNetwork(ctx, r)
+	if err != nil { // wakes docker run's waiter and honours --rm
+		return m.startFailed(r.ID, err)
+	}
 	log, err := openLog(m.logPath(r.ID))
 	if err != nil {
+		m.teardownNetwork(r.ID)
 		return err
 	}
 	rn := &running{log: log, out: log.stream("stdout"), err: log.stream("stderr")}
 	task, err := m.rt.Start(ctx, r.ID, m.streams(r, rn))
 	if err != nil {
 		_ = log.Close()
+		m.teardownNetwork(r.ID)
 		return m.startFailed(r.ID, err)
 	}
 
@@ -258,6 +298,7 @@ func (m *Manager) startLocked(ctx context.Context, r Record) error {
 		_ = task.Signal(ctx, syscall.SIGKILL)
 		<-task.Exited()
 		_ = log.Close()
+		m.teardownNetwork(r.ID)
 		return err
 	}
 	m.tasks[r.ID] = rn
@@ -313,6 +354,10 @@ func (m *Manager) watch(id string, rn *running) {
 	_ = rn.log.Close()
 	m.hub(id).resetStdin()
 	m.mu.Lock()
+	rn.exiting = true
+	m.mu.Unlock()
+	m.teardownNetwork(id) // still in m.tasks: a start waits for the exit event
+	m.mu.Lock()
 	delete(m.tasks, id)
 	r, err := m.store.Update(id, func(r Record) Record {
 		r.State.Status, r.State.Pid, r.State.ExitCode, r.State.FinishedAt = container.StateExited, 0, ex.Code, ex.At.UTC()
@@ -338,6 +383,40 @@ func (m *Manager) autoRemove(id string) {
 	if !m.isRunning(id) {
 		_ = m.removeLocked(context.Background(), r)
 	}
+}
+
+// exitingEvent is the exit event of a task that ended but is still
+// tearing down, or nil.
+func (m *Manager) exitingEvent(id string) *event {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if rn := m.tasks[id]; rn != nil && rn.exiting {
+		return m.noteLocked(id).exit
+	}
+	return nil
+}
+
+// attachable reports whether id runs and is not exiting: its sandbox can
+// take another interface.
+func (m *Manager) attachable(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rn := m.tasks[id]
+	return rn != nil && !rn.exiting
+}
+
+// netLock serialises network changes of one container with its teardown
+// (which runs without the op lock: stop holds that while it waits).
+func (m *Manager) netLock(id string) func() {
+	m.mu.Lock()
+	l, ok := m.netMu[id]
+	if !ok {
+		l = &sync.Mutex{}
+		m.netMu[id] = l
+	}
+	m.mu.Unlock()
+	l.Lock()
+	return l.Unlock
 }
 
 func (m *Manager) isRunning(id string) bool {
@@ -496,6 +575,7 @@ func (m *Manager) removeLocked(ctx context.Context, r Record) error {
 	}); err != nil {
 		return err
 	}
+	m.teardownNetwork(r.ID) // a dead container may still hold addresses
 	if err := m.rt.Delete(ctx, r.ID); err != nil && !errs.IsNotFound(err) {
 		_, _ = m.store.Update(r.ID, func(r Record) Record {
 			r.State.Status, r.State.Error = container.StateDead, err.Error()
@@ -513,6 +593,7 @@ func (m *Manager) removeLocked(ctx context.Context, r Record) error {
 	m.fireRemovedLocked(r.ID, final.State.ExitCode, "", true)
 	delete(m.ops, r.ID)
 	delete(m.hubs, r.ID)
+	delete(m.netMu, r.ID)
 	for id, e := range m.execs {
 		if e.containerID == r.ID {
 			delete(m.execs, id)
@@ -642,6 +723,7 @@ func (m *Manager) readopt(ctx context.Context, r Record) {
 		}
 		_ = log.Close()
 	}
+	m.teardownNetwork(r.ID)
 	_, _ = m.store.Update(r.ID, func(r Record) Record {
 		r.State.Status, r.State.Pid, r.State.ExitCode, r.State.FinishedAt = container.StateExited, 0, lostExitCode, m.now().UTC()
 		return r
