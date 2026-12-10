@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/containerd/containerd/v2/client"
+	ctrs "github.com/containerd/containerd/v2/core/containers"
 	"github.com/containerd/containerd/v2/pkg/cio"
 	"github.com/containerd/containerd/v2/pkg/namespaces"
 	"github.com/containerd/containerd/v2/pkg/oci"
@@ -14,6 +15,7 @@ import (
 	"github.com/containerd/platforms"
 	"github.com/moby/moby/api/types/image"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	specs "github.com/opencontainers/runtime-spec/specs-go"
 
 	"github.com/asc/sax/engine/containers"
 	"github.com/asc/sax/engine/errs"
@@ -155,9 +157,87 @@ func (r runtime) Reattach(ctx context.Context, id string, io containers.StdIO) (
 
 func streamOpts(io containers.StdIO) []cio.Opt {
 	if io.TTY {
-		return []cio.Opt{cio.WithStreams(nil, io.Stdout, nil), cio.WithTerminal}
+		return []cio.Opt{cio.WithStreams(io.Stdin, io.Stdout, nil), cio.WithTerminal}
 	}
-	return []cio.Opt{cio.WithStreams(nil, io.Stdout, io.Stderr)}
+	return []cio.Opt{cio.WithStreams(io.Stdin, io.Stdout, io.Stderr)}
+}
+
+// Exec runs an extra process in a running container, with the container's
+// process settings as the base (like dockerd).
+func (r runtime) Exec(ctx context.Context, id, execID string, s containers.ExecSpec, io containers.StdIO) (containers.Task, error) {
+	ctx = r.bg(ctx)
+	c, err := r.b.client.LoadContainer(ctx, id)
+	if err != nil {
+		return nil, errs.Conflict("container " + id + " is not running")
+	}
+	t, err := c.Task(ctx, nil)
+	if err != nil {
+		return nil, errs.Conflict("container " + id + " is not running")
+	}
+	spec, err := t.Spec(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("task spec: %w", err)
+	}
+	info, err := c.Info(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("container info: %w", err)
+	}
+	proc, err := execProcess(ctx, r.b.client, &info, spec, s)
+	if err != nil {
+		return nil, err
+	}
+	p, err := t.Exec(ctx, execID, proc, cio.NewCreator(streamOpts(io)...))
+	if err != nil {
+		return nil, err
+	}
+	statusC, err := p.Wait(ctx)
+	if err != nil {
+		_, _ = p.Delete(ctx, client.WithProcessKill)
+		return nil, fmt.Errorf("wait exec: %w", err)
+	}
+	if err := p.Start(ctx); err != nil {
+		_, _ = p.Delete(ctx, client.WithProcessKill)
+		return nil, err
+	}
+	return newTask(ctx, r.b.namespace, p, statusC), nil
+}
+
+func clone(s []string) []string { return append([]string(nil), s...) }
+
+// execProcess derives the exec's process from the container's spec.
+func execProcess(ctx context.Context, cl oci.Client, info *ctrs.Container, base *oci.Spec, s containers.ExecSpec) (*specs.Process, error) {
+	spec := *base
+	proc := *base.Process
+	proc.Args = s.Args
+	proc.Terminal = s.TTY
+	proc.Env = append([]string(nil), base.Process.Env...)
+	if c := base.Process.Capabilities; c != nil { // options edit these in place
+		proc.Capabilities = &specs.LinuxCapabilities{
+			Bounding: clone(c.Bounding), Effective: clone(c.Effective), Inheritable: clone(c.Inheritable),
+			Permitted: clone(c.Permitted), Ambient: clone(c.Ambient),
+		}
+	}
+	if s.Cwd != "" {
+		proc.Cwd = s.Cwd
+	}
+	spec.Process = &proc
+	var opts []oci.SpecOpts
+	if s.TTY {
+		opts = append(opts, oci.WithEnv([]string{"TERM=xterm"}))
+	}
+	opts = append(opts, oci.WithEnv(s.Env))
+	if s.User != "" {
+		opts = append(opts, oci.WithUser(s.User), oci.WithAdditionalGIDs(s.User))
+	}
+	if s.Privileged {
+		opts = append(opts, oci.WithAllKnownCapabilities)
+	}
+	for _, o := range opts {
+		if err := o(ctx, cl, info, &spec); err != nil {
+			return nil, errs.Invalid("exec: " + err.Error())
+		}
+	}
+	return spec.Process, nil
 }
 
 // Delete removes the task (killing it), the container and its snapshot.
@@ -185,12 +265,12 @@ func (r runtime) Delete(ctx context.Context, id string) error {
 // task wraps a containerd task; Exited fires after the task is deleted
 // (its output fully copied).
 type task struct {
-	t         client.Task
+	t         client.Process
 	namespace string
 	exited    chan containers.Exit
 }
 
-func newTask(ctx context.Context, ns string, t client.Task, statusC <-chan client.ExitStatus) *task {
+func newTask(ctx context.Context, ns string, t client.Process, statusC <-chan client.ExitStatus) *task {
 	w := &task{t: t, namespace: ns, exited: make(chan containers.Exit, 1)}
 	go w.watch(ctx, statusC)
 	return w
@@ -252,6 +332,18 @@ func failed(err error) <-chan client.ExitStatus {
 
 func (w *task) Pid() int                       { return int(w.t.Pid()) }
 func (w *task) Exited() <-chan containers.Exit { return w.exited }
+func (w *task) Resize(ctx context.Context, width, height uint32) error {
+	return w.t.Resize(namespaces.WithNamespace(context.WithoutCancel(ctx), w.namespace), width, height)
+}
+
+func (w *task) CloseStdin(ctx context.Context) error {
+	err := w.t.CloseIO(namespaces.WithNamespace(context.WithoutCancel(ctx), w.namespace), client.WithStdinCloser)
+	if errdefs.IsNotFound(err) {
+		return nil
+	}
+	return err
+}
+
 func (w *task) Signal(ctx context.Context, sig syscall.Signal) error {
 	err := w.t.Kill(namespaces.WithNamespace(context.WithoutCancel(ctx), w.namespace), sig)
 	if errdefs.IsNotFound(err) {

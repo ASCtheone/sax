@@ -132,6 +132,20 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - Rejected with a clear 400 rather than silently ignored: `-p`, `-v` and `--mount` volumes, restart policies, and other network modes.
 - Next, 1.3: attach (foreground `docker run`, `-it`), `logs -f`, `exec`, resize.
 
+**1.3 result (2026-12-10): container I/O done.**
+- A per-container I/O hub sends raw stdout and stderr to every attached client.
+  - It holds a stdin pipe that exists before start, because `docker run` attaches before it starts and piped input must wait rather than vanish.
+  - With StdinOnce, stdin EOF closes the container's stdin (via CloseIO) while output keeps streaming until exit.
+- The HTTP hijack session has its own context. net/http cancels the request context when a read on the hijacked connection hits EOF, and the CLI half-closes at once without `-i`. The session ends only on exit, on detach, or when a write to the client fails.
+- Working with the real CLI:
+  - foreground `docker run` with stdout and stderr kept separate and the exit code passed through;
+  - piped `docker run -i`;
+  - `docker run -it` and `docker exec -it` on a pty, with terminal size, TTY and exit code;
+  - `docker attach` with Ctrl-P Ctrl-Q detach and custom `--detach-keys`;
+  - `docker exec` (including `-i`, `-u`, `-w`, `-e`, `--privileged`, detached), with 126/127 for a failed exec;
+  - `docker logs -f`, which ends when the container exits.
+- Still open: attach over websocket (not used by the CLI); log rotation, including the `max-size` option.
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |

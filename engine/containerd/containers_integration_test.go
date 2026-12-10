@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -72,9 +73,9 @@ func TestContainerLifecycle(t *testing.T) {
 	if code := waitCode(t, ch); code != 7 {
 		t.Fatalf("exit = %d", code)
 	}
-	_, entries, err := m.ContainerLogs(ctx, id, api.LogsOptions{Stdout: true, Stderr: true, Tail: -1})
-	if err != nil || len(entries) != 2 {
-		t.Fatalf("logs = %+v %v", entries, err)
+	ls, err := m.ContainerLogs(ctx, id, api.LogsOptions{Stdout: true, Stderr: true, Tail: -1})
+	if err != nil || len(ls.Entries) != 2 {
+		t.Fatalf("logs = %+v %v", ls.Entries, err)
 	}
 	if err := m.RemoveContainer(ctx, id, api.RemoveOptions{}); err != nil {
 		t.Fatal(err)
@@ -139,4 +140,86 @@ func TestReattachAfterRestart(t *testing.T) {
 	if err := second.RemoveContainer(ctx, id, api.RemoveOptions{}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+type itBuf struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *itBuf) Write(p []byte) (int, error) { s.mu.Lock(); defer s.mu.Unlock(); return s.b.Write(p) }
+func (s *itBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(); return s.b.String() }
+
+// docker run -i (attach before start, piped stdin), exec and logs -f on
+// real containerd.
+func TestAttachExecFollow(t *testing.T) {
+	ctx := context.Background()
+	b := ctrBackend(t)
+	store, _ := containers.OpenStore(t.TempDir())
+	m := containers.NewManager(ctx, store, b.Runtime())
+
+	resp, err := m.CreateContainer(ctx, api.CreateOptions{Req: container.CreateRequest{
+		Config:     &container.Config{Image: "alpine:3.22", Cmd: []string{"wc", "-l"}, OpenStdin: true, StdinOnce: true, AttachStdin: true},
+		HostConfig: &container.HostConfig{}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := &itBuf{}
+	open := func(bool) (api.Streams, error) {
+		return api.Streams{Stdin: strings.NewReader("a\nb\nc\n"), Stdout: out, Stderr: out}, nil
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- m.AttachContainer(ctx, resp.ID, api.AttachOptions{Stdin: true, Stdout: true, Stderr: true, Stream: true}, open)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	if err := m.StartContainer(ctx, resp.ID); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("attach did not end")
+	}
+	if strings.TrimSpace(out.String()) != "3" {
+		t.Fatalf("wc -l over attach = %q", out.String())
+	}
+
+	id := newCtr(t, m, "it-exec", "sh", "-c", "for i in 1 2 3 4 5; do echo f$i; sleep 0.3; done; sleep 300")
+	if err := m.StartContainer(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	ls, err := m.ContainerLogs(ctx, id, api.LogsOptions{Stdout: true, Tail: -1, Follow: true})
+	if err != nil || ls.Follow == nil {
+		t.Fatalf("follow = %+v %v", ls, err)
+	}
+	seen := len(ls.Entries)
+	for seen < 5 {
+		select {
+		case <-ls.Follow:
+			seen++
+		case <-time.After(10 * time.Second):
+			t.Fatalf("followed only %d lines", seen)
+		}
+	}
+	ls.Stop()
+
+	ex, err := m.CreateExec(ctx, id, container.ExecCreateRequest{Cmd: []string{"sh", "-c", "id -un; exit 6"}, User: "nobody", AttachStdout: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eout := &itBuf{}
+	if err := m.StartExec(ctx, ex.ID, api.ExecStartOptions{}, func(bool) (api.Streams, error) {
+		return api.Streams{Stdin: strings.NewReader(""), Stdout: eout, Stderr: eout}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	insp, _ := m.InspectExec(ctx, ex.ID)
+	if strings.TrimSpace(eout.String()) != "nobody" || insp.ExitCode == nil || *insp.ExitCode != 6 {
+		t.Fatalf("exec = %q %+v", eout.String(), insp)
+	}
+	if err := m.RemoveContainer(ctx, id, api.RemoveOptions{Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	_ = m.RemoveContainer(ctx, resp.ID, api.RemoveOptions{})
 }

@@ -2,6 +2,7 @@ package containerd
 
 import (
 	"context"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
@@ -93,5 +94,34 @@ func TestRunPlatform(t *testing.T) {
 	}
 	if _, ok := runPlatform(mans, "not a platform!"); ok {
 		t.Fatal("bad platform accepted")
+	}
+}
+
+func TestExecProcess(t *testing.T) {
+	base := applySpec(t, specOpts(saxc.CreateSpec{Path: "/bin/sh", Env: []string{"PATH=/bin", "A=1"}, WorkingDir: "/srv"}))
+	p, err := execProcess(context.Background(), nil, &containers.Container{}, base,
+		saxc.ExecSpec{Args: []string{"ls", "-l"}, Env: []string{"A=2", "B=3"}, TTY: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(p.Args, " ") != "ls -l" || !p.Terminal || p.Cwd != "/srv" {
+		t.Fatalf("process = %+v", p)
+	}
+	if env := strings.Join(p.Env, " "); env != "PATH=/bin A=2 TERM=xterm B=3" {
+		t.Fatalf("env = %s", env)
+	}
+	if strings.Join(base.Process.Args, " ") != "/bin/sh" || base.Process.Terminal || len(base.Process.Env) != 2 {
+		t.Fatalf("base spec mutated: %+v", base.Process)
+	}
+	before := strings.Join(base.Process.Capabilities.Bounding, ",")
+	p2, _ := execProcess(context.Background(), nil, &containers.Container{}, base, saxc.ExecSpec{Args: []string{"x"}, Cwd: "/tmp", Privileged: true})
+	if p2.Cwd != "/tmp" || p2.Capabilities == base.Process.Capabilities {
+		t.Fatalf("cwd/caps = %s %p", p2.Cwd, p2.Capabilities)
+	}
+	if goruntime.GOOS == "linux" && len(p2.Capabilities.Bounding) <= len(base.Process.Capabilities.Bounding) {
+		t.Fatalf("privileged exec caps = %v", p2.Capabilities.Bounding)
+	}
+	if strings.Join(base.Process.Capabilities.Bounding, ",") != before {
+		t.Fatal("privileged exec changed the container's capabilities")
 	}
 }

@@ -27,10 +27,12 @@ type Manager struct {
 	rt    Runtime
 	now   func() time.Time
 
-	mu    sync.Mutex // guards tasks, notes and ops
+	mu    sync.Mutex // guards tasks, notes, ops, hubs and execs
 	tasks map[string]*running
 	notes map[string]*notifier
 	ops   map[string]*sync.Mutex
+	hubs  map[string]*hub
+	execs map[string]*execRec
 }
 
 type running struct {
@@ -54,7 +56,8 @@ type notifier struct{ exit, removed *event }
 // previous engine.
 func NewManager(ctx context.Context, store *Store, rt Runtime) *Manager {
 	m := &Manager{store: store, rt: rt, now: time.Now,
-		tasks: map[string]*running{}, notes: map[string]*notifier{}, ops: map[string]*sync.Mutex{}}
+		tasks: map[string]*running{}, notes: map[string]*notifier{}, ops: map[string]*sync.Mutex{},
+		hubs: map[string]*hub{}, execs: map[string]*execRec{}}
 	m.reconcile(ctx)
 	return m
 }
@@ -74,6 +77,36 @@ func (m *Manager) lockOp(id string) func() {
 	m.mu.Unlock()
 	l.Lock()
 	return l.Unlock
+}
+
+// hub returns id's I/O hub, creating it on first use.
+func (m *Manager) hub(id string) *hub {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.hubLocked(id)
+}
+
+func (m *Manager) hubLocked(id string) *hub {
+	h, ok := m.hubs[id]
+	if !ok {
+		h = &hub{}
+		m.hubs[id] = h
+	}
+	return h
+}
+
+// streams wires a task's output to the log and to attached clients, and
+// its stdin to the hub.
+func (m *Manager) streams(r Record, rn *running) StdIO {
+	h := m.hub(r.ID)
+	io := StdIO{Stdout: multiWriter(rn.out, &h.stdout), Stderr: multiWriter(rn.err, &h.stderr), TTY: r.Config.Tty}
+	if r.Config.Tty {
+		io.Stderr = nil
+	}
+	if r.Config.OpenStdin {
+		io.Stdin = h.stdinReader()
+	}
+	return io
 }
 
 // noteLocked returns id's notifier; m.mu must be held.
@@ -208,11 +241,12 @@ func (m *Manager) startLocked(ctx context.Context, r Record) error {
 		return err
 	}
 	rn := &running{log: log, out: log.stream("stdout"), err: log.stream("stderr")}
-	task, err := m.rt.Start(ctx, r.ID, StdIO{Stdout: rn.out, Stderr: rn.err, TTY: r.Config.Tty})
+	task, err := m.rt.Start(ctx, r.ID, m.streams(r, rn))
 	if err != nil {
 		_ = log.Close()
 		return m.startFailed(r.ID, err)
 	}
+
 	rn.task = task
 	m.mu.Lock()
 	_, err = m.store.Update(r.ID, func(r Record) Record {
@@ -229,6 +263,11 @@ func (m *Manager) startLocked(ctx context.Context, r Record) error {
 	m.tasks[r.ID] = rn
 	go m.watch(r.ID, rn)
 	m.mu.Unlock()
+	// after registration: a concurrent closeStdin either sees the task or
+	// left the pipe marked closed for this check.
+	if r.Config.OpenStdin && m.hub(r.ID).stdinClosed() {
+		_ = task.CloseStdin(ctx)
+	}
 	return nil
 }
 
@@ -241,10 +280,25 @@ func (m *Manager) startFailed(id string, err error) error {
 	if notFound {
 		code = 127
 	}
-	_, _ = m.store.Update(id, func(r Record) Record {
+	m.mu.Lock()
+	r, uerr := m.store.Update(id, func(r Record) Record {
 		r.State.ExitCode, r.State.Error = code, msg
 		return r
 	})
+	// wake waiters and attach sessions: docker run waits on next-exit and
+	// reports 127 for a missing binary.
+	n := m.noteLocked(id)
+	ev := n.exit
+	n.exit = newEvent()
+	ev.code = code
+	close(ev.done)
+	m.mu.Unlock()
+	m.hub(id).resetStdin()
+	// dockerd removes a --rm container whose start failed; docker run
+	// --rm waits for that removal. autoRemove runs after our op lock.
+	if uerr == nil && r.HostConfig.AutoRemove {
+		go m.autoRemove(id)
+	}
 	if notFound {
 		return errs.Invalid("failed to start container: " + msg)
 	}
@@ -257,6 +311,7 @@ func (m *Manager) watch(id string, rn *running) {
 	rn.out.Flush()
 	rn.err.Flush()
 	_ = rn.log.Close()
+	m.hub(id).resetStdin()
 	m.mu.Lock()
 	delete(m.tasks, id)
 	r, err := m.store.Update(id, func(r Record) Record {
@@ -457,6 +512,12 @@ func (m *Manager) removeLocked(ctx context.Context, r Record) error {
 	}
 	m.fireRemovedLocked(r.ID, final.State.ExitCode, "", true)
 	delete(m.ops, r.ID)
+	delete(m.hubs, r.ID)
+	for id, e := range m.execs {
+		if e.containerID == r.ID {
+			delete(m.execs, id)
+		}
+	}
 	return nil
 }
 
@@ -570,7 +631,7 @@ func (m *Manager) readopt(ctx context.Context, r Record) {
 	log, err := openLog(m.logPath(r.ID))
 	if err == nil {
 		rn := &running{log: log, out: log.stream("stdout"), err: log.stream("stderr")}
-		task, terr := m.rt.Reattach(ctx, r.ID, StdIO{Stdout: rn.out, Stderr: rn.err, TTY: r.Config.Tty})
+		task, terr := m.rt.Reattach(ctx, r.ID, m.streams(r, rn))
 		if terr == nil {
 			rn.task = task
 			m.mu.Lock()

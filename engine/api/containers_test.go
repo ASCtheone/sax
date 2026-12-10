@@ -99,12 +99,20 @@ func (f *fakeContainers) InspectContainer(_ context.Context, ref string) (contai
 	return container.InspectResponse{ID: "c1", Name: "/web"}, nil
 }
 
-func (f *fakeContainers) ContainerLogs(_ context.Context, ref string, o LogsOptions) (bool, []LogEntry, error) {
+func (f *fakeContainers) ContainerLogs(_ context.Context, ref string, o LogsOptions) (LogStream, error) {
 	if ref == "missing" {
-		return false, nil, errs.NotFound("No such container: missing")
+		return LogStream{}, errs.NotFound("No such container: missing")
 	}
 	t0 := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	return f.tty, []LogEntry{{Stream: "stdout", Time: t0, Line: []byte("hello\n")}, {Stream: "stderr", Time: t0, Line: []byte("oops\n")}}, nil
+	ls := LogStream{TTY: f.tty, Entries: []LogEntry{{Stream: "stdout", Time: t0, Line: []byte("hello\n")}, {Stream: "stderr", Time: t0, Line: []byte("oops\n")}}}
+	if o.Follow {
+		ch := make(chan LogEntry, 1)
+		ch <- LogEntry{Stream: "stdout", Time: t0, Line: []byte("later\n")}
+		close(ch)
+		ls.Follow = ch
+		ls.Stop = func() { f.record("logs stopped") }
+	}
+	return ls, nil
 }
 
 func (f *fakeContainers) PruneContainers(_ context.Context, filters map[string][]string) (container.PruneReport, error) {
@@ -274,4 +282,13 @@ func demux(t *testing.T, b []byte) []string {
 		out = append(out, string(rune('0'+hdr[0]))+":"+string(payload))
 	}
 	return out
+}
+
+func TestContainerLogsFollow(t *testing.T) {
+	fc := &fakeContainers{tty: true}
+	s := containersServer(fc)
+	rec := do(t, s, http.MethodGet, "/containers/web/logs?stdout=1&follow=1")
+	if rec.Body.String() != "hello\noops\nlater\n" || len(fc.calls) != 1 || fc.calls[0] != "logs stopped" {
+		t.Fatalf("follow = %q %v", rec.Body, fc.calls)
+	}
 }

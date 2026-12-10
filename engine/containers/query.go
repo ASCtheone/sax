@@ -164,18 +164,30 @@ func nonNilSlice(s []string) []string {
 	return s
 }
 
-// ContainerLogs implements api.ContainerBackend (docker logs, no follow yet).
-func (m *Manager) ContainerLogs(_ context.Context, ref string, o api.LogsOptions) (bool, []api.LogEntry, error) {
+// ContainerLogs implements api.ContainerBackend (docker logs [-f]).
+func (m *Manager) ContainerLogs(_ context.Context, ref string, o api.LogsOptions) (api.LogStream, error) {
 	r, err := m.store.Get(ref)
 	if err != nil {
-		return false, nil, err
+		return api.LogStream{}, err
 	}
+	ls := api.LogStream{TTY: r.Config.Tty}
+	limit := int64(-1)
 	if o.Follow {
-		return false, nil, errs.Invalid("docker logs --follow is not supported by sax yet (planned for milestone 1.3)")
+		m.mu.Lock()
+		rn := m.tasks[r.ID]
+		m.mu.Unlock()
+		if rn != nil {
+			if wake, off, stop, ok := rn.log.follow(); ok {
+				limit = off
+				ls.Follow, ls.Stop = tailLog(m.logPath(r.ID), off, wake, o, stop)
+			}
+		}
 	}
-	entries, err := readLog(m.logPath(r.ID), o)
-	if err != nil {
-		return false, nil, fmt.Errorf("logs for %s: %w", r.ID[:12], err)
+	if ls.Entries, err = readLog(m.logPath(r.ID), o, limit); err != nil {
+		if ls.Stop != nil {
+			ls.Stop()
+		}
+		return api.LogStream{}, fmt.Errorf("logs for %s: %w", r.ID[:12], err)
 	}
-	return r.Config.Tty, entries, nil
+	return ls, nil
 }
