@@ -411,8 +411,12 @@ func TestVolumeMounts(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "host") || !strings.Contains(out, "tmpfs") {
 		t.Fatalf("mounts: %d %s", code, out)
 	}
-	if _, err := os.Stat(vols.Path("it-etc") + "/os-release"); err != nil {
+	// a regular file: alpine's os-release is a relative symlink, copied as is
+	if fi, err := os.Lstat(vols.Path("it-etc") + "/passwd"); err != nil || !fi.Mode().IsRegular() {
 		t.Fatalf("copy-up: %v", err)
+	}
+	if fi, err := os.Lstat(vols.Path("it-etc") + "/os-release"); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("copy-up kept symlinks: %v", err)
 	}
 	// a second use of the (no longer empty) volume sees the same files
 	if code, out := runIn(t, m, container.HostConfig{Binds: []string{"it-etc:/x"}}, nil, "test", "-f", "/x/os-release"); code != 0 {
