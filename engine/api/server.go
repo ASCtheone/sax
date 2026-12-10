@@ -74,6 +74,7 @@ func New(cfg Config, b Backend, h Host) *Server {
 	s.mux.HandleFunc("GET /version", s.version)
 	s.mux.HandleFunc("GET /info", s.info)
 	s.mux.HandleFunc("/images/", s.images)
+	s.mux.HandleFunc("POST /auth", s.auth)
 	s.mux.HandleFunc("/", s.notImplemented)
 	return s
 }

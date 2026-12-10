@@ -111,7 +111,17 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - `docker images` and `docker images --tree` show one entry per manifest list, with disk and content size for each platform. Their output matches dockerd's containerd image store.
 - `docker rmi` follows dockerd's rules: removing by name untags, and removing by ID needs force when several names point at the image. An image in use is a conflict.
 - Errors are classified as 404, 409 or 400 by `engine/errs`.
-- Still open for 1.1b: push, login (`/auth`), save/load, image history and prune.
+
+**1.1b result (2026-12-10): push, login, save/load, history, prune done. Milestone 1.1 is complete except multi-arch emulation.**
+- `docker push`:
+  - shows Preparing, Pushing (with bytes), Pushed, or Layer already exists, from containerd's push tracker;
+  - ends with the digest line and aux;
+  - pushes every tag when no tag is given;
+  - pushes the whole index when all platforms are present, otherwise the best platform present.
+- `docker login` checks credentials against the registry's `/v2/` auth challenge. The engine stores nothing: the CLI sends credentials with each request.
+- `docker save` writes the best available platform manifest of each image, with a Docker `manifest.json`. Real dockerd loads these archives too (checked in CI). Trade-off: a loaded multi-platform image gets its platform manifest digest as its ID, not the index digest.
+- `docker load` reads Docker and OCI archives and unpacks the best platform present. `docker history` and `docker image prune [-a]` work.
+- Still open: running other architectures (needs Rosetta/binfmt, phase 6), and the `until`/`label` prune filters.
 
 ### Phase 1: Core runtime
 

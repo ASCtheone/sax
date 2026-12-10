@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -18,11 +20,15 @@ import (
 )
 
 type fakeImages struct {
-	pulled  []PullOptions
-	pullErr error
-	early   bool // fail before sending progress
-	removed []string
-	tagged  []string
+	pulled   []PullOptions
+	pullErr  error
+	early    bool // fail before sending progress
+	removed  []string
+	tagged   []string
+	pushed   []PushOptions
+	pushErr  error
+	exported []string
+	pruned   []PruneOptions
 }
 
 func (f *fakeImages) PullImage(_ context.Context, o PullOptions, progress func(jsonstream.Message)) error {
@@ -59,7 +65,7 @@ func (f *fakeImages) TagImage(_ context.Context, src, repo, tag string) error {
 }
 
 func imagesServer(fi *fakeImages) *Server {
-	return newTestServer(fakeBackend{images: fi})
+	return newTestServer(fakeBackend{fakeImages: fi})
 }
 
 func TestPullStreamsProgress(t *testing.T) {
@@ -162,6 +168,172 @@ func TestParseBool(t *testing.T) {
 	for in, want := range map[string]bool{"1": true, "true": true, "True": true, "0": false, "": false, "false": false} {
 		if parseBool(in) != want {
 			t.Errorf("parseBool(%q) != %v", in, want)
+		}
+	}
+}
+
+// --- 1.1b: push, auth, save/load, history, prune ---
+
+func (f *fakeImages) PushImage(_ context.Context, o PushOptions, progress func(jsonstream.Message)) error {
+	f.pushed = append(f.pushed, o)
+	progress(jsonstream.Message{Status: "Pushed", ID: "aaaaaaaaaaaa"})
+	return f.pushErr
+}
+
+func (f *fakeImages) Login(_ context.Context, a registry.AuthConfig) (registry.AuthResponse, error) {
+	if a.Password != "good" {
+		return registry.AuthResponse{}, errs.Unauthorized("unauthorized: incorrect username or password")
+	}
+	return registry.AuthResponse{Status: "Login Succeeded"}, nil
+}
+
+func (f *fakeImages) ExportImages(_ context.Context, names []string, w io.Writer) error {
+	for _, n := range names {
+		if n == "missing" {
+			return errs.NotFound("No such image: missing")
+		}
+	}
+	f.exported = append(f.exported, names...)
+	_, err := io.WriteString(w, "TAR")
+	return err
+}
+
+func (f *fakeImages) LoadImages(_ context.Context, r io.Reader, progress func(jsonstream.Message)) error {
+	b, _ := io.ReadAll(r)
+	if string(b) != "TAR" {
+		return errs.Invalid("unrecognized image archive")
+	}
+	progress(jsonstream.Message{Stream: "Loaded image: alpine:3.22\n"})
+	return nil
+}
+
+func (f *fakeImages) ImageHistory(_ context.Context, name string) ([]image.HistoryResponseItem, error) {
+	if name != "alpine" {
+		return nil, errs.NotFound("No such image: " + name)
+	}
+	return []image.HistoryResponseItem{{ID: "sha256:abc", CreatedBy: "/bin/sh"}}, nil
+}
+
+func (f *fakeImages) PruneImages(_ context.Context, o PruneOptions) (image.PruneReport, error) {
+	f.pruned = append(f.pruned, o)
+	return image.PruneReport{ImagesDeleted: []image.DeleteResponse{{Deleted: "sha256:abc"}}, SpaceReclaimed: 42}, nil
+}
+
+func doBody(t *testing.T, h http.Handler, method, path, body string, hdr map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestPush(t *testing.T) {
+	fi := &fakeImages{}
+	s := imagesServer(fi)
+	auth, _ := json.Marshal(registry.AuthConfig{Username: "u", Password: "p"})
+	rec := doBody(t, s, http.MethodPost, "/images/localhost:5000/app/push?tag=v1", "",
+		map[string]string{registry.AuthHeader: base64.URLEncoding.EncodeToString(auth)})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"Pushed"`) {
+		t.Fatalf("push = %d %s", rec.Code, rec.Body)
+	}
+	if fi.pushed[0].Name != "localhost:5000/app" || fi.pushed[0].Tag != "v1" || fi.pushed[0].Auth.Username != "u" {
+		t.Fatalf("push options = %+v", fi.pushed[0])
+	}
+	late := imagesServer(&fakeImages{pushErr: errs.Unauthorized("denied")})
+	rec = do(t, late, http.MethodPost, "/images/app/push")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"error":"denied"`) {
+		t.Fatalf("push error = %d %s", rec.Code, rec.Body)
+	}
+	if rec := doBody(t, s, http.MethodPost, "/images/app/push", "", map[string]string{registry.AuthHeader: "!!!"}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad auth = %d", rec.Code)
+	}
+}
+
+func TestAuth(t *testing.T) {
+	s := imagesServer(&fakeImages{})
+	rec := doBody(t, s, http.MethodPost, "/v1.56/auth", `{"username":"u","password":"good"}`, nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Login Succeeded") {
+		t.Fatalf("auth = %d %s", rec.Code, rec.Body)
+	}
+	if rec := doBody(t, s, http.MethodPost, "/auth", `{"username":"u","password":"bad"}`, nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("bad password = %d", rec.Code)
+	}
+	if rec := doBody(t, s, http.MethodPost, "/auth", `{`, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad json = %d", rec.Code)
+	}
+}
+
+func TestSaveLoad(t *testing.T) {
+	fi := &fakeImages{}
+	s := imagesServer(fi)
+	rec := do(t, s, http.MethodGet, "/images/get?names=alpine&names=ghcr.io/o/r:v1")
+	if rec.Code != http.StatusOK || rec.Body.String() != "TAR" || rec.Header().Get("Content-Type") != "application/x-tar" {
+		t.Fatalf("save = %d %q %v", rec.Code, rec.Body, rec.Header())
+	}
+	if len(fi.exported) != 2 || fi.exported[1] != "ghcr.io/o/r:v1" {
+		t.Fatalf("exported = %v", fi.exported)
+	}
+	if rec := do(t, s, http.MethodGet, "/images/ghcr.io/o/r:v1/get"); rec.Code != http.StatusOK || fi.exported[2] != "ghcr.io/o/r:v1" {
+		t.Fatalf("save one = %d %v", rec.Code, fi.exported)
+	}
+	if rec := do(t, s, http.MethodGet, "/images/get?names=missing"); rec.Code != http.StatusNotFound {
+		t.Fatalf("save missing = %d", rec.Code)
+	}
+	if rec := do(t, s, http.MethodGet, "/images/get"); rec.Code != http.StatusBadRequest {
+		t.Fatalf("save without names = %d", rec.Code)
+	}
+	rec = doBody(t, s, http.MethodPost, "/images/load", "TAR", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Loaded image: alpine:3.22") {
+		t.Fatalf("load = %d %s", rec.Code, rec.Body)
+	}
+	if rec := doBody(t, s, http.MethodPost, "/images/load?quiet=1", "junk", nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("load junk = %d", rec.Code)
+	}
+}
+
+func TestHistoryAndPrune(t *testing.T) {
+	fi := &fakeImages{}
+	s := imagesServer(fi)
+	if rec := do(t, s, http.MethodGet, "/images/alpine/history"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"/bin/sh"`) {
+		t.Fatalf("history = %d %s", rec.Code, rec.Body)
+	}
+	if rec := do(t, s, http.MethodGet, "/images/nope/history"); rec.Code != http.StatusNotFound {
+		t.Fatalf("history missing = %d", rec.Code)
+	}
+	rec := do(t, s, http.MethodPost, `/images/prune?filters=%7B%22dangling%22%3A%7B%22false%22%3Atrue%7D%7D`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"SpaceReclaimed":42`) || !fi.pruned[0].All {
+		t.Fatalf("prune -a = %d %s %+v", rec.Code, rec.Body, fi.pruned)
+	}
+	if rec := do(t, s, http.MethodPost, "/images/prune"); rec.Code != http.StatusOK || fi.pruned[1].All {
+		t.Fatalf("prune = %d %+v", rec.Code, fi.pruned)
+	}
+	if rec := do(t, s, http.MethodPost, `/images/prune?filters=%7B%22until%22%3A%5B%2224h%22%5D%7D`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("unsupported filter = %d", rec.Code)
+	}
+}
+
+func TestParseFilters(t *testing.T) {
+	tests := []struct {
+		in      string
+		want    map[string][]string
+		wantErr bool
+	}{
+		{"", map[string][]string{}, false},
+		{`{"dangling":["true"]}`, map[string][]string{"dangling": {"true"}}, false},
+		{`{"dangling":{"false":true}}`, map[string][]string{"dangling": {"false"}}, false},
+		{`{`, nil, true},
+		{`{"dangling":3}`, nil, true},
+	}
+	for _, tt := range tests {
+		got, err := parseFilters(tt.in)
+		if (err != nil) != tt.wantErr {
+			t.Fatalf("parseFilters(%q) err = %v", tt.in, err)
+		}
+		if !tt.wantErr && fmt.Sprint(got) != fmt.Sprint(tt.want) {
+			t.Fatalf("parseFilters(%q) = %v, want %v", tt.in, got, tt.want)
 		}
 	}
 }

@@ -28,10 +28,12 @@ jobs:
         run: go vet ./...
       - name: Unit tests
         run: go test -race -cover ./...
+      - name: Local registry for push tests
+        run: docker run -d -p 5000:5000 --name registry registry:2
       - name: Integration tests (real containerd, as root)
         run: |
           go test -c -tags integration -o /tmp/containerd.test ./containerd
-          sudo /tmp/containerd.test -test.v
+          sudo SAX_TEST_REGISTRY=localhost:5000 /tmp/containerd.test -test.v
       - name: Docker CLI against sax-engine
         run: |
           go build -o /tmp/sax-engine ./cmd/sax-engine
@@ -51,6 +53,21 @@ jobs:
           docker rmi sax/ci:v1 alpine:3.22
           ! docker image inspect alpine:3.22 >/dev/null 2>&1
           ! docker pull alpine:no-such-tag-sax
+          docker pull alpine:3.22
+          docker history alpine:3.22
+          docker tag alpine:3.22 localhost:5000/sax/ci:v1
+          docker push localhost:5000/sax/ci:v1 | tee /tmp/push.log
+          grep -q 'v1: digest: sha256:' /tmp/push.log
+          docker push localhost:5000/sax/ci:v1 | grep -q 'Layer already exists'
+          docker save alpine:3.22 -o /tmp/alpine.tar
+          docker rmi alpine:3.22 localhost:5000/sax/ci:v1
+          docker load -i /tmp/alpine.tar | grep -q 'Loaded image: alpine:3.22'
+          docker pull localhost:5000/sax/ci:v1
+          docker image prune -a -f | grep -q 'Total reclaimed space'
+          test -z "$(docker images -q)"
+          ! docker login -u sax-ci-nobody -p wrong-pass
+          # the archive sax wrote loads into real dockerd too
+          DOCKER_HOST= docker load -i /tmp/alpine.tar | grep -q 'Loaded image: alpine:3.22'
       - name: Engine log
         if: always()
         run: cat /tmp/sax-engine.log || true
