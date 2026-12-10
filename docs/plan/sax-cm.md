@@ -288,6 +288,7 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - `docker build --platform linux/amd64,linux/arm64 -t app .` stores one multi-platform image, and `docker run --platform` picks a variant.
   - An emulated amd64 `go build` takes 7.8 s, against 1.5 s native.
 - `docker run --platform` works for amd64, arm/v7, 386, riscv64, ppc64le and s390x.
+- Fixed in the engine: `docker image prune` (without `-a`) removed images pulled by digest. Like dockerd, it now takes only images with no name at all.
 - Fixed in the engine: run, inspect, history, save and push take the best platform match, not the first. On arm64 the matcher also accepts arm/v7, which needs an emulator, and on amd64 it also accepts 386.
 - Not yet:
   - `sax cm machine start` has no switch to turn Rosetta off; `sax-machine -rosetta=false` does it.

@@ -117,11 +117,12 @@ func TestHistoryItems(t *testing.T) {
 }
 
 func TestPruneCandidates(t *testing.T) {
-	groups := []imageGroup{{Tags: []string{"a:1"}}, {}, {Tags: []string{"b:1"}}}
-	if got := pruneCandidates(groups, false); len(got) != 1 || len(got[0].Tags) != 0 {
+	byDigest := imageGroup{Digests: []string{"busybox@sha256:" + strings.Repeat("1", 64)}} // pulled by digest
+	groups := []imageGroup{{Tags: []string{"a:1"}}, {}, {Tags: []string{"b:1"}}, byDigest}
+	if got := pruneCandidates(groups, false); len(got) != 1 || len(got[0].Tags) != 0 || len(got[0].Digests) != 0 {
 		t.Fatalf("dangling = %+v", got)
 	}
-	if got := pruneCandidates(groups, true); len(got) != 3 {
+	if got := pruneCandidates(groups, true); len(got) != 4 {
 		t.Fatalf("all = %+v", got)
 	}
 }
