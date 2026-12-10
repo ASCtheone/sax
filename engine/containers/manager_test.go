@@ -78,6 +78,9 @@ type fakeRuntime struct {
 	cat        bool // tasks copy stdin to stdout and exit 0 on EOF
 	execs      []ExecSpec
 	lastExec   *fakeTask
+	// probe answers health check execs (args after the shell): exit code,
+	// or hang until killed
+	probe func(args []string) (code int, hang bool)
 }
 
 func (f *fakeRuntime) Exec(_ context.Context, id, execID string, spec ExecSpec, io StdIO) (Task, error) {
@@ -86,8 +89,16 @@ func (f *fakeRuntime) Exec(_ context.Context, id, execID string, spec ExecSpec, 
 	if spec.Args[0] == "nope" {
 		return nil, errors.New(`exec: "nope": executable file not found in $PATH`)
 	}
-	f.execs = append(f.execs, spec)
 	t := &fakeTask{pid: 99, exited: make(chan Exit, 1)}
+	if f.probe != nil {
+		code, hang := f.probe(spec.Args)
+		_, _ = io.Stdout.Write([]byte("probe " + strings.Join(spec.Args, " ")))
+		if !hang {
+			go t.exit(code)
+		}
+		return t, nil
+	}
+	f.execs = append(f.execs, spec)
 	f.lastExec = t
 	go func() {
 		if io.Stdin != nil {
@@ -128,7 +139,12 @@ func (f *fakeRuntime) ResolveImage(_ context.Context, ref, platform string) (Ima
 	if ref == "db" {
 		cfg.Volumes = map[string]struct{}{"/var/lib/db": {}}
 	}
-	return ImageInfo{ID: "sha256:img", Name: "docker.io/library/" + ref, Platform: "linux/arm64", Config: cfg}, nil
+	info := ImageInfo{ID: "sha256:img", Name: "docker.io/library/" + ref, Platform: "linux/arm64", Config: cfg}
+	if ref == "checked" {
+		info.Healthcheck = &container.HealthConfig{Test: []string{"CMD-SHELL", "check"}, Interval: time.Hour, Retries: 5}
+		info.Shell = []string{"/bin/bash", "-c"}
+	}
+	return info, nil
 }
 
 func (f *fakeRuntime) Create(_ context.Context, s CreateSpec) error {

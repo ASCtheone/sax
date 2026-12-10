@@ -200,7 +200,7 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - Mac paths outside the shared home directory (they resolve in the guest);
   - `UsageData` sizes, which come with `system df` (1.5c).
 
-**1.5b result (2026-12-10): events and restart policies done; health checks follow in 1.5c, `system df`/`prune` in 1.5d.**
+**1.5b result (2026-12-10): events and restart policies done; health checks followed in 1.5c.**
 - `GET /events` streams Docker's container, image, network and volume events with `since`, `until` and the `type`, `event`, `container`, `image`, `network`, `volume`, `label` and `scope` filters. The engine keeps the last 1024 events for `since`; a client too slow to keep up loses its stream rather than holding the engine back.
   - Containers: `create`, `start`, `attach`, `kill` (with the signal), `die` (with the exit code), `stop`, `restart`, `rename`, `destroy`, and `exec_create`/`exec_start`/`exec_die`. They carry the name, the image and the container's labels, so compose's project filter matches.
   - Images: `pull`, `push`, `tag`, `untag`, `delete`, `load`, `save`, `prune`. Networks: `create`, `connect`, `disconnect`, `destroy`. Volumes: `create`, `mount`, `unmount`, `destroy`, `prune`.
@@ -215,6 +215,20 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - health checks (1.5c);
   - `docker update --restart`;
   - a restarted container's first output can be missed by an attached `compose up`, which re-attaches on `start` (dockerd has the same race).
+
+**1.5c result (2026-12-10): health checks done; `system df`/`prune` follow in 1.5d.**
+- The image's `HEALTHCHECK` and `--health-*` (or compose `healthcheck:`) run in the container as dockerd runs them: `CMD` and `CMD-SHELL` (through the config's `Shell`, else `/bin/sh -c`), `NONE` disables. The container's settings override the image's field by field.
+- dockerd's rules:
+  - the defaults are a 30 s interval and timeout and 3 retries;
+  - during the start period the probe runs every start interval and failures do not count;
+  - `Retries` failures in a row make the container unhealthy and one success makes it healthy again;
+  - a probe over its timeout fails with exit code -1;
+  - output is kept to 4 KiB, and the last 5 results are kept.
+- `inspect` shows `State.Health`, `ps` shows `(health: starting)`, `(healthy)` or `(unhealthy)` and filters on `health=`, and a status change publishes a `health_status: <status>` event. A stopped container reports unhealthy, as with dockerd; a start begins again at starting.
+- Compose `depends_on: condition: service_healthy` works.
+- Not yet:
+  - probes do not publish `exec_*` events (dockerd does);
+  - `docker build` through the engine (buildx's default builder needs the archive API). `docker buildx` with a `remote` driver on the machine's BuildKit socket works, and `docker load` brings the result in.
 
 ### Phase 1: Core runtime
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -55,6 +56,8 @@ type running struct {
 	log      *logFile
 	out, err *lineWriter
 	exiting  bool // the task ended; its network is being torn down
+	// stopHealth ends the health monitor (nil without one), under mu
+	stopHealth context.CancelFunc
 }
 
 // event fires once; code is valid after done is closed.
@@ -195,6 +198,9 @@ func (m *Manager) CreateContainer(ctx context.Context, o api.CreateOptions) (con
 	if err := validateRestart(hc); err != nil {
 		return container.CreateResponse{}, err
 	}
+	if err := validateHealth(cfg.Healthcheck); err != nil {
+		return container.CreateResponse{}, err
+	}
 	eps, err := m.netConfig(&cfg, &hc, o.Req.NetworkingConfig)
 	if err != nil {
 		return container.CreateResponse{}, err
@@ -252,6 +258,10 @@ func (m *Manager) newRecord(name string, cfg container.Config, hc container.Host
 	if cfg.StopSignal == "" {
 		cfg.StopSignal = img.Config.StopSignal
 	}
+	if len(cfg.Shell) == 0 {
+		cfg.Shell = slices.Clone(img.Shell)
+	}
+	cfg.Healthcheck = mergeHealth(img.Healthcheck, cfg.Healthcheck)
 	id := newID()
 	if name == "" {
 		name = randomName(m.nameTaken)
@@ -343,7 +353,7 @@ func (m *Manager) startLocked(ctx context.Context, r Record) error {
 	rn.task = task
 	m.mu.Lock()
 	_, err = m.store.Update(r.ID, func(r Record) Record {
-		r.State = State{Status: container.StateRunning, Pid: task.Pid(), StartedAt: m.now().UTC()}
+		r.State = State{Status: container.StateRunning, Pid: task.Pid(), StartedAt: m.now().UTC(), Health: startingHealth(r)}
 		return r
 	})
 	if err != nil { // never run a container whose state could not be saved
@@ -356,6 +366,9 @@ func (m *Manager) startLocked(ctx context.Context, r Record) error {
 	}
 	m.tasks[r.ID] = rn
 	go m.watch(r.ID, rn)
+	if started, gerr := m.store.Get(r.ID); gerr == nil {
+		m.startHealthLocked(started, rn)
+	}
 	m.mu.Unlock()
 	m.emit(r, events.ActionStart, nil)
 	m.emitMounts(r, events.ActionMount)
@@ -412,12 +425,16 @@ func (m *Manager) watch(id string, rn *running) {
 	m.hub(id).resetStdin()
 	m.mu.Lock()
 	rn.exiting = true
+	if rn.stopHealth != nil {
+		rn.stopHealth()
+	}
 	m.mu.Unlock()
 	m.teardownNetwork(id) // still in m.tasks: a start waits for the exit event
 	m.mu.Lock()
 	delete(m.tasks, id)
 	r, err := m.store.Update(id, func(r Record) Record {
 		r.State.Status, r.State.Pid, r.State.ExitCode, r.State.FinishedAt = container.StateExited, 0, ex.Code, ex.At.UTC()
+		r.State.Health = stoppedHealth(r.State.Health)
 		if shouldRestart(r, ex.Code) { // set before die: compose inspects on it
 			r.State.Status = container.StateRestarting
 		}

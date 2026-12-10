@@ -6,6 +6,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/moby/moby/api/types/container"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 )
 
@@ -15,6 +16,9 @@ type ImageInfo struct {
 	Name     string // containerd name
 	Platform string
 	Config   ocispec.ImageConfig
+	// Docker's extensions to the image config
+	Healthcheck *container.HealthConfig
+	Shell       []string
 }
 
 // CreateSpec is a container fully resolved from Docker's config and the

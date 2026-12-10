@@ -80,6 +80,12 @@ func (m *Manager) readopt(ctx context.Context, r Record) bool {
 			rn.task = task
 			m.mu.Lock()
 			m.tasks[r.ID] = rn
+			if r.State.Health == nil { // started by an engine without health checks
+				if h := startingHealth(r); h != nil {
+					r, _ = m.store.Update(r.ID, func(r Record) Record { r.State.Health = h; return r })
+				}
+			}
+			m.startHealthLocked(r, rn)
 			m.mu.Unlock()
 			m.republish(r)
 			go m.watch(r.ID, rn)
@@ -90,6 +96,7 @@ func (m *Manager) readopt(ctx context.Context, r Record) bool {
 	m.teardownNetwork(r.ID)
 	_, _ = m.store.Update(r.ID, func(r Record) Record {
 		r.State.Status, r.State.Pid, r.State.ExitCode, r.State.FinishedAt = container.StateExited, 0, lostExitCode, m.now().UTC()
+		r.State.Health = stoppedHealth(r.State.Health)
 		return r
 	})
 	if r.HostConfig.AutoRemove {

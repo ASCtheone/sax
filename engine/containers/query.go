@@ -55,6 +55,9 @@ func summary(r Record, now time.Time) container.Summary {
 		NetworkSettings: &container.NetworkSettingsSummary{Networks: endpointSettings(r)},
 	}
 	s.HostConfig.NetworkMode = string(r.HostConfig.NetworkMode)
+	if h := r.State.Health; h != nil {
+		s.Health = &container.HealthSummary{Status: h.Status, FailingStreak: h.FailingStreak}
+	}
 	return s
 }
 
@@ -95,15 +98,20 @@ func nonNilMap(m map[string]string) map[string]string {
 	return m
 }
 
-// filter is docker ps --filter: id, name, label, status, exited.
+// filter is docker ps --filter: id, name, label, status, exited, health.
 type filter struct{ f map[string][]string }
 
 func newFilter(f map[string][]string) (filter, error) {
 	for k := range f {
 		switch k {
-		case "id", "name", "label", "status", "exited":
+		case "id", "name", "label", "status", "exited", "health":
 		default:
 			return filter{}, errs.Invalid("invalid filter '" + k + "': not supported by sax yet")
+		}
+	}
+	for _, h := range f["health"] {
+		if err := container.ValidateHealthStatus(container.HealthStatus(h)); err != nil {
+			return filter{}, errs.Invalid(err.Error())
 		}
 	}
 	for _, s := range f["status"] {
@@ -127,6 +135,7 @@ func (fl filter) ok(r Record) bool {
 		anyMatch(fl.f["exited"], func(v string) bool {
 			return r.State.Status == container.StateExited && strconv.Itoa(r.State.ExitCode) == v
 		}) &&
+		anyMatch(fl.f["health"], func(v string) bool { return string(healthStatus(r)) == v }) &&
 		allMatch(fl.f["label"], func(v string) bool { return hasLabel(r.Config.Labels, v) })
 }
 
@@ -169,7 +178,7 @@ func (m *Manager) InspectContainer(_ context.Context, ref string) (container.Ins
 		ID: r.ID, Created: r.Created.Format(time.RFC3339Nano), Path: r.Path, Args: nonNilSlice(r.Args),
 		State: &container.State{
 			Status: st.Status, Running: st.Status == container.StateRunning || st.Status == container.StateRestarting,
-			Restarting: st.Status == container.StateRestarting, Dead: st.Status == container.StateDead,
+			Restarting: st.Status == container.StateRestarting, Dead: st.Status == container.StateDead, Health: st.Health,
 			Pid: st.Pid, ExitCode: st.ExitCode, Error: st.Error,
 			StartedAt: timeText(st.StartedAt), FinishedAt: timeText(st.FinishedAt),
 		},
