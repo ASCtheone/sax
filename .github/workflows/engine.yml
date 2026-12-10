@@ -167,6 +167,23 @@ jobs:
           docker volume rm ci-data ci-etc
           docker volume create ci-named && docker volume prune -f && docker volume inspect ci-named >/dev/null
           docker volume prune -af && test -z "$(docker volume ls -q)"
+          # events and restart policies
+          docker run --name ci-ev alpine:3.22 sh -c 'exit 3' || true
+          docker events --since 60s --until 0s --filter container=ci-ev --format '{{.Action}} {{.Actor.Attributes.exitCode}}' > /tmp/ev.log
+          grep -qx 'create ' /tmp/ev.log && grep -qx 'start ' /tmp/ev.log && grep -qx 'die 3' /tmp/ev.log
+          docker rm ci-ev
+          docker run -d --name ci-rf --restart on-failure:2 alpine:3.22 sh -c 'exit 1'
+          docker run -d --name ci-ra --restart always alpine:3.22 sleep 1
+          docker run -d --name ci-ru --restart unless-stopped alpine:3.22 sleep 300
+          sleep 5
+          test "$(docker inspect -f '{{.RestartCount}} {{.State.Status}}' ci-rf)" = '2 exited'
+          test "$(docker inspect -f '{{.RestartCount}}' ci-ra)" -ge 2
+          docker stop -t 1 ci-ru ci-ra
+          sleep 2
+          test "$(docker inspect -f '{{.State.Status}}' ci-ru)" = exited
+          test "$(docker inspect -f '{{.State.Status}}' ci-ra)" = exited
+          docker rm ci-rf ci-ra ci-ru
+          ! docker run --rm --restart always alpine:3.22 true
           # the archive sax wrote loads into real dockerd too
           DOCKER_HOST= docker load -i /tmp/alpine.tar | grep -q 'Loaded image: alpine:3.22'
       - name: Engine log

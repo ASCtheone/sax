@@ -20,7 +20,7 @@ func (m *Manager) resolveMounts(req mountRequest, binds []string) (out []Mount, 
 	undo = func() { // under volMu, with the record gone: keep what others now use
 		for _, name := range created {
 			if len(m.volumeUsers(name)) == 0 {
-				_ = m.vols.Remove(name)
+				_ = m.removeVolume(name)
 			}
 		}
 	}
@@ -35,7 +35,7 @@ func (m *Manager) resolveMounts(req mountRequest, binds []string) (out []Mount, 
 				return nil
 			}
 		}
-		v, cerr := m.vols.Create(mt.Source, nil, nil)
+		v, cerr := m.createVolume(mt.Source, nil, nil)
 		if cerr != nil {
 			return cerr
 		}
@@ -153,7 +153,7 @@ func (m *Manager) dropAnonymousVolumes(r Record) {
 		if mt.Type != mount.TypeVolume || !mt.Anonymous || len(m.volumeUsers(mt.Source)) > 0 {
 			continue
 		}
-		if err := m.vols.Remove(mt.Source); err != nil && !errs.IsNotFound(err) {
+		if err := m.removeVolume(mt.Source); err != nil && !errs.IsNotFound(err) {
 			log.Printf("container %s: remove volume %s: %v", r.ID[:12], mt.Source, err)
 		}
 	}

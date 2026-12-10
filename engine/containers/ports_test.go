@@ -14,6 +14,7 @@ import (
 
 	"github.com/asc/sax/engine/api"
 	"github.com/asc/sax/engine/errs"
+	"github.com/asc/sax/engine/events"
 	"github.com/asc/sax/engine/ports"
 )
 
@@ -248,7 +249,7 @@ func TestRepublishAfterRestart(t *testing.T) {
 	okID, takenID := "5555"+id1[4:], "6666"+id1[4:]
 	running(okID, "ok", freePort)
 	running(takenID, "taken", busyPort)
-	m := NewManager(context.Background(), s, rt, testNets(t), ports.NewWithListen(ports.Loopback), testVols(t))
+	m := NewManager(context.Background(), Deps{Store: s, Runtime: rt, Networks: testNets(t), Ports: ports.NewWithListen(ports.Loopback), Volumes: testVols(t), Events: events.New()})
 	t.Cleanup(func() { settle(m) })
 	snap := m.PublishedPorts()
 	if len(snap) != 1 || snap[0].ContainerID != okID || snap[0].HostPort != freePort {

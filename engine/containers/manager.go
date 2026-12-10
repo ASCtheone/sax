@@ -4,15 +4,18 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/events"
 
 	"github.com/asc/sax/engine/api"
 	"github.com/asc/sax/engine/errs"
+	evbus "github.com/asc/sax/engine/events"
 	"github.com/asc/sax/engine/networks"
 	"github.com/asc/sax/engine/ports"
 	"github.com/asc/sax/engine/volumes"
@@ -26,13 +29,17 @@ const (
 
 // Manager implements api.ContainerBackend over a Runtime.
 type Manager struct {
-	store *Store
-	rt    Runtime
-	nets  *networks.Manager
-	ports *ports.Proxy
-	vols  *volumes.Store
-	volMu sync.Mutex // volume use changes: taken before mu, never under it
-	now   func() time.Time
+	store  *Store
+	rt     Runtime
+	nets   *networks.Manager
+	ports  *ports.Proxy
+	vols   *volumes.Store
+	events *evbus.Bus
+	// policy restarts: pending timers and the current backoff, under mu
+	restarts map[string]*pendingRestart
+	backoff  map[string]time.Duration
+	volMu    sync.Mutex // volume use changes: taken before mu, never under it
+	now      func() time.Time
 
 	mu    sync.Mutex // guards tasks, notes, ops, hubs and execs
 	tasks map[string]*running
@@ -63,13 +70,27 @@ type notifier struct{ exit, removed *event }
 
 // NewManager loads the store, reattaches to tasks that outlived a
 // previous engine and answers DNS for the networks' containers.
-func NewManager(ctx context.Context, store *Store, rt Runtime, nets *networks.Manager, proxy *ports.Proxy, vols *volumes.Store) *Manager {
-	m := &Manager{store: store, rt: rt, nets: nets, ports: proxy, vols: vols, now: time.Now,
+// Deps is what a Manager works with.
+type Deps struct {
+	Store    *Store
+	Runtime  Runtime
+	Networks *networks.Manager
+	Ports    *ports.Proxy
+	Volumes  *volumes.Store
+	Events   *evbus.Bus // nil: no events
+}
+
+// NewManager adopts what outlived the engine and serves containers.
+func NewManager(ctx context.Context, d Deps) *Manager {
+	store, rt, nets := d.Store, d.Runtime, d.Networks
+	m := &Manager{store: store, rt: rt, nets: nets, ports: d.Ports, vols: d.Volumes, events: d.Events, now: time.Now,
 		tasks: map[string]*running{}, notes: map[string]*notifier{}, ops: map[string]*sync.Mutex{},
-		hubs: map[string]*hub{}, execs: map[string]*execRec{}, netMu: map[string]*sync.Mutex{}}
+		hubs: map[string]*hub{}, execs: map[string]*execRec{}, netMu: map[string]*sync.Mutex{},
+		restarts: map[string]*pendingRestart{}, backoff: map[string]time.Duration{}}
 	nets.SetResolver(m.resolveName)
-	m.reconcile(ctx)
+	boot := m.reconcile(ctx)
 	nets.Adopt(m.attachedNetworks())
+	m.bootStart(boot)
 	return m
 }
 
@@ -171,7 +192,7 @@ func (m *Manager) CreateContainer(ctx context.Context, o api.CreateOptions) (con
 	if cfg.Image == "" {
 		return container.CreateResponse{}, errs.Invalid("config error: an image is required")
 	}
-	if err := unsupported(&cfg, &hc); err != nil {
+	if err := validateRestart(hc); err != nil {
 		return container.CreateResponse{}, err
 	}
 	eps, err := m.netConfig(&cfg, &hc, o.Req.NetworkingConfig)
@@ -209,6 +230,7 @@ func (m *Manager) CreateContainer(ctx context.Context, o api.CreateOptions) (con
 		m.unstore(r.ID, undoVolumes)
 		return container.CreateResponse{}, fmt.Errorf("create container: %w", err)
 	}
+	m.emit(r, events.ActionCreate, nil)
 	return container.CreateResponse{ID: r.ID, Warnings: append([]string{}, warnings...)}, nil
 }
 
@@ -268,6 +290,18 @@ func (m *Manager) StartContainer(ctx context.Context, ref string) error {
 		return err
 	}
 	defer unlock()
+	if ev := m.exitingEvent(r.ID); ev != nil { // the old task's teardown decides
+		<-ev.done
+		if r, err = m.store.Get(r.ID); err != nil {
+			return err
+		}
+	}
+	if m.isRunning(r.ID) {
+		return errs.NotModified("container already started")
+	}
+	if r, err = m.userStart(r); err != nil {
+		return err
+	}
 	return m.startLocked(ctx, r)
 }
 
@@ -323,6 +357,8 @@ func (m *Manager) startLocked(ctx context.Context, r Record) error {
 	m.tasks[r.ID] = rn
 	go m.watch(r.ID, rn)
 	m.mu.Unlock()
+	m.emit(r, events.ActionStart, nil)
+	m.emitMounts(r, events.ActionMount)
 	// after registration: a concurrent closeStdin either sees the task or
 	// left the pipe marked closed for this check.
 	if r.Config.OpenStdin && m.hub(r.ID).stdinClosed() {
@@ -354,10 +390,12 @@ func (m *Manager) startFailed(id string, err error) error {
 	close(ev.done)
 	m.mu.Unlock()
 	m.hub(id).resetStdin()
-	// dockerd removes a --rm container whose start failed; docker run
-	// --rm waits for that removal. autoRemove runs after our op lock.
-	if uerr == nil && r.HostConfig.AutoRemove {
-		go m.autoRemove(id)
+	// dockerd removes a --rm container whose start failed (docker run --rm
+	// waits for that removal) after our op lock; a failed start is never
+	// restarted by the policy.
+	if uerr == nil {
+		m.emit(r, events.ActionDie, map[string]string{"exitCode": strconv.Itoa(code)})
+		m.afterExit(r, 0)
 	}
 	if notFound {
 		return errs.Invalid("failed to start container: " + msg)
@@ -380,16 +418,23 @@ func (m *Manager) watch(id string, rn *running) {
 	delete(m.tasks, id)
 	r, err := m.store.Update(id, func(r Record) Record {
 		r.State.Status, r.State.Pid, r.State.ExitCode, r.State.FinishedAt = container.StateExited, 0, ex.Code, ex.At.UTC()
+		if shouldRestart(r, ex.Code) { // set before die: compose inspects on it
+			r.State.Status = container.StateRestarting
+		}
 		return r
 	})
+	if err == nil { // before the exit event: dockerd's order is kill, die, stop
+		m.emit(r, events.ActionDie, map[string]string{"exitCode": strconv.Itoa(ex.Code)})
+		m.emitMounts(r, events.ActionUnmount)
+	}
 	n := m.noteLocked(id)
 	ev := n.exit
 	n.exit = newEvent()
 	ev.code = ex.Code
 	close(ev.done)
 	m.mu.Unlock()
-	if err == nil && r.HostConfig.AutoRemove {
-		go m.autoRemove(id)
+	if err == nil {
+		m.afterExit(r, ex.At.Sub(r.State.StartedAt))
 	}
 }
 
@@ -461,120 +506,6 @@ func (m *Manager) runningTask(id string) (Task, *event) {
 	return rn.task, m.noteLocked(id).exit
 }
 
-// StopContainer implements api.ContainerBackend.
-func (m *Manager) StopContainer(ctx context.Context, ref string, o api.StopOptions) error {
-	r, unlock, err := m.locked(ref)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	return m.stopLocked(ctx, r, o)
-}
-
-func (m *Manager) stopLocked(ctx context.Context, r Record, o api.StopOptions) error {
-	task, ev := m.runningTask(r.ID)
-	if task == nil {
-		return errs.NotModified("container already stopped")
-	}
-	sigName := o.Signal
-	if sigName == "" {
-		sigName = r.Config.StopSignal
-	}
-	sig, err := parseSignal(sigName, syscall.SIGTERM)
-	if err != nil {
-		return err
-	}
-	timeout := defaultStopTimeout
-	if r.Config.StopTimeout != nil {
-		timeout = *r.Config.StopTimeout
-	}
-	if o.Timeout != nil {
-		timeout = *o.Timeout
-	}
-	return stopTask(ctx, task, ev, sig, timeout)
-}
-
-// stopTask sends sig, waits up to timeout seconds (forever if negative),
-// then kills.
-func stopTask(ctx context.Context, task Task, ev *event, sig syscall.Signal, timeout int) error {
-	if err := task.Signal(ctx, sig); err != nil {
-		return killTask(ctx, task, ev)
-	}
-	var expire <-chan time.Time
-	if timeout >= 0 {
-		t := time.NewTimer(time.Duration(timeout) * time.Second)
-		defer t.Stop()
-		expire = t.C
-	}
-	select {
-	case <-ev.done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-expire:
-	}
-	return killTask(ctx, task, ev)
-}
-
-func killTask(ctx context.Context, task Task, ev *event) error {
-	if err := task.Signal(ctx, syscall.SIGKILL); err != nil {
-		select {
-		case <-ev.done:
-			return nil
-		default:
-		}
-	}
-	select {
-	case <-ev.done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(killWait):
-		return fmt.Errorf("container did not exit %s after SIGKILL", killWait)
-	}
-}
-
-// RestartContainer implements api.ContainerBackend.
-func (m *Manager) RestartContainer(ctx context.Context, ref string, o api.StopOptions) error {
-	r, unlock, err := m.locked(ref)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	if err := m.stopLocked(ctx, r, o); err != nil && !errs.IsNotModified(err) {
-		return err
-	}
-	r, err = m.store.Get(r.ID)
-	if err != nil {
-		return err
-	}
-	return m.startLocked(ctx, r)
-}
-
-// KillContainer implements api.ContainerBackend.
-func (m *Manager) KillContainer(ctx context.Context, ref, signal string) error {
-	r, unlock, err := m.locked(ref)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	sig, err := parseSignal(signal, syscall.SIGKILL)
-	if err != nil {
-		return err
-	}
-	task, ev := m.runningTask(r.ID)
-	if task == nil {
-		return errs.Conflict(fmt.Sprintf("cannot kill container: %s: container %s is not running", ref, r.ID[:12]))
-	}
-	if sig == syscall.SIGKILL {
-		return killTask(ctx, task, ev)
-	}
-	if err := task.Signal(ctx, sig); err != nil {
-		return fmt.Errorf("signal container: %w", err)
-	}
-	return nil
-}
-
 // RemoveContainer implements api.ContainerBackend.
 func (m *Manager) RemoveContainer(ctx context.Context, ref string, o api.RemoveOptions) error {
 	r, unlock, err := m.locked(ref)
@@ -582,14 +513,22 @@ func (m *Manager) RemoveContainer(ctx context.Context, ref string, o api.RemoveO
 		return err
 	}
 	defer unlock()
+	if r.State.Status == container.StateRestarting && !o.Force {
+		return errs.Conflict(fmt.Sprintf("cannot remove container \"/%s\": container is restarting: stop the container before removing or force remove", r.Name))
+	}
+	m.cancelRestart(r.ID)
 	if task, ev := m.runningTask(r.ID); task != nil {
 		if !o.Force {
 			return errs.Conflict(fmt.Sprintf("cannot remove container \"/%s\": container is running: stop the container before removing or force remove", r.Name))
+		}
+		if err := m.markManualStop(r.ID); err != nil { // its exit must not restart it
+			return err
 		}
 		if err := killTask(ctx, task, ev); err != nil {
 			return err
 		}
 	}
+	m.cancelRestart(r.ID)
 	if err := m.removeLocked(ctx, r); err != nil {
 		return err
 	}
@@ -638,6 +577,12 @@ func (m *Manager) forget(id string) error {
 		return err
 	}
 	m.fireRemovedLocked(id, final.State.ExitCode, "", true)
+	if p, ok := m.restarts[id]; ok {
+		p.timer.Stop()
+		delete(m.restarts, id)
+	}
+	delete(m.backoff, id)
+	m.emit(final, events.ActionDestroy, nil)
 	delete(m.ops, id)
 	delete(m.hubs, id)
 	delete(m.netMu, id)
@@ -677,7 +622,13 @@ func (m *Manager) RenameContainer(_ context.Context, ref, name string) error {
 	if err != nil {
 		return err
 	}
-	return m.store.Rename(r.ID, name)
+	if err := m.store.Rename(r.ID, name); err != nil {
+		return err
+	}
+	renamed := r
+	renamed.Name = name
+	m.emit(renamed, events.ActionRename, map[string]string{"oldName": "/" + r.Name})
+	return nil
 }
 
 // WaitContainer implements api.ContainerBackend.

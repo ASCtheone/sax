@@ -42,6 +42,7 @@ type Backend interface {
 	NetworkBackend
 	PortBackend
 	VolumeBackend
+	EventBackend
 }
 
 // HostFacts describes the machine the engine runs on.
@@ -106,6 +107,7 @@ func New(cfg Config, b Backend, h Host) *Server {
 	s.mux.HandleFunc("/volumes", s.volumes)
 	s.mux.HandleFunc("/volumes/", s.volumes)
 	s.mux.HandleFunc("GET /sax/ports", s.publishedPorts)
+	s.mux.HandleFunc("GET /events", s.streamEvents)
 	s.mux.HandleFunc("/networks", s.networks)
 	s.mux.HandleFunc("/networks/", s.networks)
 	s.mux.HandleFunc("/", s.notImplemented)

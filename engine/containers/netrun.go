@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"strings"
 
+	"github.com/moby/moby/api/types/events"
 	"github.com/moby/moby/api/types/network"
 
 	"github.com/asc/sax/engine/errs"
@@ -83,6 +84,7 @@ func (m *Manager) attach(ctx context.Context, id, name string, e Endpoint, ifnam
 		return e, err
 	}
 	e.IfName, e.EndpointID, e.IP, e.Gateway, e.MAC = ifname, a.EndpointID, a.IP, a.Gateway, a.MAC
+	m.emitNetwork(events.ActionConnect, n.ID, n.Name, map[string]string{"container": id})
 	return e, nil
 }
 
@@ -95,7 +97,9 @@ func (m *Manager) detachAll(id string, eps map[string]Endpoint) {
 		}
 		n, err := m.nets.Get(e.NetworkID)
 		if err == nil {
-			err = m.nets.Detach(ctx, id, n, e.IfName)
+			if err = m.nets.Detach(ctx, id, n, e.IfName); err == nil {
+				m.emitNetwork(events.ActionDisconnect, n.ID, n.Name, map[string]string{"container": id})
+			}
 		}
 		if err != nil {
 			log.Printf("container %s: detach %s: %v", id[:12], e.IfName, err)

@@ -24,6 +24,7 @@ import (
 	"github.com/asc/sax/engine/api"
 	"github.com/asc/sax/engine/containerd"
 	"github.com/asc/sax/engine/containers"
+	"github.com/asc/sax/engine/events"
 	"github.com/asc/sax/engine/host"
 	"github.com/asc/sax/engine/networks"
 	"github.com/asc/sax/engine/ports"
@@ -82,16 +83,17 @@ func run(o options) error {
 		return err
 	}
 	defer nets.Close()
+	bus := events.New()
 	vols, err := volumes.Open(filepath.Join(o.root, "volumes"))
 	if err != nil {
 		return err
 	}
-	mgr := containers.NewManager(context.Background(), store, b.Runtime(), nets, ports.New(), vols)
+	mgr := containers.NewManager(context.Background(), containers.Deps{Store: store, Runtime: b.Runtime(), Networks: nets, Ports: ports.New(), Volumes: vols, Events: bus})
 	ln, err := listenUnix(o.listen)
 	if err != nil {
 		return err
 	}
-	srv := newHTTPServer(api.New(api.Config{Version: version, GitCommit: commit, ID: id, RootDir: o.root}, engine{b, mgr}, host.Real{}))
+	srv := newHTTPServer(api.New(api.Config{Version: version, GitCommit: commit, ID: id, RootDir: o.root}, engine{newImageBackend(b, bus), mgr}, host.Real{}))
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	log.Printf("sax-engine %s: Docker API on unix://%s (containerd %s, namespace %s)", version, o.listen, o.containerd, o.namespace)
@@ -151,7 +153,7 @@ func listenUnix(path string) (net.Listener, error) {
 // engine joins the containerd backend (system, images) and the container
 // manager into the API's Backend.
 type engine struct {
-	*containerd.Backend
+	imageBackend
 	*containers.Manager
 }
 

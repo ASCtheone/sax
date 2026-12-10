@@ -157,7 +157,7 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - Like Docker, an unknown network is an error at start, not at create, so the CLI does not try to pull the image first.
 - Working with the real CLI: name and alias resolution, live connect and disconnect, egress through NAT, every network mode, and `docker compose up -d` (services find each other by name).
 - Not yet:
-  - attached `compose up`, which needs `/events` (1.5); `GET /volumes` answers an empty list until then;
+  - attached `compose up`, which needs `/events` (done in 1.5b); `GET /volumes` answers an empty list until then;
   - isolation between different bridge networks (Docker's DOCKER-ISOLATION chains);
   - IPv6;
   - legacy `--link`;
@@ -183,7 +183,7 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - sax-init does not reap orphans yet, so a restarted engine or an exited shim stays a zombie.
 
 
-**1.5a result (2026-12-10): volumes done; events, restart policies and health checks follow in 1.5b, `system df`/`prune` in 1.5c.**
+**1.5a result (2026-12-10): volumes done; events and restart policies followed in 1.5b.**
 - `docker volume create/ls/inspect/rm/prune` (local driver) with Docker's filters (`name`, `label`, `dangling`, `driver`) and errors (409 for a volume any container mounts, `rm -f` ignores a missing one). Prune takes only anonymous volumes unless `all=true`, as API 1.42 and later do. Volumes live in `<root>/volumes/<name>/_data`.
 - `-v`, `--mount` (bind, volume, tmpfs), `--tmpfs`, `--volumes-from` (with `:ro`), and the image's and the config's `VOLUME` as anonymous volumes.
   - Docker's rules: absolute destinations other than `/`, no duplicate mount points, `-v` creates a missing bind source while `--mount` refuses it, and the modes `ro`, `rw`, `nocopy` and propagation (`z`, `Z` and Desktop's consistency hints are accepted and ignored).
@@ -199,6 +199,22 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - non-recursive bind options;
   - Mac paths outside the shared home directory (they resolve in the guest);
   - `UsageData` sizes, which come with `system df` (1.5c).
+
+**1.5b result (2026-12-10): events and restart policies done; health checks follow in 1.5c, `system df`/`prune` in 1.5d.**
+- `GET /events` streams Docker's container, image, network and volume events with `since`, `until` and the `type`, `event`, `container`, `image`, `network`, `volume`, `label` and `scope` filters. The engine keeps the last 1024 events for `since`; a client too slow to keep up loses its stream rather than holding the engine back.
+  - Containers: `create`, `start`, `attach`, `kill` (with the signal), `die` (with the exit code), `stop`, `restart`, `rename`, `destroy`, and `exec_create`/`exec_start`/`exec_die`. They carry the name, the image and the container's labels, so compose's project filter matches.
+  - Images: `pull`, `push`, `tag`, `untag`, `delete`, `load`, `save`, `prune`. Networks: `create`, `connect`, `disconnect`, `destroy`. Volumes: `create`, `mount`, `unmount`, `destroy`, `prune`.
+- Attached `docker compose up` works: it streams the logs, follows restarts and returns when the services end, with `--abort-on-container-exit` and `--exit-code-from`.
+- Restart policies `no`, `on-failure[:N]`, `always` and `unless-stopped`, supervised by the engine, with Docker's validation (`--rm` conflicts, a retry count only with `on-failure`).
+  - Docker's backoff: 100 ms, doubling up to a minute, back to 100 ms after a run of 10 s. `ps` and `inspect` show `Restarting`, and `RestartCount` counts the restarts.
+  - `docker stop` and `kill` are manual stops: no restart follows, also for a container waiting out its backoff, which stops at once.
+  - `docker start` and `restart` begin anew (count reset).
+  - When the engine starts (an engine or machine restart): `always` containers start, even after a manual stop; `unless-stopped` ones start unless they were stopped by hand; a container whose task the restart killed follows its policy.
+  - A container is restarting before its `die` event goes out, so compose sees the restart.
+- Not yet:
+  - health checks (1.5c);
+  - `docker update --restart`;
+  - a restarted container's first output can be missed by an attached `compose up`, which re-attaches on `start` (dockerd has the same race).
 
 ### Phase 1: Core runtime
 

@@ -7,7 +7,8 @@ import (
 	"time"
 
 	"github.com/moby/moby/api/types/container"
-	"github.com/moby/moby/api/types/mount"
+
+	"github.com/asc/sax/engine/errs"
 )
 
 func TestResolveArgs(t *testing.T) {
@@ -99,20 +100,27 @@ func TestParseSignal(t *testing.T) {
 	}
 }
 
-func TestUnsupported(t *testing.T) {
-	ok := []container.HostConfig{{}, {Binds: []string{"/a:/b"}}, {Mounts: []mount.Mount{{Type: mount.TypeBind}}}, {VolumesFrom: []string{"x"}}, {NetworkMode: "host"}, {NetworkMode: "none"}, {NetworkMode: "bridge"}, {NetworkMode: "default"}, {Privileged: true, AutoRemove: true}}
-	for _, hc := range ok {
-		if err := unsupported(&container.Config{}, &hc); err != nil {
-			t.Errorf("unsupported(%+v) = %v", hc, err)
-		}
+func TestValidateRestart(t *testing.T) {
+	pol := func(name string, n int) container.RestartPolicy {
+		return container.RestartPolicy{Name: container.RestartPolicyMode(name), MaximumRetryCount: n}
 	}
-	bad := []container.HostConfig{
-		{RestartPolicy: container.RestartPolicy{Name: "always"}},
-	}
-	for _, hc := range bad {
-		err := unsupported(&container.Config{}, &hc)
-		if err == nil || !strings.Contains(err.Error(), "sax") {
-			t.Errorf("unsupported(%+v) = %v", hc, err)
+	for _, c := range []struct {
+		hc container.HostConfig
+		ok bool
+	}{
+		{container.HostConfig{}, true},
+		{container.HostConfig{RestartPolicy: pol("no", 0), AutoRemove: true}, true},
+		{container.HostConfig{RestartPolicy: pol("always", 0)}, true},
+		{container.HostConfig{RestartPolicy: pol("unless-stopped", 0)}, true},
+		{container.HostConfig{RestartPolicy: pol("on-failure", 3)}, true},
+		{container.HostConfig{RestartPolicy: pol("sometimes", 0)}, false},
+		{container.HostConfig{RestartPolicy: pol("on-failure", -1)}, false},
+		{container.HostConfig{RestartPolicy: pol("always", 2)}, false},
+		{container.HostConfig{RestartPolicy: pol("always", 0), AutoRemove: true}, false},
+	} {
+		err := validateRestart(c.hc)
+		if (err == nil) != c.ok || (err != nil && errs.Status(err) != 400) {
+			t.Errorf("%+v = %v", c.hc.RestartPolicy, err)
 		}
 	}
 }
