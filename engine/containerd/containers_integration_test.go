@@ -104,7 +104,7 @@ func TestContainerLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t), ports.New(), itVols(t))
+	m := containers.NewManager(ctx, containers.Deps{Store: store, Runtime: b.Runtime(), Networks: sharedNets(t), Ports: ports.New(), Volumes: itVols(t)})
 
 	id := newCtr(t, m, "it-exit", "sh", "-c", "echo out; echo err >&2; exit 7")
 	ch, _ := m.WaitContainer(ctx, id, container.WaitConditionNextExit)
@@ -160,13 +160,13 @@ func TestReattachAfterRestart(t *testing.T) {
 	b := ctrBackend(t)
 	dir := t.TempDir()
 	store, _ := containers.OpenStore(dir)
-	first := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t), ports.New(), itVols(t))
+	first := containers.NewManager(ctx, containers.Deps{Store: store, Runtime: b.Runtime(), Networks: sharedNets(t), Ports: ports.New(), Volumes: itVols(t)})
 	id := newCtr(t, first, "it-survivor", "sh", "-c", "trap 'exit 5' TERM; while true; do sleep 0.1; done")
 	if err := first.StartContainer(ctx, id); err != nil {
 		t.Fatal(err)
 	}
 	store2, _ := containers.OpenStore(dir)
-	second := containers.NewManager(ctx, store2, b.Runtime(), sharedNets(t), ports.New(), itVols(t))
+	second := containers.NewManager(ctx, containers.Deps{Store: store2, Runtime: b.Runtime(), Networks: sharedNets(t), Ports: ports.New(), Volumes: itVols(t)})
 	insp, err := second.InspectContainer(ctx, id)
 	if err != nil || !insp.State.Running {
 		t.Fatalf("after restart = %+v %v", insp.State, err)
@@ -197,7 +197,7 @@ func TestAttachExecFollow(t *testing.T) {
 	ctx := context.Background()
 	b := ctrBackend(t)
 	store, _ := containers.OpenStore(t.TempDir())
-	m := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t), ports.New(), itVols(t))
+	m := containers.NewManager(ctx, containers.Deps{Store: store, Runtime: b.Runtime(), Networks: sharedNets(t), Ports: ports.New(), Volumes: itVols(t)})
 
 	resp, err := m.CreateContainer(ctx, api.CreateOptions{Req: container.CreateRequest{
 		Config:     &container.Config{Image: "alpine:3.22", Cmd: []string{"wc", "-l"}, OpenStdin: true, StdinOnce: true, AttachStdin: true},
@@ -296,7 +296,7 @@ func TestNetworking(t *testing.T) {
 	ctx := context.Background()
 	b := ctrBackend(t)
 	store, _ := containers.OpenStore(t.TempDir())
-	m := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t), ports.New(), itVols(t))
+	m := containers.NewManager(ctx, containers.Deps{Store: store, Runtime: b.Runtime(), Networks: sharedNets(t), Ports: ports.New(), Volumes: itVols(t)})
 	if _, err := m.NetworkCreate(ctx, network.CreateRequest{Name: "it-app", IPAM: &network.IPAM{Config: []network.IPAMConfig{{Subnet: netip.MustParsePrefix("10.123.0.0/24")}}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -343,7 +343,7 @@ func TestPublishedPorts(t *testing.T) {
 	ctx := context.Background()
 	b := ctrBackend(t)
 	store, _ := containers.OpenStore(t.TempDir())
-	m := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t), ports.New(), itVols(t))
+	m := containers.NewManager(ctx, containers.Deps{Store: store, Runtime: b.Runtime(), Networks: sharedNets(t), Ports: ports.New(), Volumes: itVols(t)})
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -401,7 +401,7 @@ func TestVolumeMounts(t *testing.T) {
 	b := ctrBackend(t)
 	store, _ := containers.OpenStore(t.TempDir())
 	vols := itVols(t)
-	m := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t), ports.New(), vols)
+	m := containers.NewManager(ctx, containers.Deps{Store: store, Runtime: b.Runtime(), Networks: sharedNets(t), Ports: ports.New(), Volumes: vols})
 	host := t.TempDir()
 	if err := os.WriteFile(host+"/h", []byte("host"), 0o644); err != nil {
 		t.Fatal(err)

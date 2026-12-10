@@ -48,6 +48,7 @@ type Record struct {
 	Networks     map[string]Endpoint // by network name
 	Ports        []ports.Mapping     // published while running
 	Mounts       []Mount             // resolved at create
+	ManualStop   bool                // the user stopped it: no policy restart
 }
 
 // Store keeps records in memory and in <dir>/<id>/config.json.

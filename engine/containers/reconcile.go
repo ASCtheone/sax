@@ -2,28 +2,76 @@ package containers
 
 import (
 	"context"
+	"log"
 
 	"github.com/moby/moby/api/types/container"
 )
 
 // reconcile adopts tasks that outlived the engine and settles containers
-// whose task vanished (a machine restart).
-func (m *Manager) reconcile(ctx context.Context) {
+// whose task vanished (a machine restart). It returns the containers
+// their restart policy starts now.
+func (m *Manager) reconcile(ctx context.Context) []string {
+	var boot []string
 	for _, r := range m.store.List() {
 		switch r.State.Status {
 		case container.StateRunning:
-			m.readopt(ctx, r)
+			if !m.readopt(ctx, r) && shouldRestart(r, lostExitCode) {
+				boot = append(boot, r.ID)
+			}
 		case container.StateRemoving, container.StateDead:
 			_ = m.removeLocked(ctx, r)
+		case container.StateRestarting: // the engine stopped during a backoff
+			if r, err := m.store.Update(r.ID, func(r Record) Record { r.State.Status = container.StateExited; return r }); err == nil && restartOnBoot(r) {
+				boot = append(boot, r.ID)
+			}
 		case container.StateExited:
 			if r.HostConfig.AutoRemove {
 				_ = m.autoRemoveLocked(ctx, r)
+			} else if restartOnBoot(r) {
+				boot = append(boot, r.ID)
 			}
 		}
 	}
+	return boot
 }
 
-func (m *Manager) readopt(ctx context.Context, r Record) {
+// restartOnBoot is dockerd's rule for a stopped container when the daemon
+// starts: always restarts even after a manual stop, unless-stopped only
+// without one, on-failure after a failure (its count starts anew).
+func restartOnBoot(r Record) bool {
+	switch r.HostConfig.RestartPolicy.Name {
+	case container.RestartPolicyAlways:
+		return true
+	case container.RestartPolicyUnlessStopped:
+		return !r.ManualStop
+	case container.RestartPolicyOnFailure: // dockerd's ShouldRestart with a fresh count
+		return r.State.ExitCode != 0 && !r.ManualStop
+	}
+	return false
+}
+
+// bootStart starts the containers reconcile chose, once networks are
+// adopted; each start is an ordinary user start.
+func (m *Manager) bootStart(ids []string) {
+	for _, id := range ids {
+		r, unlock, err := m.locked(id)
+		if err != nil {
+			continue
+		}
+		if !m.isRunning(id) {
+			if r, err = m.userStart(r); err == nil {
+				err = m.startLocked(context.Background(), r)
+			}
+			if err != nil {
+				log.Printf("container %s: start on boot: %v", id[:12], err)
+			}
+		}
+		unlock()
+	}
+}
+
+// readopt reattaches r's task; false means it is gone and r exited.
+func (m *Manager) readopt(ctx context.Context, r Record) bool {
 	log, err := openLog(m.logPath(r.ID))
 	if err == nil {
 		rn := &running{log: log, out: log.stream("stdout"), err: log.stream("stderr")}
@@ -35,7 +83,7 @@ func (m *Manager) readopt(ctx context.Context, r Record) {
 			m.mu.Unlock()
 			m.republish(r)
 			go m.watch(r.ID, rn)
-			return
+			return true
 		}
 		_ = log.Close()
 	}
@@ -47,4 +95,5 @@ func (m *Manager) readopt(ctx context.Context, r Record) {
 	if r.HostConfig.AutoRemove {
 		_ = m.autoRemoveLocked(ctx, r)
 	}
+	return false
 }

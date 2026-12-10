@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/events"
 
 	"github.com/asc/sax/engine/api"
 	"github.com/asc/sax/engine/errs"
@@ -45,6 +46,7 @@ func (m *Manager) CreateExec(_ context.Context, ref string, req container.ExecCr
 	m.mu.Lock()
 	m.execs[e.id] = e
 	m.mu.Unlock()
+	m.emitExec(e, events.ActionExecCreate, nil)
 	return container.ExecCreateResponse{ID: e.id}, nil
 }
 
@@ -83,9 +85,10 @@ func (m *Manager) StartExec(ctx context.Context, id string, o api.ExecStartOptio
 			return fmt.Errorf("exec: %w", err)
 		}
 		e.begin(ctx, task, o.ConsoleSize)
+		m.emitExec(e, events.ActionExecStart, nil)
 		go func() {
 			e.wait(task)
-			m.expireExec(e.id)
+			m.execDied(e)
 		}()
 		return nil
 	}
@@ -106,14 +109,18 @@ func (m *Manager) StartExec(ctx context.Context, id string, o api.ExecStartOptio
 	}
 	closer.set(func() { _ = task.CloseStdin(context.WithoutCancel(ctx)) })
 	e.begin(ctx, task, o.ConsoleSize)
+	m.emitExec(e, events.ActionExecStart, nil)
 	select {
 	case ex := <-task.Exited():
 		e.finish(ex.Code)
+		m.execDied(e)
 	case <-ctx.Done(): // client gone: dockerd kills the exec
 		_ = task.Signal(context.WithoutCancel(ctx), syscall.SIGKILL)
-		go e.wait(task)
+		go func() {
+			e.wait(task)
+			m.execDied(e)
+		}()
 	}
-	m.expireExec(e.id)
 	return nil
 }
 

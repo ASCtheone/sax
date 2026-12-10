@@ -3,9 +3,11 @@ package containers
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/moby/moby/api/types/events"
 	"github.com/moby/moby/api/types/volume"
 
 	"github.com/asc/sax/engine/errs"
@@ -19,7 +21,7 @@ func (m *Manager) VolumeCreate(_ context.Context, req volume.CreateRequest) (vol
 	}
 	m.volMu.Lock()
 	defer m.volMu.Unlock()
-	v, err := m.vols.Create(req.Name, req.Labels, req.DriverOpts)
+	v, err := m.createVolume(req.Name, req.Labels, req.DriverOpts)
 	if err != nil {
 		return volume.Volume{}, err
 	}
@@ -71,7 +73,7 @@ func (m *Manager) VolumeRemove(_ context.Context, name string, force bool) error
 	if users := m.volumeUsers(name); len(users) > 0 {
 		return errs.Conflict(fmt.Sprintf("remove %s: volume is in use - %v", name, users))
 	}
-	return m.vols.Remove(name)
+	return m.removeVolume(name)
 }
 
 // VolumePrune implements api.VolumeBackend: unused anonymous volumes go,
@@ -92,11 +94,12 @@ func (m *Manager) VolumePrune(_ context.Context, filters map[string][]string) (v
 			continue
 		}
 		size := m.vols.Size(v.Name)
-		if err := m.vols.Remove(v.Name); err == nil {
+		if err := m.removeVolume(v.Name); err == nil {
 			report.VolumesDeleted = append(report.VolumesDeleted, v.Name)
 			report.SpaceReclaimed += uint64(size)
 		}
 	}
+	m.events.Publish(events.VolumeEventType, events.ActionPrune, "", map[string]string{"reclaimed": strconv.FormatUint(report.SpaceReclaimed, 10)})
 	return report, nil
 }
 

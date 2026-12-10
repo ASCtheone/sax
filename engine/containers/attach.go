@@ -7,6 +7,7 @@ import (
 	"io"
 
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/events"
 
 	"github.com/asc/sax/engine/api"
 	"github.com/asc/sax/engine/errs"
@@ -51,6 +52,7 @@ func (m *Manager) AttachContainer(ctx context.Context, ref string, o api.AttachO
 	if !o.Stream {
 		return nil
 	}
+	m.emit(r, events.ActionAttach, nil)
 	if o.Stdout {
 		defer h.stdout.add(st.Stdout)()
 	}

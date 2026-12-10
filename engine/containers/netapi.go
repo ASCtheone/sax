@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/moby/moby/api/types/events"
 	"github.com/moby/moby/api/types/network"
 
 	"github.com/asc/sax/engine/errs"
@@ -21,6 +22,7 @@ func (m *Manager) NetworkCreate(_ context.Context, req network.CreateRequest) (n
 	if err != nil {
 		return network.CreateResponse{}, err
 	}
+	m.emitNetwork(events.ActionCreate, n.ID, n.Name, nil)
 	return network.CreateResponse{ID: n.ID}, nil
 }
 
@@ -123,7 +125,11 @@ func (m *Manager) NetworkRemove(_ context.Context, ref string) error {
 	if err != nil {
 		return err
 	}
-	return m.nets.Remove(n) // refuses networks with attached interfaces
+	if err := m.nets.Remove(n); err != nil { // refuses networks with attached interfaces
+		return err
+	}
+	m.emitNetwork(events.ActionDestroy, n.ID, n.Name, nil)
+	return nil
 }
 
 // NetworkPrune implements api.NetworkBackend: user-defined networks
@@ -142,6 +148,7 @@ func (m *Manager) NetworkPrune(_ context.Context, filters map[string][]string) (
 			continue
 		}
 		if m.nets.Remove(n) == nil {
+			m.emitNetwork(events.ActionDestroy, n.ID, n.Name, nil)
 			report.NetworksDeleted = append(report.NetworksDeleted, n.Name)
 		}
 	}

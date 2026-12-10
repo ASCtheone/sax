@@ -15,6 +15,7 @@ import (
 
 	"github.com/asc/sax/engine/api"
 	"github.com/asc/sax/engine/errs"
+	"github.com/asc/sax/engine/events"
 	"github.com/asc/sax/engine/ports"
 	"github.com/asc/sax/engine/volumes"
 )
@@ -201,7 +202,7 @@ func newTestManager(t *testing.T, rt *fakeRuntime) (*Manager, *Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := NewManager(context.Background(), s, rt, testNets(t), ports.NewWithListen(ports.Loopback), testVols(t))
+	m := NewManager(context.Background(), Deps{Store: s, Runtime: rt, Networks: testNets(t), Ports: ports.NewWithListen(ports.Loopback), Volumes: testVols(t), Events: events.New()})
 	t.Cleanup(func() { settle(m) })
 	return m, s
 }
@@ -283,7 +284,7 @@ func TestCreateErrors(t *testing.T) {
 	if _, err := m.CreateContainer(ctx, req("", container.HostConfig{})); errs.Status(err) != 400 {
 		t.Fatalf("no image = %v", err)
 	}
-	if _, err := m.CreateContainer(ctx, req("alpine", container.HostConfig{RestartPolicy: container.RestartPolicy{Name: "always"}})); errs.Status(err) != 400 {
+	if _, err := m.CreateContainer(ctx, req("alpine", container.HostConfig{RestartPolicy: container.RestartPolicy{Name: "sometimes"}})); errs.Status(err) != 400 {
 		t.Fatalf("restart policy = %v", err)
 	}
 	bad := req("alpine", container.HostConfig{})
@@ -523,7 +524,7 @@ func TestReconcile(t *testing.T) {
 	rt := newFakeRuntime()
 	alive := &fakeTask{pid: 77, exited: make(chan Exit, 1)}
 	rt.reattach[aliveID] = alive
-	m := NewManager(context.Background(), s, rt, testNets(t), ports.NewWithListen(ports.Loopback), testVols(t))
+	m := NewManager(context.Background(), Deps{Store: s, Runtime: rt, Networks: testNets(t), Ports: ports.NewWithListen(ports.Loopback), Volumes: testVols(t), Events: events.New()})
 	if r, _ := s.Get("lost"); r.State.Status != container.StateExited || r.State.ExitCode != lostExitCode {
 		t.Fatalf("lost = %+v", r.State)
 	}

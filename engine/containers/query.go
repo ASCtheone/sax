@@ -29,7 +29,7 @@ func (m *Manager) ListContainers(_ context.Context, o api.ContainerListOptions) 
 	now := m.now()
 	out := []container.Summary{}
 	for _, r := range m.store.List() {
-		running := r.State.Status == container.StateRunning
+		running := r.State.Status == container.StateRunning || r.State.Status == container.StateRestarting
 		if !o.All && o.Limit <= 0 && !running && !match.wantsStopped() {
 			continue
 		}
@@ -168,7 +168,8 @@ func (m *Manager) InspectContainer(_ context.Context, ref string) (container.Ins
 	return container.InspectResponse{
 		ID: r.ID, Created: r.Created.Format(time.RFC3339Nano), Path: r.Path, Args: nonNilSlice(r.Args),
 		State: &container.State{
-			Status: st.Status, Running: st.Status == container.StateRunning, Dead: st.Status == container.StateDead,
+			Status: st.Status, Running: st.Status == container.StateRunning || st.Status == container.StateRestarting,
+			Restarting: st.Status == container.StateRestarting, Dead: st.Status == container.StateDead,
 			Pid: st.Pid, ExitCode: st.ExitCode, Error: st.Error,
 			StartedAt: timeText(st.StartedAt), FinishedAt: timeText(st.FinishedAt),
 		},

@@ -79,6 +79,8 @@ func statusText(st State, now time.Time) string {
 			return fmt.Sprintf("Exited (%d)", st.ExitCode)
 		}
 		return fmt.Sprintf("Exited (%d) %s ago", st.ExitCode, units.HumanDuration(now.Sub(st.FinishedAt)))
+	case container.StateRestarting:
+		return fmt.Sprintf("Restarting (%d) %s ago", st.ExitCode, units.HumanDuration(now.Sub(st.FinishedAt)))
 	case container.StateRemoving:
 		return "Removal In Progress"
 	case container.StateDead:
@@ -132,19 +134,6 @@ func parseSignal(s string, def syscall.Signal) (syscall.Signal, error) {
 		return 0, errs.Invalid(fmt.Sprintf("invalid signal: %s", s))
 	}
 	return sig, nil
-}
-
-// unsupported rejects options sax does not implement yet instead of
-// silently ignoring them.
-func unsupported(cfg *container.Config, hc *container.HostConfig) error {
-	later := func(what, milestone string) error {
-		return errs.Invalid(fmt.Sprintf("%s: not supported by sax yet (planned for %s)", what, milestone))
-	}
-	switch {
-	case hc.RestartPolicy.Name != "" && hc.RestartPolicy.Name != container.RestartPolicyDisabled:
-		return later("restart policies", "milestone 1.5")
-	}
-	return nil
 }
 
 // mergeLabels overlays container labels on image labels.
