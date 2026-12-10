@@ -30,6 +30,12 @@ func buildConfig(o options) (*vz.VirtualMachineConfiguration, error) {
 			return nil, err
 		}
 	}
+	var rosetta vz.DirectorySharingDeviceConfiguration
+	if o.rosetta && (o.cm || o.docker) {
+		if rosetta = rosettaShare(); rosetta != nil {
+			cmdline = append(cmdline, "sax.rosetta=1") // decided before the boot loader takes the cmdline
+		}
+	}
 	disks, diskArgs := diskLayout(o.image, o.data)
 	cmdline = append(cmdline, diskArgs...)
 	boot, err := vz.NewLinuxBootLoader(o.kernel,
@@ -51,8 +57,15 @@ func buildConfig(o options) (*vz.VirtualMachineConfiguration, error) {
 	if err := addVsock(cfg); err != nil {
 		return nil, err
 	}
-	if err := addMounts(cfg, o.mounts); err != nil {
+	shares, err := mountDevices(o.mounts)
+	if err != nil {
 		return nil, err
+	}
+	if rosetta != nil {
+		shares = append(shares, rosetta)
+	}
+	if len(shares) > 0 {
+		cfg.SetDirectorySharingDevicesVirtualMachineConfiguration(shares)
 	}
 	if err := addDisks(cfg, disks); err != nil {
 		return nil, err
@@ -99,29 +112,26 @@ func addVsock(cfg *vz.VirtualMachineConfiguration) error {
 	return nil
 }
 
-// addMounts adds one virtio-fs device per mount, tagged ws0, ws1, ...
-func addMounts(cfg *vz.VirtualMachineConfiguration, mounts mountList) error {
+// mountDevices is one virtio-fs device per mount, tagged ws0, ws1, ...
+func mountDevices(mounts mountList) ([]vz.DirectorySharingDeviceConfiguration, error) {
 	devs := make([]vz.DirectorySharingDeviceConfiguration, 0, len(mounts))
 	for i, m := range mounts {
 		shared, err := vz.NewSharedDirectory(m.Host, m.ReadOnly)
 		if err != nil {
-			return fmt.Errorf("shared dir %s: %w", m.Host, err)
+			return nil, fmt.Errorf("shared dir %s: %w", m.Host, err)
 		}
 		share, err := vz.NewSingleDirectoryShare(shared)
 		if err != nil {
-			return fmt.Errorf("dir share %s: %w", m.Host, err)
+			return nil, fmt.Errorf("dir share %s: %w", m.Host, err)
 		}
 		fs, err := vz.NewVirtioFileSystemDeviceConfiguration(tag(i))
 		if err != nil {
-			return fmt.Errorf("virtio-fs device %s: %w", tag(i), err)
+			return nil, fmt.Errorf("virtio-fs device %s: %w", tag(i), err)
 		}
 		fs.SetDirectoryShare(share)
 		devs = append(devs, fs)
 	}
-	if len(devs) > 0 {
-		cfg.SetDirectorySharingDevicesVirtualMachineConfiguration(devs)
-	}
-	return nil
+	return devs, nil
 }
 
 // addNAT adds a virtio-net card on Apple's shared NAT network (DHCP, outbound only).

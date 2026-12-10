@@ -73,3 +73,23 @@ func TestPlatformFromConfig(t *testing.T) {
 		}
 	}
 }
+
+// TestBestMatch: variants a host also runs (arm/v7 on arm64, 386 on amd64)
+// may come first in an index; the host's own platform still wins.
+func TestBestMatch(t *testing.T) {
+	compat := []image.ManifestSummary{ms("linux/arm/v7", true, 1), ms("linux/386", true, 1),
+		ms("linux/amd64", true, 1), ms("linux/arm64", true, 1), ms("linux/riscv64", true, 1)}
+	for host, want := range map[string]string{"linux/arm64": "arm64", "linux/amd64": "amd64"} {
+		p, ok := bestMatch(compat, platforms.Only(platforms.MustParse(host)))
+		if !ok || p.Architecture != want {
+			t.Errorf("%s host = %+v", host, p)
+		}
+	}
+	// only a compatible variant present: it is used
+	if p, ok := bestMatch(compat[:1], platforms.Only(platforms.MustParse("linux/arm64"))); !ok || p.Variant != "v7" {
+		t.Errorf("arm/v7 only = %+v", p)
+	}
+	if _, ok := bestMatch(compat[4:], platforms.Only(platforms.MustParse("linux/arm64"))); ok {
+		t.Error("riscv64 matched arm64")
+	}
+}

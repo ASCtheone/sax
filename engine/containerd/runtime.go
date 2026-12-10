@@ -66,7 +66,7 @@ func (r runtime) ResolveImage(ctx context.Context, ref, platform string) (contai
 // content is present. Like dockerd, a foreign-only image is "not found" so
 // the client pulls the native variant.
 func runPlatform(mans []image.ManifestSummary, want string) (ocispec.Platform, bool) {
-	m := platforms.Default()
+	var m platforms.MatchComparer = platforms.Default()
 	if want != "" {
 		p, err := platforms.Parse(want)
 		if err != nil {
@@ -74,12 +74,7 @@ func runPlatform(mans []image.ManifestSummary, want string) (ocispec.Platform, b
 		}
 		m = platforms.Only(p)
 	}
-	for _, s := range mans {
-		if s.Available && s.ImageData != nil && m.Match(s.ImageData.Platform) {
-			return s.ImageData.Platform, true
-		}
-	}
-	return ocispec.Platform{}, false
+	return bestMatch(mans, m)
 }
 
 // Create makes the containerd container with a fresh snapshot.
