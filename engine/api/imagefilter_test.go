@@ -41,6 +41,7 @@ func TestImageFilter(t *testing.T) {
 		{map[string][]string{"reference": {"ghcr.io/o/*"}}, "b"},
 		{map[string][]string{"reference": {"alpine", "app:dev"}}, "ab"},
 		{map[string][]string{"reference": {"app:v2"}}, ""},
+		{map[string][]string{"reference": {"busybox"}}, "d"}, // pulled by digest only
 		{map[string][]string{"label": {"team"}}, "bc"},
 		{map[string][]string{"label": {"team=core"}}, "b"},
 		{map[string][]string{"label": {"team=core", "x"}}, "b"},
