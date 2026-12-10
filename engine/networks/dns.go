@@ -25,6 +25,7 @@ type dnsServer struct {
 	mu       sync.Mutex
 	resolve  Resolver
 	upstream []string // host:port
+	search   []string // the host's search domains, lower case, no dots around
 	port     string
 	servers  map[string]*listeners // by network ID
 }
@@ -37,6 +38,19 @@ type listeners struct {
 
 func newDNSServer(upstream []string, port string) *dnsServer {
 	return &dnsServer{upstream: upstream, port: port, servers: map[string]*listeners{}}
+}
+
+// lookupNames is name, then name without each search domain: containers
+// copy the host's search domains, and some resolvers (busybox nslookup)
+// only ask for the suffixed name.
+func (d *dnsServer) lookupNames(name string) []string {
+	out := []string{name}
+	for _, s := range d.search {
+		if base, ok := strings.CutSuffix(name, "."+s); ok && base != "" {
+			out = append(out, base)
+		}
+	}
+	return out
 }
 
 func (d *dnsServer) setResolver(r Resolver) {
@@ -136,8 +150,13 @@ func (h *dnsHandler) answer(from net.Addr, req *dns.Msg) *dns.Msg {
 	if resolve == nil {
 		return nil
 	}
-	name := strings.TrimSuffix(strings.ToLower(q.Name), ".")
-	addrs, ok := resolve(h.net.ID, remoteIP(from), name)
+	var addrs []netip.Addr
+	ok := false
+	for _, name := range h.d.lookupNames(strings.TrimSuffix(strings.ToLower(q.Name), ".")) {
+		if addrs, ok = resolve(h.net.ID, remoteIP(from), name); ok {
+			break
+		}
+	}
 	if !ok {
 		return nil
 	}
@@ -196,6 +215,19 @@ func nameservers(resolvConf []byte) []string {
 		if len(f) >= 2 && f[0] == "nameserver" {
 			if a, err := netip.ParseAddr(f[1]); err == nil && !a.IsLoopback() {
 				out = append(out, a.String())
+			}
+		}
+	}
+	return out
+}
+
+// searchDomains lists the domains of resolv.conf's search and domain lines.
+func searchDomains(resolvConf []byte) []string {
+	var out []string
+	for _, line := range searchLines(resolvConf) {
+		for _, d := range strings.Fields(line)[1:] {
+			if d = strings.Trim(strings.ToLower(d), "."); d != "" {
+				out = append(out, d)
 			}
 		}
 	}

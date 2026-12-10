@@ -317,6 +317,7 @@ func freePort(t *testing.T) string {
 func TestDNS(t *testing.T) {
 	port := freePort(t)
 	d := newDNSServer([]string{"127.0.0.1:1", fakeUpstream(t)}, port)
+	d.search = searchDomains([]byte("search Corp.Example. lan\ndomain x.internal\n"))
 	var srcMu sync.Mutex
 	var gotSrc netip.Addr
 	d.setResolver(func(netID string, src netip.Addr, name string) ([]netip.Addr, bool) {
@@ -354,6 +355,12 @@ func TestDNS(t *testing.T) {
 	srcMu.Unlock()
 	if src.String() != "127.0.0.1" {
 		t.Fatalf("source = %s", src)
+	}
+	if r := ask("udp", "web.corp.example", dns.TypeA); len(r.Answer) != 1 || r.Answer[0].Header().Name != "web.corp.example." {
+		t.Fatalf("web with a search suffix = %v", r)
+	}
+	if r := ask("udp", "web.x.internal", dns.TypeA); len(r.Answer) != 1 {
+		t.Fatalf("web with the domain suffix = %v", r)
 	}
 	if r := ask("tcp", "web", dns.TypeAAAA); len(r.Answer) != 0 || r.Rcode != dns.RcodeSuccess {
 		t.Fatalf("AAAA web = %v", r)

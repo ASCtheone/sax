@@ -86,7 +86,9 @@ func New(o Options) (*Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Manager{o: o, store: st, dns: newDNSServer(Upstreams(o.HostResolvConf), o.DNSPort),
+	d := newDNSServer(Upstreams(o.HostResolvConf), o.DNSPort)
+	d.search = searchDomains(o.HostResolvConf)
+	m := &Manager{o: o, store: st, dns: d,
 		locks: map[string]*sync.RWMutex{}, members: map[string]int{}}
 	if err := m.predefined(); err != nil {
 		return nil, err
