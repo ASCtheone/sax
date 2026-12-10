@@ -2,6 +2,7 @@ package containerd
 
 import (
 	"context"
+	"encoding/json"
 
 	"github.com/containerd/containerd/v2/client"
 	"github.com/containerd/containerd/v2/core/content"
@@ -55,14 +56,16 @@ func (b *Backend) manifests(ctx context.Context, name string, target ocispec.Des
 func (b *Backend) manifestSummary(ctx context.Context, cs content.Store, name string, m ocispec.Descriptor) image.ManifestSummary {
 	s := image.ManifestSummary{ID: m.Digest.String(), Descriptor: m}
 	s.Kind, s.AttestationData = manifestKind(m)
-	var props *image.ImageProperties
+	man, err := images.Manifest(ctx, cs, m, platforms.All)
 	if s.Kind == image.ManifestKindImage {
 		// docker's CLI dereferences ImageData of every image manifest,
 		// available or not.
-		props = &image.ImageProperties{Platform: manifestPlatform(m), Containers: []string{}}
-		s.ImageData = props
+		p := manifestPlatform(m)
+		if m.Platform == nil && err == nil {
+			p = configPlatform(ctx, cs, man.Config, p)
+		}
+		s.ImageData = &image.ImageProperties{Platform: p, Containers: []string{}}
 	}
-	man, err := images.Manifest(ctx, cs, m, platforms.All)
 	if err != nil {
 		return s // manifest blob not present: not available
 	}
@@ -76,15 +79,34 @@ func (b *Backend) manifestSummary(ctx context.Context, cs content.Store, name st
 		s.Size.Content += l.Size
 	}
 	s.Size.Total = s.Size.Content
-	if props == nil || !s.Available {
+	if s.ImageData == nil || !s.Available {
 		return s
 	}
+	props := s.ImageData
 	img := client.NewImageWithPlatform(b.client, images.Image{Name: name, Target: m}, platforms.Only(props.Platform))
 	if total, err := img.Usage(ctx, client.WithSnapshotUsage()); err == nil && total > s.Size.Content {
 		props.Size.Unpacked = total - s.Size.Content
 	}
 	s.Size.Total = s.Size.Content + props.Size.Unpacked
 	return s
+}
+
+// configPlatform reads os/architecture/variant from an image config; def
+// when the config is missing or says nothing.
+func configPlatform(ctx context.Context, cs content.Provider, cfg ocispec.Descriptor, def ocispec.Platform) ocispec.Platform {
+	raw, err := content.ReadBlob(ctx, cs, cfg)
+	if err != nil {
+		return def
+	}
+	return platformFromConfig(raw, def)
+}
+
+func platformFromConfig(raw []byte, def ocispec.Platform) ocispec.Platform {
+	var c ocispec.Image
+	if json.Unmarshal(raw, &c) != nil || c.OS == "" || c.Architecture == "" {
+		return def
+	}
+	return platforms.Normalize(ocispec.Platform{OS: c.OS, Architecture: c.Architecture, Variant: c.Variant, OSVersion: c.OSVersion})
 }
 
 // manifestPlatform is the index entry's platform, or the engine's own for

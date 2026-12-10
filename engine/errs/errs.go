@@ -14,6 +14,7 @@ const (
 	kindConflict
 	kindInvalid
 	kindUnauthorized
+	kindNotModified
 )
 
 type classified struct {
@@ -34,6 +35,12 @@ func Invalid(msg string) error { return &classified{kindInvalid, msg} }
 
 // Unauthorized is a registry login or permission failure (401).
 func Unauthorized(msg string) error { return &classified{kindUnauthorized, msg} }
+
+// NotModified is a no-op request, like starting a running container (304).
+func NotModified(msg string) error { return &classified{kindNotModified, msg} }
+
+// IsNotModified reports whether err (or what it wraps) is NotModified.
+func IsNotModified(err error) bool { return kindOf(err) == kindNotModified }
 
 // IsNotFound reports whether err (or what it wraps) is NotFound.
 func IsNotFound(err error) bool { return kindOf(err) == kindNotFound }
@@ -57,6 +64,8 @@ func Status(err error) int {
 		return http.StatusBadRequest
 	case kindUnauthorized:
 		return http.StatusUnauthorized
+	case kindNotModified:
+		return http.StatusNotModified
 	}
 	return http.StatusInternalServerError
 }

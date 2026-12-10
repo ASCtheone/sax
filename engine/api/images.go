@@ -272,7 +272,12 @@ func parseBool(s string) bool {
 	return false
 }
 
-// writeErr answers with the status errs assigns to err.
+// writeErr answers with the status errs assigns to err; 304 has no body.
 func writeErr(w http.ResponseWriter, err error) {
-	writeError(w, errs.Status(err), err.Error())
+	code := errs.Status(err)
+	if code == http.StatusNotModified {
+		w.WriteHeader(code)
+		return
+	}
+	writeError(w, code, err.Error())
 }

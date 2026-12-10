@@ -1,0 +1,82 @@
+package containerd
+
+import (
+	"strings"
+
+	"github.com/containerd/containerd/v2/pkg/oci"
+	specs "github.com/opencontainers/runtime-spec/specs-go"
+
+	"github.com/asc/sax/engine/containers"
+)
+
+// specOpts turns a resolved CreateSpec into OCI spec options, applied
+// after the image's own config.
+func specOpts(s containers.CreateSpec) []oci.SpecOpts {
+	cwd := s.WorkingDir
+	if cwd == "" {
+		cwd = "/"
+	}
+	opts := []oci.SpecOpts{
+		oci.WithProcessArgs(append([]string{s.Path}, s.Args...)...),
+		oci.WithEnv(s.Env),
+		oci.WithProcessCwd(cwd),
+		oci.WithHostname(s.Hostname),
+	}
+	if s.Domainname != "" {
+		opts = append(opts, oci.WithDomainname(s.Domainname))
+	}
+	if s.User != "" {
+		opts = append(opts, oci.WithUser(s.User), oci.WithAdditionalGIDs(s.User))
+	}
+	if s.TTY {
+		opts = append(opts, oci.WithTTY)
+	}
+	if s.ReadOnly {
+		opts = append(opts, oci.WithRootFSReadonly())
+	}
+	if s.HostNetwork {
+		opts = append(opts, oci.WithHostNamespace(specs.NetworkNamespace), oci.WithHostHostsFile, oci.WithHostResolvconf)
+	}
+	if s.Privileged {
+		opts = append(opts, oci.WithPrivileged, oci.WithAllDevicesAllowed, oci.WithHostDevices)
+	}
+	return append(opts, capOpts(s.CapAdd, s.CapDrop)...)
+}
+
+// capOpts maps docker's --cap-add/--cap-drop (NET_ADMIN, CAP_NET_ADMIN,
+// ALL) to spec options.
+func capOpts(add, drop []string) []oci.SpecOpts {
+	var opts []oci.SpecOpts
+	if hasAll(drop) {
+		opts = append(opts, oci.WithCapabilities(nil))
+	} else if d := capNames(drop); len(d) > 0 {
+		opts = append(opts, oci.WithDroppedCapabilities(d))
+	}
+	if hasAll(add) {
+		opts = append(opts, oci.WithAllKnownCapabilities)
+	} else if a := capNames(add); len(a) > 0 {
+		opts = append(opts, oci.WithAddedCapabilities(a))
+	}
+	return opts
+}
+
+func hasAll(caps []string) bool {
+	for _, c := range caps {
+		if strings.EqualFold(c, "ALL") {
+			return true
+		}
+	}
+	return false
+}
+
+func capNames(caps []string) []string {
+	out := make([]string, 0, len(caps))
+	for _, c := range caps {
+		c = strings.ToUpper(c)
+		if !strings.HasPrefix(c, "CAP_") {
+			c = "CAP_" + c
+		}
+		out = append(out, c)
+	}
+	return out
+}

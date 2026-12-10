@@ -1,0 +1,181 @@
+package containers
+
+import (
+	"context"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/network"
+
+	"github.com/asc/sax/engine/api"
+	"github.com/asc/sax/engine/errs"
+)
+
+const (
+	storageDriver = "overlayfs"
+	zeroTimeText  = "0001-01-01T00:00:00Z"
+)
+
+// ListContainers implements api.ContainerBackend (docker ps).
+func (m *Manager) ListContainers(_ context.Context, o api.ContainerListOptions) ([]container.Summary, error) {
+	match, err := newFilter(o.Filters)
+	if err != nil {
+		return nil, err
+	}
+	now := m.now()
+	out := []container.Summary{}
+	for _, r := range m.store.List() {
+		running := r.State.Status == container.StateRunning
+		if !o.All && o.Limit <= 0 && !running && !match.wantsStopped() {
+			continue
+		}
+		if !match.ok(r) {
+			continue
+		}
+		out = append(out, summary(r, now))
+		if o.Limit > 0 && len(out) == o.Limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func summary(r Record, now time.Time) container.Summary {
+	s := container.Summary{
+		ID: r.ID, Names: []string{"/" + r.Name}, Image: r.Config.Image, ImageID: r.ImageID,
+		Command: commandText(r.Path, r.Args), Created: r.Created.Unix(), Ports: []container.PortSummary{},
+		Labels: nonNilMap(r.Config.Labels), State: r.State.Status, Status: statusText(r.State, now),
+		Mounts:          []container.MountPoint{},
+		NetworkSettings: &container.NetworkSettingsSummary{Networks: map[string]*network.EndpointSettings{}},
+	}
+	s.HostConfig.NetworkMode = string(r.HostConfig.NetworkMode)
+	return s
+}
+
+func commandText(path string, args []string) string {
+	return strings.TrimSpace(path + " " + strings.Join(args, " "))
+}
+
+func nonNilMap(m map[string]string) map[string]string {
+	if m == nil {
+		return map[string]string{}
+	}
+	return m
+}
+
+// filter is docker ps --filter: id, name, label, status, exited.
+type filter struct{ f map[string][]string }
+
+func newFilter(f map[string][]string) (filter, error) {
+	for k := range f {
+		switch k {
+		case "id", "name", "label", "status", "exited":
+		default:
+			return filter{}, errs.Invalid("invalid filter '" + k + "': not supported by sax yet")
+		}
+	}
+	for _, s := range f["status"] {
+		if err := container.ValidateContainerState(container.ContainerState(s)); err != nil {
+			return filter{}, errs.Invalid(err.Error())
+		}
+	}
+	return filter{f: f}, nil
+}
+
+// wantsStopped: a status or exited filter lists stopped containers even
+// without --all, like dockerd.
+func (fl filter) wantsStopped() bool {
+	return len(fl.f["exited"]) > 0 || len(fl.f["status"]) > 0
+}
+
+func (fl filter) ok(r Record) bool {
+	return anyMatch(fl.f["id"], func(v string) bool { return strings.HasPrefix(r.ID, v) }) &&
+		anyMatch(fl.f["name"], func(v string) bool { return strings.Contains("/"+r.Name, v) }) &&
+		anyMatch(fl.f["status"], func(v string) bool { return string(r.State.Status) == v }) &&
+		anyMatch(fl.f["exited"], func(v string) bool {
+			return r.State.Status == container.StateExited && strconv.Itoa(r.State.ExitCode) == v
+		}) &&
+		allMatch(fl.f["label"], func(v string) bool { return hasLabel(r.Config.Labels, v) })
+}
+
+func anyMatch(vals []string, fn func(string) bool) bool {
+	if len(vals) == 0 {
+		return true
+	}
+	for _, v := range vals {
+		if fn(v) {
+			return true
+		}
+	}
+	return false
+}
+
+func allMatch(vals []string, fn func(string) bool) bool {
+	for _, v := range vals {
+		if !fn(v) {
+			return false
+		}
+	}
+	return true
+}
+
+func hasLabel(labels map[string]string, want string) bool {
+	k, v, withValue := strings.Cut(want, "=")
+	got, ok := labels[k]
+	return ok && (!withValue || got == v)
+}
+
+// InspectContainer implements api.ContainerBackend.
+func (m *Manager) InspectContainer(_ context.Context, ref string) (container.InspectResponse, error) {
+	r, err := m.store.Get(ref)
+	if err != nil {
+		return container.InspectResponse{}, err
+	}
+	cfg, hc := r.Config, r.HostConfig
+	st := r.State
+	return container.InspectResponse{
+		ID: r.ID, Created: r.Created.Format(time.RFC3339Nano), Path: r.Path, Args: nonNilSlice(r.Args),
+		State: &container.State{
+			Status: st.Status, Running: st.Status == container.StateRunning, Dead: st.Status == container.StateDead,
+			Pid: st.Pid, ExitCode: st.ExitCode, Error: st.Error,
+			StartedAt: timeText(st.StartedAt), FinishedAt: timeText(st.FinishedAt),
+		},
+		Image: r.ImageID, Name: "/" + r.Name, RestartCount: r.RestartCount, Driver: storageDriver,
+		Platform: "linux", LogPath: m.logPath(r.ID), HostConfig: &hc, Config: &cfg,
+		Mounts: []container.MountPoint{}, ExecIDs: nil,
+		NetworkSettings: &container.NetworkSettings{Networks: map[string]*network.EndpointSettings{}},
+	}, nil
+}
+
+func timeText(t time.Time) string {
+	if t.IsZero() {
+		return zeroTimeText
+	}
+	return t.UTC().Format(time.RFC3339Nano)
+}
+
+func nonNilSlice(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
+
+// ContainerLogs implements api.ContainerBackend (docker logs, no follow yet).
+func (m *Manager) ContainerLogs(_ context.Context, ref string, o api.LogsOptions) (bool, []api.LogEntry, error) {
+	r, err := m.store.Get(ref)
+	if err != nil {
+		return false, nil, err
+	}
+	if o.Follow {
+		return false, nil, errs.Invalid("docker logs --follow is not supported by sax yet (planned for milestone 1.3)")
+	}
+	entries, err := readLog(m.logPath(r.ID), o)
+	if err != nil {
+		return false, nil, fmt.Errorf("logs for %s: %w", r.ID[:12], err)
+	}
+	return r.Config.Tty, entries, nil
+}

@@ -16,6 +16,7 @@ type fakeBackend struct {
 	info SystemInfo
 	err  error
 	*fakeImages
+	*fakeContainers
 }
 
 func (f fakeBackend) System(context.Context) (SystemInfo, error) { return f.info, f.err }

@@ -58,3 +58,18 @@ func TestManifestPlatform(t *testing.T) {
 		t.Fatalf("default = %+v", got)
 	}
 }
+
+func TestPlatformFromConfig(t *testing.T) {
+	def := platforms.MustParse("linux/arm64")
+	if p := platformFromConfig([]byte(`{"os":"linux","architecture":"amd64"}`), def); p.Architecture != "amd64" {
+		t.Fatalf("amd64 config = %+v", p)
+	}
+	if p := platformFromConfig([]byte(`{"os":"linux","architecture":"arm","variant":"v7"}`), def); p.Variant != "v7" {
+		t.Fatalf("arm config = %+v", p)
+	}
+	for _, raw := range []string{`{`, `{"os":"linux"}`} {
+		if p := platformFromConfig([]byte(raw), def); p.Architecture != "arm64" {
+			t.Fatalf("%s should fall back: %+v", raw, p)
+		}
+	}
+}

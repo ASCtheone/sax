@@ -16,6 +16,7 @@ func TestStatus(t *testing.T) {
 		{Conflict("in use"), http.StatusConflict},
 		{Invalid("bad ref"), http.StatusBadRequest},
 		{Unauthorized("denied"), http.StatusUnauthorized},
+		{NotModified("already started"), http.StatusNotModified},
 		{fmt.Errorf("wrapped: %w", NotFound("x")), http.StatusNotFound},
 		{errors.New("boom"), http.StatusInternalServerError},
 	}
@@ -26,6 +27,9 @@ func TestStatus(t *testing.T) {
 	}
 	if NotFound("No such image: x").Error() != "No such image: x" {
 		t.Fatal("message must be kept verbatim (Docker clients show it)")
+	}
+	if !IsNotModified(NotModified("x")) || IsNotModified(NotFound("x")) {
+		t.Fatal("IsNotModified")
 	}
 	if !IsNotFound(fmt.Errorf("w: %w", NotFound("x"))) || IsNotFound(Conflict("x")) {
 		t.Fatal("IsNotFound")
