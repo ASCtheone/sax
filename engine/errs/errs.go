@@ -1,0 +1,56 @@
+// Package errs classifies engine errors so the API can answer with the
+// status code Docker uses. Messages are shown to users verbatim.
+package errs
+
+import (
+	"errors"
+	"net/http"
+)
+
+type kind int
+
+const (
+	kindNotFound kind = iota + 1
+	kindConflict
+	kindInvalid
+)
+
+type classified struct {
+	kind kind
+	msg  string
+}
+
+func (e *classified) Error() string { return e.msg }
+
+// NotFound is a missing object (404).
+func NotFound(msg string) error { return &classified{kindNotFound, msg} }
+
+// Conflict is an object in a state that forbids the operation (409).
+func Conflict(msg string) error { return &classified{kindConflict, msg} }
+
+// Invalid is a bad request parameter (400).
+func Invalid(msg string) error { return &classified{kindInvalid, msg} }
+
+// IsNotFound reports whether err (or what it wraps) is NotFound.
+func IsNotFound(err error) bool { return kindOf(err) == kindNotFound }
+
+func kindOf(err error) kind {
+	var c *classified
+	if errors.As(err, &c) {
+		return c.kind
+	}
+	return 0
+}
+
+// Status is the HTTP status for err.
+func Status(err error) int {
+	switch kindOf(err) {
+	case kindNotFound:
+		return http.StatusNotFound
+	case kindConflict:
+		return http.StatusConflict
+	case kindInvalid:
+		return http.StatusBadRequest
+	}
+	return http.StatusInternalServerError
+}

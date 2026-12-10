@@ -42,6 +42,15 @@ jobs:
           docker version
           docker version --format '{{.Server.Platform.Name}}' | grep -q 'sax engine'
           docker info --format '{{.OSType}} {{.Swarm.LocalNodeState}}' | grep -q 'linux inactive'
+          docker pull alpine:3.22
+          docker pull alpine:3.22 | grep -q 'Image is up to date'
+          docker images
+          docker images --tree
+          docker tag alpine:3.22 sax/ci:v1
+          docker image inspect sax/ci:v1 --format '{{.Os}} {{.RepoTags}}' | grep -q 'linux .*sax/ci:v1'
+          docker rmi sax/ci:v1 alpine:3.22
+          ! docker image inspect alpine:3.22 >/dev/null 2>&1
+          ! docker pull alpine:no-such-tag-sax
       - name: Engine log
         if: always()
         run: cat /tmp/sax-engine.log || true

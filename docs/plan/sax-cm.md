@@ -106,6 +106,13 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - **The real `docker` CLI (29.8) on the Mac gets answers to `docker version` and `docker info` from sax.**
 - CI runs the engine on the runner's containerd and checks it with the docker CLI.
 
+**1.1a result (2026-12-09): pull, list, inspect, tag, rmi done.**
+- `docker pull` streams per-layer progress (fetched from containerd's active ingests). It also supports `--platform` and registry auth (X-Registry-Auth).
+- `docker images` and `docker images --tree` show one entry per manifest list, with disk and content size for each platform. Their output matches dockerd's containerd image store.
+- `docker rmi` follows dockerd's rules: removing by name untags, and removing by ID needs force when several names point at the image. An image in use is a conflict.
+- Errors are classified as 404, 409 or 400 by `engine/errs`.
+- Still open for 1.1b: push, login (`/auth`), save/load, image history and prune.
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |
