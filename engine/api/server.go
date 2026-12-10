@@ -43,6 +43,7 @@ type Backend interface {
 	PortBackend
 	VolumeBackend
 	EventBackend
+	SystemBackend
 }
 
 // HostFacts describes the machine the engine runs on.
@@ -108,6 +109,8 @@ func New(cfg Config, b Backend, h Host) *Server {
 	s.mux.HandleFunc("/volumes/", s.volumes)
 	s.mux.HandleFunc("GET /sax/ports", s.publishedPorts)
 	s.mux.HandleFunc("GET /events", s.streamEvents)
+	s.mux.HandleFunc("GET /system/df", s.diskUsage)
+	s.mux.HandleFunc("POST /build/prune", s.pruneBuildCache)
 	s.mux.HandleFunc("/networks", s.networks)
 	s.mux.HandleFunc("/networks/", s.networks)
 	s.mux.HandleFunc("/", s.notImplemented)
@@ -132,7 +135,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("client version %s is too old. Minimum supported API version is %s, please upgrade your client to a newer version", version, MinAPIVersion))
 			return
 		}
-		r2 := r.Clone(r.Context())
+		r2 := r.Clone(context.WithValue(r.Context(), versionKey{}, version))
 		r2.URL.Path = rest
 		r2.URL.RawPath = ""
 		r = r2

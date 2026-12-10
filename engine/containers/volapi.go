@@ -79,18 +79,19 @@ func (m *Manager) VolumeRemove(_ context.Context, name string, force bool) error
 // VolumePrune implements api.VolumeBackend: unused anonymous volumes go,
 // and named ones too with all=true (API 1.42 and later).
 func (m *Manager) VolumePrune(_ context.Context, filters map[string][]string) (volume.PruneReport, error) {
-	for k := range filters {
-		if k != "label" && k != "all" {
-			return volume.PruneReport{}, errs.Invalid(fmt.Sprintf("invalid filter '%s'", k))
-		}
+	if _, ok := filters["until"]; ok { // dockerd has no until for volumes
+		return volume.PruneReport{}, errs.Invalid("invalid filter 'until'")
+	}
+	pf, err := newPruneFilter(filters, "all")
+	if err != nil {
+		return volume.PruneReport{}, err
 	}
 	all := len(filters["all"]) > 0 && (filters["all"][0] == "true" || filters["all"][0] == "1")
 	m.volMu.Lock()
 	defer m.volMu.Unlock()
 	report := volume.PruneReport{VolumesDeleted: []string{}}
 	for _, v := range m.vols.List() {
-		if (!all && !v.Anonymous()) || len(m.volumeUsers(v.Name)) > 0 ||
-			!allMatch(filters["label"], func(s string) bool { return hasLabel(v.Labels, s) }) {
+		if (!all && !v.Anonymous()) || len(m.volumeUsers(v.Name)) > 0 || !pf.ok(v.Created, v.Labels) {
 			continue
 		}
 		size := m.vols.Size(v.Name)

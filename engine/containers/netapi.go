@@ -9,6 +9,7 @@ import (
 	"github.com/moby/moby/api/types/events"
 	"github.com/moby/moby/api/types/network"
 
+	"github.com/asc/sax/engine/api"
 	"github.com/asc/sax/engine/errs"
 	"github.com/asc/sax/engine/networks"
 )
@@ -110,13 +111,11 @@ func untilTime(vals []string) (time.Time, error) {
 	if len(vals) == 0 {
 		return time.Time{}, nil
 	}
-	if d, err := time.ParseDuration(vals[0]); err == nil {
-		return time.Now().Add(-d), nil
+	t, err := api.ParseTimestamp(vals[0], time.Now())
+	if err != nil {
+		return time.Time{}, errs.Invalid(fmt.Sprintf("invalid until filter %q", vals[0]))
 	}
-	if t, err := time.Parse(time.RFC3339Nano, vals[0]); err == nil {
-		return t, nil
-	}
-	return time.Time{}, errs.Invalid(fmt.Sprintf("invalid until filter %q", vals[0]))
+	return t, nil
 }
 
 // NetworkRemove implements api.NetworkBackend.
@@ -135,16 +134,14 @@ func (m *Manager) NetworkRemove(_ context.Context, ref string) error {
 // NetworkPrune implements api.NetworkBackend: user-defined networks
 // without running members go.
 func (m *Manager) NetworkPrune(_ context.Context, filters map[string][]string) (network.PruneReport, error) {
-	for k := range filters {
-		if k != "label" && k != "until" {
-			return network.PruneReport{}, errs.Invalid(fmt.Sprintf("invalid filter '%s'", k))
-		}
+	pf, err := newPruneFilter(filters)
+	if err != nil {
+		return network.PruneReport{}, err
 	}
-	fl := netFilter(filters)
 	active := m.activeNetworks()
 	report := network.PruneReport{NetworksDeleted: []string{}}
 	for _, n := range m.nets.List() {
-		if n.Predefined() || active[n.ID] > 0 || !fl.ok(n, 0) {
+		if n.Predefined() || active[n.ID] > 0 || !pf.ok(n.Created, n.Labels) {
 			continue
 		}
 		if m.nets.Remove(n) == nil {

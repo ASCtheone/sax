@@ -248,6 +248,16 @@ func execProcess(ctx context.Context, cl oci.Client, info *ctrs.Container, base 
 	return spec.Process, nil
 }
 
+// Usage implements containers.Runtime: the container snapshot's own size.
+// It follows the caller's context: measuring walks the writable layer.
+func (r runtime) Usage(ctx context.Context, id string) (int64, error) {
+	u, err := r.b.client.SnapshotService(snapshotter).Usage(namespaces.WithNamespace(ctx, r.b.namespace), id)
+	if err != nil {
+		return 0, fmt.Errorf("snapshot usage %s: %w", id, err)
+	}
+	return u.Size, nil
+}
+
 // Delete removes the task (killing it), the container and its snapshot.
 func (r runtime) Delete(ctx context.Context, id string) error {
 	ctx, cancel := context.WithTimeout(r.bg(ctx), cleanupLimit)

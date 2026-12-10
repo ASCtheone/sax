@@ -9,8 +9,10 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/moby/moby/api/types/image"
 	"github.com/moby/moby/api/types/jsonstream"
@@ -310,8 +312,17 @@ func TestHistoryAndPrune(t *testing.T) {
 	if rec := do(t, s, http.MethodPost, "/images/prune"); rec.Code != http.StatusOK || fi.pruned[1].All {
 		t.Fatalf("prune = %d %+v", rec.Code, fi.pruned)
 	}
-	if rec := do(t, s, http.MethodPost, `/images/prune?filters=%7B%22until%22%3A%5B%2224h%22%5D%7D`); rec.Code != http.StatusBadRequest {
-		t.Fatalf("unsupported filter = %d", rec.Code)
+	q := url.QueryEscape(`{"until":["24h"],"label":["a=b"],"label!":["keep"]}`)
+	if rec := do(t, s, http.MethodPost, "/images/prune?filters="+q); rec.Code != http.StatusOK {
+		t.Fatalf("filtered prune = %d %s", rec.Code, rec.Body)
+	}
+	if o := fi.pruned[2]; o.Until.IsZero() || time.Since(o.Until) < 23*time.Hour || o.Labels[0] != "a=b" || o.NotWith[0] != "keep" {
+		t.Fatalf("prune options = %+v", o)
+	}
+	for _, bad := range []string{`{"until":["soon"]}`, `{"reference":["x"]}`} {
+		if rec := do(t, s, http.MethodPost, "/images/prune?filters="+url.QueryEscape(bad)); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s = %d", bad, rec.Code)
+		}
 	}
 }
 

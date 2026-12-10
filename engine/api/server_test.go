@@ -21,6 +21,7 @@ type fakeBackend struct {
 	*fakePorts
 	*fakeVolumes
 	*fakeEvents
+	*fakeSystem
 }
 
 func (f fakeBackend) System(context.Context) (SystemInfo, error) { return f.info, f.err }
