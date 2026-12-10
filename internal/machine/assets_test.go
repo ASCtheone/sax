@@ -70,3 +70,22 @@ func TestFindAssetsReportsWhatIsMissing(t *testing.T) {
 		}
 	}
 }
+
+func TestFindBuildHelper(t *testing.T) {
+	dir := t.TempDir()
+	env := map[string]string{"SAX_MACHINE_ASSETS": dir}
+	getenv := func(k string) string { return env[k] }
+	if _, err := FindBuildHelper(getenv, filepath.Join(t.TempDir(), "sax")); err == nil {
+		t.Fatal("found a missing helper")
+	}
+	touch(t, filepath.Join(dir, "sax-build"))
+	if p, err := FindBuildHelper(getenv, "/x/sax"); err != nil || p != filepath.Join(dir, "sax-build") {
+		t.Fatalf("assets dir = %q %v", p, err)
+	}
+	other := filepath.Join(t.TempDir(), "sb")
+	touch(t, other)
+	env["SAX_BUILD_BIN"] = other
+	if p, _ := FindBuildHelper(getenv, "/x/sax"); p != other {
+		t.Fatalf("env override = %q", p)
+	}
+}

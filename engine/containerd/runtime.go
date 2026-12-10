@@ -58,7 +58,7 @@ func (r runtime) ResolveImage(ctx context.Context, ref, platform string) (contai
 	if cfg == nil {
 		return containers.ImageInfo{}, errs.NotFound("No such image: " + ref)
 	}
-	return containers.ImageInfo{ID: g.Target.Digest.String(), Name: g.Names[0], Platform: platforms.Format(p), Config: cfg.Config.ImageConfig,
+	return containers.ImageInfo{ID: g.Target.Digest.String(), Name: preferredName(g.Names), Platform: platforms.Format(p), Config: cfg.Config.ImageConfig,
 		Healthcheck: cfg.Config.Healthcheck, Shell: cfg.Config.Shell}, nil
 }
 

@@ -87,15 +87,42 @@ func (s *Server) images(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) listImages(w http.ResponseWriter, r *http.Request) {
+	raw, err := parseFilters(r.URL.Query().Get("filters"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	f, err := newImageFilter(r.Context(), raw, s.imageCreated, time.Now())
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
 	list, err := s.backend.ListImages(r.Context(), ListOptions{All: parseBool(r.URL.Query().Get("all"))})
 	if err != nil {
 		writeErr(w, err)
 		return
 	}
-	if list == nil {
-		list = []image.Summary{}
+	writeJSON(w, http.StatusOK, f.apply(list))
+}
+
+// imageCreated is an image's creation time, for before and since: the one
+// its list row shows, which falls back to the record's time when the
+// config has none.
+func (s *Server) imageCreated(ctx context.Context, name string) (time.Time, error) {
+	img, err := s.backend.InspectImage(ctx, name)
+	if err != nil {
+		return time.Time{}, err
 	}
-	writeJSON(w, http.StatusOK, list)
+	list, err := s.backend.ListImages(ctx, ListOptions{All: true})
+	if err != nil {
+		return time.Time{}, err
+	}
+	for _, sum := range list {
+		if sum.ID == img.ID {
+			return time.Unix(sum.Created, 0), nil
+		}
+	}
+	return time.Time{}, errs.NotFound("No such image: " + name)
 }
 
 func (s *Server) inspectImage(w http.ResponseWriter, r *http.Request, name string) {

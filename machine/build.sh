@@ -18,6 +18,7 @@ ENGINE_COMMIT=$(cd "$REPO" && git rev-parse --short HEAD 2>/dev/null || echo "")
 go run ./mkinitrd -o out/initrd.gz /init=out/sax-init /bin/sax-init=out/sax-init /bin/ss=out/ss \
   /bin/sax-engine=out/sax-engine /etc/ssl/certs/ca-certificates.crt=/etc/ssl/cert.pem
 
+(cd "$REPO/engine" && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o ../machine/out/sax-build ./cmd/sax-build)
 go build -o out/sax-machine ./cmd/sax-machine
 codesign --force --entitlements vz.entitlements -s - out/sax-machine
 rm -f out/saxvm   # old name

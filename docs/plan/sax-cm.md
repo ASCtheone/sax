@@ -243,6 +243,22 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - the build cache: BuildKit runs beside the engine and its cache is not reported or pruned through it. A BuildKit build's leases in the engine's namespace count as image space;
   - `system df` does not count the size of container logs.
 
+**2.1 result (2026-12-10): `sax cm build` done.**
+- `sax cm build [--machine name] [flags] PATH` runs a Dockerfile build on the machine's BuildKit.
+  - The `sax-build` helper ships with the machine assets. It sends the context from the Mac over BuildKit's session; the Dockerfile frontend applies `.dockerignore`, so ignored files never leave the Mac.
+  - BuildKit's containerd worker writes the image, unpacked, into the engine's namespace, so `docker run` uses it at once with no load step.
+  - Flags: `-t` (repeatable), `-f`, `--build-arg` (a bare name takes the value from the environment), `--label`, `--target`, `--no-cache`, `--pull`, `--progress auto|plain|tty|quiet|rawjson`, `--iidfile`, and `-q`, which prints only the image ID. Short flags group as pflag reads them (`-qt app`, `-tapp`).
+  - Build check warnings are printed after the build, as docker prints them. Usage errors exit 125, as docker's do; flags planned for 2.2 (`--platform`, `--secret` and others) are refused by name.
+  - Registry credentials come from the Mac's Docker config and credential helpers.
+  - Ctrl-C, or SIGTERM to `sax`, cancels the running step at once; a second signal kills the build.
+- An untagged build is kept as `moby-dangling@<digest>`, as dockerd names it, and lists as `<none>`. That name never counts as a repository: `rmi` of an image's last tag deletes the image, and a container created from an untagged build still blocks `rmi` after the image is tagged.
+- `docker images` now takes filters: `dangling`, `reference` (globs on familiar names), `label`, `before`, `since` and `until`.
+- Checked on the Mac: a Go multi-stage project (`--target`, `--build-arg`) and a Node project with `.dockerignore` build and run. A rebuild with nothing changed takes 0.7 s.
+- Not yet:
+  - a context from stdin or a URL (`-`, git, tarballs), and a Dockerfile from stdin (`-f -`);
+  - rebuilding a tag leaves no `<none>` image for the old one: BuildKit moves the name and the old image is collected (dockerd keeps it as dangling);
+  - the build cache is BuildKit's own: `system df` and `builder prune` do not see it (see 1.5d).
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |

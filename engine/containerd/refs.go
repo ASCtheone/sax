@@ -1,6 +1,7 @@
 package containerd
 
 import (
+	"errors"
 	"sort"
 	"strings"
 
@@ -81,6 +82,9 @@ func groupImages(imgs []images.Image) []imageGroup {
 		if c := img.CreatedAt.Unix(); c < g.Created {
 			g.Created = c
 		}
+		if isDangling(img.Name) { // an untagged build: <none>, no repo digest
+			continue
+		}
 		repoDigest := familiarRepo(img.Name) + "@" + key
 		if strings.Contains(img.Name, "@") {
 			g.Digests = appendUnique(g.Digests, repoDigest)
@@ -97,6 +101,50 @@ func groupImages(imgs []images.Image) []imageGroup {
 		out = append(out, *g)
 	}
 	return out
+}
+
+// danglingRepo names untagged build results (<repo>@<digest>), as dockerd
+// names them; such a name shows no tag and no repo digest.
+const danglingRepo = "moby-dangling"
+
+func isDangling(name string) bool {
+	return strings.Contains(name, "@") && familiarRepo(name) == danglingRepo
+}
+
+// removeTargets is which of an image's names rmi deletes: the one asked
+// for (full), else all of them, which needs force when more than one
+// repository refers to it. Dangling build names are not repositories: they
+// go with the last real name.
+func removeTargets(names []string, full string, force bool) ([]string, error) {
+	var real, dangling []string
+	for _, n := range names {
+		if isDangling(n) {
+			dangling = append(dangling, n)
+		} else {
+			real = append(real, n)
+		}
+	}
+	if full != "" && contains(real, full) {
+		if len(real) > 1 {
+			return []string{full}, nil
+		}
+		return append([]string{full}, dangling...), nil
+	}
+	if len(real) > 1 && !force {
+		return nil, errors.New("image is referenced in multiple repositories")
+	}
+	return names, nil
+}
+
+// preferredName is the name a container records for its image: a real
+// one when there is one.
+func preferredName(names []string) string {
+	for _, n := range names {
+		if !isDangling(n) {
+			return n
+		}
+	}
+	return names[0]
 }
 
 func appendUnique(s []string, v string) []string {

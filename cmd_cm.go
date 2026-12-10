@@ -16,7 +16,9 @@ import (
 	"github.com/asc/sax/internal/machine"
 )
 
-const cmUsage = `usage: sax cm machine <command> [name]      container machines (Linux VMs for containers)
+const cmUsage = `usage: sax cm build [--machine name] [docker build flags] PATH
+                                             build a Dockerfile on the machine's BuildKit
+       sax cm machine <command> [name]      container machines (Linux VMs for containers)
        sax cm machine start [name] [--cpus N] [--mem MiB] [--disk GiB] [--no-home]
        sax cm machine stop [name]
        sax cm machine status [name] [--json]
@@ -37,6 +39,9 @@ const (
 )
 
 func doCM(args []string) {
+	if len(args) > 0 && args[0] == "build" {
+		os.Exit(cmBuild(args[1:]))
+	}
 	if len(args) == 0 || args[0] != "machine" {
 		fmt.Fprintln(os.Stderr, cmUsage)
 		os.Exit(2)
