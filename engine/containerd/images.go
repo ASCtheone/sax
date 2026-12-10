@@ -15,6 +15,7 @@ import (
 	"github.com/containerd/platforms"
 	dockerspec "github.com/moby/docker-image-spec/specs-go/v1"
 	"github.com/moby/moby/api/types/image"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
 	"github.com/asc/sax/engine/api"
 	"github.com/asc/sax/engine/errs"
@@ -58,6 +59,11 @@ func (b *Backend) imageConfig(ctx context.Context, g imageGroup, mans []image.Ma
 	if !ok {
 		return nil
 	}
+	return b.configFor(ctx, g, p)
+}
+
+// configFor reads g's image config for platform p; nil if not present.
+func (b *Backend) configFor(ctx context.Context, g imageGroup, p ocispec.Platform) *dockerspec.DockerOCIImage {
 	img := client.NewImageWithPlatform(b.client, images.Image{Name: g.Names[0], Target: g.Target}, platforms.Only(p))
 	desc, err := img.Config(ctx)
 	if err != nil {

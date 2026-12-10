@@ -123,6 +123,15 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - `docker load` reads Docker and OCI archives and unpacks the best platform present. `docker history` and `docker image prune [-a]` work.
 - Still open: running other architectures (needs Rosetta/binfmt, phase 6), and the `until`/`label` prune filters.
 
+**1.2 result (2026-12-10): containers done for detached use.**
+- New `engine/containers` package: a container manager with no dependency on containerd. It holds the records under `/var/lib/sax/engine/containers`, random names, dockerd's entrypoint/cmd/env/label merging, stop timeouts and signals, wait conditions, auto-remove, and a json-file log. After an engine restart it re-adopts running tasks through their FIFOs.
+- `engine/containerd` provides the runtime: OCI spec options, overlayfs snapshots, runc tasks, delete with snapshot cleanup.
+- Working with the real `docker` CLI: `run -d` (pulls a missing image automatically), `ps`, `ps -a` with filters, `logs` (stream choice, tail, timestamps, since/until), `stop`, `start`, `restart`, `kill -s`, `rename`, `wait`, `rm -f`, `run --rm`, `container prune`, `inspect`, `--network none`, `--privileged`, `--cap-add/--cap-drop`, `--read-only` and `--user`.
+- Like dockerd, an image whose only local platform is foreign counts as "not found", so the CLI pulls the native variant; `--platform` picks one explicitly. Single-manifest images now report the platform from their config.
+- For now containers share the machine's network: `bridge` behaves like `host` until 1.4.
+- Rejected with a clear 400 rather than silently ignored: `-p`, `-v` and `--mount` volumes, restart policies, and other network modes.
+- Next, 1.3: attach (foreground `docker run`, `-it`), `logs -f`, `exec`, resize.
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |

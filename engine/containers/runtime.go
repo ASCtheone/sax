@@ -1,0 +1,64 @@
+package containers
+
+import (
+	"context"
+	"io"
+	"syscall"
+	"time"
+
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+)
+
+// ImageInfo is what the manager needs from an image.
+type ImageInfo struct {
+	ID       string // target digest
+	Name     string // containerd name
+	Platform string
+	Config   ocispec.ImageConfig
+}
+
+// CreateSpec is a container fully resolved from Docker's config and the
+// image: the runtime applies it without Docker semantics of its own.
+type CreateSpec struct {
+	ID, ImageName, Platform string
+	Path                    string
+	Args, Env               []string
+	WorkingDir, User        string
+	Hostname, Domainname    string
+	TTY, OpenStdin          bool
+	Privileged, ReadOnly    bool
+	HostNetwork             bool // false: own network namespace (loopback only)
+	CapAdd, CapDrop         []string
+	Labels                  map[string]string
+}
+
+// StdIO is where a task's output goes.
+type StdIO struct {
+	Stdout, Stderr io.Writer
+	TTY            bool
+}
+
+// Exit is how a task ended.
+type Exit struct {
+	Code int
+	At   time.Time
+}
+
+// Task is a running container process. Exited fires once, after the
+// runtime cleaned the task up.
+type Task interface {
+	Pid() int
+	Signal(ctx context.Context, sig syscall.Signal) error
+	Exited() <-chan Exit
+}
+
+// Runtime runs containers (containerd in production).
+type Runtime interface {
+	ResolveImage(ctx context.Context, ref, platform string) (ImageInfo, error)
+	Create(ctx context.Context, spec CreateSpec) error
+	Start(ctx context.Context, id string, io StdIO) (Task, error)
+	// Reattach finds a task that outlived the engine; errs.NotFound if none.
+	Reattach(ctx context.Context, id string, io StdIO) (Task, error)
+	// Delete removes the container, its task and its snapshot.
+	Delete(ctx context.Context, id string) error
+}

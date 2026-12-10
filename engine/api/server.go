@@ -37,6 +37,7 @@ type SystemInfo struct {
 type Backend interface {
 	System(ctx context.Context) (SystemInfo, error)
 	ImageBackend
+	ContainerBackend
 }
 
 // HostFacts describes the machine the engine runs on.
@@ -75,6 +76,7 @@ func New(cfg Config, b Backend, h Host) *Server {
 	s.mux.HandleFunc("GET /info", s.info)
 	s.mux.HandleFunc("/images/", s.images)
 	s.mux.HandleFunc("POST /auth", s.auth)
+	s.mux.HandleFunc("/containers/", s.containers)
 	s.mux.HandleFunc("/", s.notImplemented)
 	return s
 }

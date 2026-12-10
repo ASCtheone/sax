@@ -23,6 +23,7 @@ import (
 
 	"github.com/asc/sax/engine/api"
 	"github.com/asc/sax/engine/containerd"
+	"github.com/asc/sax/engine/containers"
 	"github.com/asc/sax/engine/host"
 )
 
@@ -61,12 +62,17 @@ func run(o options) error {
 		return err
 	}
 	defer b.Close()
+	store, err := containers.OpenStore(filepath.Join(o.root, "containers"))
+	if err != nil {
+		return err
+	}
+	mgr := containers.NewManager(context.Background(), store, b.Runtime())
 	ln, err := listenUnix(o.listen)
 	if err != nil {
 		return err
 	}
 	srv := &http.Server{
-		Handler:           api.New(api.Config{Version: version, GitCommit: commit, ID: id, RootDir: o.root}, b, host.Real{}),
+		Handler:           api.New(api.Config{Version: version, GitCommit: commit, ID: id, RootDir: o.root}, engine{b, mgr}, host.Real{}),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	errc := make(chan error, 1)
@@ -108,6 +114,13 @@ func listenUnix(path string) (net.Listener, error) {
 		return nil, fmt.Errorf("chmod socket: %w", err)
 	}
 	return ln, nil
+}
+
+// engine joins the containerd backend (system, images) and the container
+// manager into the API's Backend.
+type engine struct {
+	*containerd.Backend
+	*containers.Manager
 }
 
 // engineID is a stable random ID kept in <root>/engine-id.
