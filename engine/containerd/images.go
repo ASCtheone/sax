@@ -150,11 +150,10 @@ func (b *Backend) RemoveImage(ctx context.Context, name string, force bool) ([]i
 	if err != nil {
 		return nil, err
 	}
-	targets := g.Names
-	if full, err := normalizeRef(name); err == nil && contains(g.Names, full) {
-		targets = []string{full}
-	} else if len(g.Names) > 1 && !force {
-		return nil, errs.Conflict(fmt.Sprintf("conflict: unable to delete %s (must be forced) - image is referenced in multiple repositories", shortID(g.Target.Digest.String())))
+	full, _ := normalizeRef(name)
+	targets, err := removeTargets(g.Names, full, force)
+	if err != nil {
+		return nil, errs.Conflict(fmt.Sprintf("conflict: unable to delete %s (must be forced) - %v", shortID(g.Target.Digest.String()), err))
 	}
 	if err := b.checkNotInUse(ctx, targets, force); err != nil {
 		return nil, err
@@ -189,7 +188,11 @@ func (b *Backend) checkNotInUse(ctx context.Context, names []string, force bool)
 			return fmt.Errorf("list containers: %w", err)
 		}
 		if len(cs) > 0 {
-			return errs.Conflict(fmt.Sprintf("conflict: unable to remove repository reference %q (must force) - container %s is using its referenced image", familiar(n), shortID(cs[0].ID())))
+			shown := n
+			if isDangling(n) { // name what was asked for, not the build's internal name
+				shown = preferredName(names)
+			}
+			return errs.Conflict(fmt.Sprintf("conflict: unable to remove repository reference %q (must force) - container %s is using its referenced image", familiar(shown), shortID(cs[0].ID())))
 		}
 	}
 	return nil

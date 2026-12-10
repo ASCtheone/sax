@@ -60,10 +60,29 @@ func FindAssets(getenv func(string) string, exe string) (Assets, error) {
 }
 
 func findHelper(getenv func(string) string, dir, exe string) string {
-	if p := getenv("SAX_MACHINE_BIN"); p != "" && isFile(p) {
+	return findBinary(getenv, "SAX_MACHINE_BIN", dir, exe, helperName)
+}
+
+// buildHelperName runs builds on the machine's BuildKit (sax cm build).
+const buildHelperName = "sax-build"
+
+// FindBuildHelper locates sax-build like the machine helper: $SAX_BUILD_BIN,
+// else in the assets dir, next to sax (exe), or on PATH.
+func FindBuildHelper(getenv func(string) string, exe string) (string, error) {
+	dir := AssetsDir(getenv)
+	if p := findBinary(getenv, "SAX_BUILD_BIN", dir, exe, buildHelperName); p != "" {
+		return p, nil
+	}
+	return "", fmt.Errorf("%s not found (in %s, next to sax, or on PATH): build it with machine/build.sh, then machine/install-dev.sh",
+		buildHelperName, dir)
+}
+
+// findBinary is $envVar, else name in dir, next to exe, or on PATH.
+func findBinary(getenv func(string) string, envVar, dir, exe, name string) string {
+	if p := getenv(envVar); p != "" && isFile(p) {
 		return p
 	}
-	for _, p := range []string{filepath.Join(dir, helperName), filepath.Join(filepath.Dir(exe), helperName)} {
+	for _, p := range []string{filepath.Join(dir, name), filepath.Join(filepath.Dir(exe), name)} {
 		if isFile(p) {
 			return p
 		}
@@ -71,7 +90,7 @@ func findHelper(getenv func(string) string, dir, exe string) string {
 	if getenv("PATH") == "" {
 		return ""
 	}
-	if p, err := exec.LookPath(helperName); err == nil {
+	if p, err := exec.LookPath(name); err == nil {
 		return p
 	}
 	return ""

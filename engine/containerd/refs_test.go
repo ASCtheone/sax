@@ -1,6 +1,7 @@
 package containerd
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -86,5 +87,41 @@ func TestGroupImages(t *testing.T) {
 	}
 	if len(g.Names) != 3 {
 		t.Fatalf("names = %v", g.Names)
+	}
+	// an untagged build: kept as a name, shown with no tag or repo digest
+	d3 := ocispec.Descriptor{Digest: "sha256:3333333333333333333333333333333333333333333333333333333333333333"}
+	dg := groupImages([]images.Image{{Name: "moby-dangling@" + d3.Digest.String(), Target: d3, CreatedAt: t0}})
+	if len(dg) != 1 || len(dg[0].Tags) != 0 || len(dg[0].Digests) != 0 || len(dg[0].Names) != 1 {
+		t.Fatalf("dangling = %+v", dg)
+	}
+	if isDangling("docker.io/library/alpine@"+d1.Digest.String()) || isDangling("moby-dangling:latest") {
+		t.Fatal("isDangling")
+	}
+}
+
+func TestRemoveTargets(t *testing.T) {
+	dg := "moby-dangling@sha256:" + strings.Repeat("3", 64)
+	app, app2 := "docker.io/library/app:latest", "docker.io/library/app:v2"
+	for _, c := range []struct {
+		names []string
+		full  string
+		force bool
+		want  string // "" with err
+		err   bool
+	}{
+		{[]string{dg}, "", false, dg, false},                   // rmi <id> of an untagged build
+		{[]string{app, dg}, app, false, app + "," + dg, false}, // last real name takes the dangling one
+		{[]string{app, dg}, "", false, app + "," + dg, false},  // by ID: one repository
+		{[]string{app, app2, dg}, app, false, app, false},      // other tags stay
+		{[]string{app, app2, dg}, "", false, "", true},         // by ID: multiple repositories
+		{[]string{app, app2, dg}, "", true, app + "," + app2 + "," + dg, false},
+	} {
+		got, err := removeTargets(c.names, c.full, c.force)
+		if (err != nil) != c.err || strings.Join(got, ",") != c.want {
+			t.Errorf("%v %q force=%v = %v %v", c.names, c.full, c.force, got, err)
+		}
+	}
+	if preferredName([]string{dg, app}) != app || preferredName([]string{dg}) != dg {
+		t.Fatal("preferredName")
 	}
 }

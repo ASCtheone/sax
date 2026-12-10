@@ -41,6 +41,15 @@ jobs:
           (cd /tmp && sha256sum -c $f.sha256)
           sudo mkdir -p /opt/cni/bin
           sudo tar -xzf /tmp/$f -C /opt/cni/bin ./bridge ./host-local ./loopback ./firewall
+      - name: BuildKit
+        env:
+          BUILDKIT_VERSION: "0.35.1"
+          BUILDKIT_SHA256: b248c2b91698aafef11818fe8b681dc5e341581f7d5676709ff45ca1f29b0408
+        run: |
+          f=buildkit-v${BUILDKIT_VERSION}.linux-amd64.tar.gz
+          curl -fsSLo /tmp/$f https://github.com/moby/buildkit/releases/download/v${BUILDKIT_VERSION}/$f
+          echo "${BUILDKIT_SHA256}  /tmp/$f" | sha256sum -c
+          mkdir -p /tmp/bk && tar -xzf /tmp/$f -C /tmp/bk bin/buildkitd
       - name: Integration tests (real containerd, as root)
         run: |
           go test -c -tags integration -o /tmp/containerd.test ./containerd
@@ -205,8 +214,27 @@ jobs:
           ! docker inspect ci-df >/dev/null 2>&1
           docker inspect ci-keep >/dev/null
           docker rm ci-keep
+          # sax cm build: BuildKit's containerd worker in the engine's namespace
+          sudo /tmp/bk/bin/buildkitd --addr unix:///tmp/bk.sock --root /tmp/bk/root --oci-worker=false \
+            --containerd-worker=true --containerd-worker-addr=/run/containerd/containerd.sock \
+            --containerd-worker-namespace=sax-ci > /tmp/buildkitd.log 2>&1 &
+          for i in $(seq 50); do sudo test -S /tmp/bk.sock && break; sleep 0.2; done
+          sudo chmod 666 /tmp/bk.sock
+          go build -o /tmp/sax-build ./cmd/sax-build
+          mkdir -p /tmp/bctx
+          printf 'FROM alpine:3.22 AS base\nARG MSG\nRUN echo "$MSG" > /msg\nFROM base\nCOPY . /ctx\nRUN test ! -e /ctx/secret.txt\nCMD cat /msg /ctx/hello.txt\n' > /tmp/bctx/Dockerfile
+          echo hi > /tmp/bctx/hello.txt; echo no > /tmp/bctx/secret.txt; echo secret.txt > /tmp/bctx/.dockerignore
+          /tmp/sax-build --addr unix:///tmp/bk.sock -t sax/built:ci --build-arg MSG=from-ci --progress plain /tmp/bctx
+          docker run --rm sax/built:ci | tr '\n' ' ' | grep -q 'from-ci hi'
+          /tmp/sax-build --addr unix:///tmp/bk.sock -q -t sax/built:ci --build-arg MSG=from-ci /tmp/bctx
+          id=$(/tmp/sax-build --addr unix:///tmp/bk.sock -q --target base --build-arg MSG=base /tmp/bctx)
+          test -n "$id"
+          docker images -q -f dangling=true | grep -q "$(echo ${id#sha256:} | cut -c1-12)"
+          test "$(docker images -f reference=sax/built --format '{{.Tag}}')" = ci
+          ! /tmp/sax-build --addr unix:///tmp/bk.sock --target nope /tmp/bctx
+          docker rmi sax/built:ci "$id"
           # the archive sax wrote loads into real dockerd too
           DOCKER_HOST= docker load -i /tmp/alpine.tar | grep -q 'Loaded image: alpine:3.22'
       - name: Engine log
         if: always()
-        run: cat /tmp/sax-engine.log || true
+        run: cat /tmp/sax-engine.log /tmp/buildkitd.log || true
