@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/asc/sax/machine/proto"
 )
@@ -147,16 +148,26 @@ func startTargets(ts []target, d guestDialer, logger *log.Logger) (*forwarder, e
 	return f, nil
 }
 
+// accept serves ln until it is closed; other accept errors (such as
+// running out of file descriptors) are logged once and retried with a
+// backoff, so a listener never silently stops.
 func (f *forwarder) accept(ln net.Listener, t target) {
 	defer f.wg.Done()
+	var delay time.Duration
 	for {
 		c, err := ln.Accept()
 		if err != nil {
-			if !errors.Is(err, net.ErrClosed) {
-				f.logf("%s: accept: %v", t.label, err)
+			if errors.Is(err, net.ErrClosed) {
+				return
 			}
-			return
+			if delay == 0 {
+				f.logf("%s: accept: %v (retrying)", t.label, err)
+			}
+			delay = min(max(2*delay, 5*time.Millisecond), time.Second)
+			time.Sleep(delay)
+			continue
 		}
+		delay = 0
 		go f.handle(c, t)
 	}
 }

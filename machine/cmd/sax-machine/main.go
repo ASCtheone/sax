@@ -148,6 +148,17 @@ func runOnce(o options) int {
 		}
 	}
 
+	if o.cm {
+		logger, err := hostLogger(o)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, logPrefix, err)
+			return 1
+		}
+		mirror := newPortMirror(m, logger)
+		mirror.start()
+		defer mirror.stop()
+	}
+
 	if o.daemon {
 		return runDaemon(o, m)
 	}

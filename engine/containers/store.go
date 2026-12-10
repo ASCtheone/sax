@@ -16,6 +16,7 @@ import (
 	"github.com/moby/moby/api/types/container"
 
 	"github.com/asc/sax/engine/errs"
+	"github.com/asc/sax/engine/ports"
 )
 
 const recordFile = "config.json"
@@ -45,6 +46,7 @@ type Record struct {
 	State        State
 	RestartCount int
 	Networks     map[string]Endpoint // by network name
+	Ports        []ports.Mapping     // published while running
 }
 
 // Store keeps records in memory and in <dir>/<id>/config.json.

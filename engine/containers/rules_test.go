@@ -8,7 +8,6 @@ import (
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
-	"github.com/moby/moby/api/types/network"
 )
 
 func TestResolveArgs(t *testing.T) {
@@ -107,11 +106,9 @@ func TestUnsupported(t *testing.T) {
 			t.Errorf("unsupported(%+v) = %v", hc, err)
 		}
 	}
-	port, _ := network.ParsePort("80/tcp")
 	bad := []container.HostConfig{
 		{Binds: []string{"/a:/b"}},
 		{Mounts: []mount.Mount{{Type: mount.TypeBind}}},
-		{PortBindings: network.PortMap{port: nil}},
 		{RestartPolicy: container.RestartPolicy{Name: "always"}},
 		{VolumesFrom: []string{"x"}},
 	}

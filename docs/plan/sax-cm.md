@@ -163,6 +163,25 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - legacy `--link`;
   - a DNS name index (each lookup scans the container records, which is fine at compose scale).
 
+**1.4b result (2026-12-10): published ports done.**
+- `-p` (fixed ports, host ranges, `HOSTIP:`) and `-P` (every other exposed TCP port, on an ephemeral port in 32768–60999), with the image's `EXPOSE` merged into `Config.ExposedPorts`.
+- `engine/ports` is a userland proxy, like docker-proxy: a listener on each host port inside the guest forwards to the container's primary address.
+  - Either every port of a container is published or none is.
+  - A taken port fails the start with Docker's error ("Bind for 0.0.0.0:N failed: port is already allocated"; the CLI exits 125).
+  - Stop and kill unpublish and drop open connections, as stopping docker-proxy does. After an engine restart, running containers get the same host ports back; a port that is no longer free is dropped from the record and logged.
+  - Connecting or disconnecting a running container moves its ports to its new primary address, or drops them when no network is left, so a released address is never served.
+- The engine lists its published ports at `GET /sax/ports`; `?watch=1` streams a new list after every change. sax-machine follows that stream through the guest's engine socket and opens a matching listener on the Mac (`0.0.0.0` like Docker Desktop, or loopback), forwarding to the same port in the guest over vsock. Engine restarts keep the Mac listeners up.
+- Shutdown first ends the long-lived streams (the port watch, `logs -f`, `wait`), so they no longer hold the engine for the 10 s shutdown timeout; a start or a pull in progress still finishes.
+- The Mac retries a port it cannot bind (taken by a Mac process) every few seconds, and logs it once.
+- `inspect` (`NetworkSettings.Ports`), `ps` (PORTS) and `docker port` match Docker. Host network mode drops the ports with Docker's warning; `container:` mode is refused with Docker's error.
+- Working with the real CLI from the Mac: `-p`, `-P`, loopback ranges, conflicts, a freed port reused by another container, compose `ports:`, and an engine restart with a running container.
+- Not yet:
+  - UDP and SCTP ports (refused at create);
+  - IPv6 host addresses;
+  - binding a specific Mac address other than loopback or `0.0.0.0` (the Mac listens on it if it can; otherwise this is logged). In the guest such a port listens on all addresses, so `-p 10.0.0.1:8080:80` and `-p 10.0.0.2:8080:80` conflict, where Docker allows both;
+  - preserving the client's source address (the proxy shows the gateway, as docker-proxy does);
+  - sax-init does not reap orphans yet, so a restarted engine or an exited shim stays a zombie.
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |

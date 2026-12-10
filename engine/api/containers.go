@@ -244,7 +244,9 @@ func (s *Server) waitContainer(w http.ResponseWriter, r *http.Request, ref strin
 		writeError(w, http.StatusBadRequest, "invalid condition: "+string(cond))
 		return
 	}
-	ch, err := s.backend.WaitContainer(r.Context(), ref, cond)
+	ctx, cancel := s.streamContext(r)
+	defer cancel()
+	ch, err := s.backend.WaitContainer(ctx, ref, cond)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -257,6 +259,6 @@ func (s *Server) waitContainer(w http.ResponseWriter, r *http.Request, ref strin
 	select {
 	case resp := <-ch:
 		_ = json.NewEncoder(w).Encode(resp)
-	case <-r.Context().Done():
+	case <-ctx.Done():
 	}
 }

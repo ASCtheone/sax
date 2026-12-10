@@ -108,6 +108,7 @@ func (m *Manager) detachAll(id string, eps map[string]Endpoint) {
 func (m *Manager) teardownNetwork(id string) {
 	unlock := m.netLock(id)
 	defer unlock()
+	m.ports.Unpublish(id)
 	r, err := m.store.Get(id)
 	if err != nil {
 		return
@@ -124,7 +125,7 @@ func (m *Manager) teardownNetwork(id string) {
 		for name, e := range r.Networks {
 			eps[name] = e.detached()
 		}
-		r.Networks = eps
+		r.Networks, r.Ports = eps, nil
 		return r
 	})
 }
@@ -173,6 +174,7 @@ func (m *Manager) connect(ctx context.Context, r Record, n networks.Network, s *
 		return err
 	}
 	if e.attached() {
+		m.repoint(updated)
 		return m.writeNetFiles(updated)
 	}
 	return nil
@@ -205,6 +207,7 @@ func (m *Manager) disconnect(ctx context.Context, r Record, n networks.Network) 
 		return r
 	})
 	if err == nil && e.attached() {
+		m.repoint(updated)
 		err = m.writeNetFiles(updated) // the primary address may have gone
 	}
 	return err

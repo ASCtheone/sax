@@ -143,8 +143,6 @@ func unsupported(cfg *container.Config, hc *container.HostConfig) error {
 	switch {
 	case len(hc.Binds) > 0 || len(hc.Mounts) > 0 || len(hc.VolumesFrom) > 0 || len(cfg.Volumes) > 0:
 		return later("volumes and bind mounts", "milestone 1.5")
-	case len(hc.PortBindings) > 0 || hc.PublishAllPorts:
-		return later("port publishing", "milestone 1.4")
 	case hc.RestartPolicy.Name != "" && hc.RestartPolicy.Name != container.RestartPolicyDisabled:
 		return later("restart policies", "milestone 1.5")
 	}

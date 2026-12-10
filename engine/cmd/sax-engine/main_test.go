@@ -1,9 +1,14 @@
 package main
 
 import (
+	"context"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestEngineIDIsStable(t *testing.T) {
@@ -55,5 +60,59 @@ func TestHostResolvConf(t *testing.T) {
 	}
 	if got := string(hostResolvConf(stub, filepath.Join(d, "missing"))); got != "nameserver 127.0.0.53\n" {
 		t.Fatalf("no alternative = %q", got)
+	}
+}
+
+// streamer streams /stream until Close and answers /slow after a delay.
+type streamer struct {
+	closing  chan struct{}
+	started  chan struct{}
+	slowDone chan error
+}
+
+func (s *streamer) Close() { close(s.closing) }
+
+func (s *streamer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(200)
+	w.(http.Flusher).Flush()
+	if r.URL.Path == "/slow" {
+		s.started <- struct{}{}
+		time.Sleep(300 * time.Millisecond)
+		s.slowDone <- r.Context().Err() // a normal request is not cancelled
+		return
+	}
+	s.started <- struct{}{}
+	select {
+	case <-s.closing:
+	case <-r.Context().Done():
+	}
+}
+
+func TestShutdownEndsStreams(t *testing.T) {
+	h := &streamer{closing: make(chan struct{}), started: make(chan struct{}, 2), slowDone: make(chan error, 1)}
+	srv := newHTTPServer(h)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go srv.Serve(ln)
+	for _, path := range []string{"/stream", "/slow"} {
+		go func() {
+			if resp, err := http.Get("http://" + ln.Addr().String() + path); err == nil {
+				_, _ = io.Copy(io.Discard, resp.Body)
+				resp.Body.Close()
+			}
+		}()
+	}
+	<-h.started
+	<-h.started
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	start := time.Now()
+	if err := srv.Shutdown(ctx); err != nil {
+		t.Fatalf("shutdown = %v after %v", err, time.Since(start))
+	}
+	if err := <-h.slowDone; err != nil {
+		t.Fatalf("an in-flight request was cancelled: %v", err)
 	}
 }

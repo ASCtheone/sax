@@ -15,6 +15,7 @@ import (
 
 	"github.com/asc/sax/engine/api"
 	"github.com/asc/sax/engine/errs"
+	"github.com/asc/sax/engine/ports"
 )
 
 // --- fake runtime ---
@@ -117,9 +118,12 @@ func (f *fakeRuntime) ResolveImage(_ context.Context, ref, platform string) (Ima
 	if ref == "missing" {
 		return ImageInfo{}, errs.NotFound("No such image: missing")
 	}
-	return ImageInfo{ID: "sha256:img", Name: "docker.io/library/" + ref, Platform: "linux/arm64",
-		Config: ocispec.ImageConfig{Cmd: []string{"/bin/sh"}, Env: []string{"PATH=/bin", "IMG=1"}, WorkingDir: "/srv",
-			Labels: map[string]string{"from": "image"}}}, nil
+	cfg := ocispec.ImageConfig{Cmd: []string{"/bin/sh"}, Env: []string{"PATH=/bin", "IMG=1"}, WorkingDir: "/srv",
+		Labels: map[string]string{"from": "image"}}
+	if ref == "web" {
+		cfg.ExposedPorts = map[string]struct{}{"80/tcp": {}, "443/tcp": {}, "53/udp": {}}
+	}
+	return ImageInfo{ID: "sha256:img", Name: "docker.io/library/" + ref, Platform: "linux/arm64", Config: cfg}, nil
 }
 
 func (f *fakeRuntime) Create(_ context.Context, s CreateSpec) error {
@@ -193,7 +197,7 @@ func newTestManager(t *testing.T, rt *fakeRuntime) (*Manager, *Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := NewManager(context.Background(), s, rt, testNets(t))
+	m := NewManager(context.Background(), s, rt, testNets(t), ports.NewWithListen(ports.Loopback))
 	t.Cleanup(func() { settle(m) })
 	return m, s
 }
@@ -515,7 +519,7 @@ func TestReconcile(t *testing.T) {
 	rt := newFakeRuntime()
 	alive := &fakeTask{pid: 77, exited: make(chan Exit, 1)}
 	rt.reattach[aliveID] = alive
-	m := NewManager(context.Background(), s, rt, testNets(t))
+	m := NewManager(context.Background(), s, rt, testNets(t), ports.NewWithListen(ports.Loopback))
 	if r, _ := s.Get("lost"); r.State.Status != container.StateExited || r.State.ExitCode != lostExitCode {
 		t.Fatalf("lost = %+v", r.State)
 	}

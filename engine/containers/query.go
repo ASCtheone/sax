@@ -47,7 +47,7 @@ func (m *Manager) ListContainers(_ context.Context, o api.ContainerListOptions) 
 func summary(r Record, now time.Time) container.Summary {
 	s := container.Summary{
 		ID: r.ID, Names: []string{"/" + r.Name}, Image: r.Config.Image, ImageID: r.ImageID,
-		Command: commandText(r.Path, r.Args), Created: r.Created.Unix(), Ports: []container.PortSummary{},
+		Command: commandText(r.Path, r.Args), Created: r.Created.Unix(), Ports: portSummary(r, r.State.Status == container.StateRunning),
 		Labels: nonNilMap(r.Config.Labels), State: r.State.Status, Status: statusText(r.State, now),
 		Mounts:          []container.MountPoint{},
 		NetworkSettings: &container.NetworkSettingsSummary{Networks: endpointSettings(r)},
@@ -178,7 +178,7 @@ func (m *Manager) InspectContainer(_ context.Context, ref string) (container.Ins
 }
 
 func (m *Manager) networkSettings(r Record) *container.NetworkSettings {
-	ns := &container.NetworkSettings{Networks: endpointSettings(r), Ports: network.PortMap{}}
+	ns := &container.NetworkSettings{Networks: endpointSettings(r), Ports: portMap(r, m.isRunning(r.ID))}
 	if m.isRunning(r.ID) {
 		switch modeOf(r.HostConfig) {
 		case modeNetworks, modeNone:

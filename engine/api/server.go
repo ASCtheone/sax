@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"runtime"
+	"sync"
 )
 
 // Config is the engine's identity.
@@ -39,6 +40,7 @@ type Backend interface {
 	ImageBackend
 	ContainerBackend
 	NetworkBackend
+	PortBackend
 }
 
 // HostFacts describes the machine the engine runs on.
@@ -66,11 +68,32 @@ type Server struct {
 	host    Host
 	mux     *http.ServeMux
 	log     *log.Logger
+
+	closing   chan struct{} // closed by Close: ends long-lived streams
+	closeOnce sync.Once
+}
+
+// Close ends the streams that only stop with their client (logs -f,
+// wait, the port watch), so http.Server.Shutdown can finish; other
+// requests run to completion. Register it with RegisterOnShutdown.
+func (s *Server) Close() { s.closeOnce.Do(func() { close(s.closing) }) }
+
+// streamContext is r's context, also cancelled by Close.
+func (s *Server) streamContext(r *http.Request) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(r.Context())
+	go func() { // ends with the request: callers defer cancel
+		select {
+		case <-s.closing:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
 }
 
 // New builds the API server.
 func New(cfg Config, b Backend, h Host) *Server {
-	s := &Server{cfg: cfg, backend: b, host: h, mux: http.NewServeMux(), log: log.Default()}
+	s := &Server{cfg: cfg, backend: b, host: h, mux: http.NewServeMux(), log: log.Default(), closing: make(chan struct{})}
 	s.mux.HandleFunc("GET /_ping", s.ping)
 	s.mux.HandleFunc("HEAD /_ping", s.ping)
 	s.mux.HandleFunc("GET /version", s.version)
@@ -80,6 +103,7 @@ func New(cfg Config, b Backend, h Host) *Server {
 	s.mux.HandleFunc("/containers/", s.containers)
 	s.mux.HandleFunc("/exec/", s.exec)
 	s.mux.HandleFunc("GET /volumes", s.listVolumes)
+	s.mux.HandleFunc("GET /sax/ports", s.publishedPorts)
 	s.mux.HandleFunc("/networks", s.networks)
 	s.mux.HandleFunc("/networks/", s.networks)
 	s.mux.HandleFunc("/", s.notImplemented)

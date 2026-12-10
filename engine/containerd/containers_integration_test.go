@@ -4,8 +4,11 @@ package containerd
 
 import (
 	"context"
+	"io"
+	"net"
 	"net/netip"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +21,7 @@ import (
 	"github.com/asc/sax/engine/api"
 	"github.com/asc/sax/engine/containers"
 	"github.com/asc/sax/engine/networks"
+	"github.com/asc/sax/engine/ports"
 )
 
 var (
@@ -99,7 +103,7 @@ func TestContainerLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t))
+	m := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t), ports.New())
 
 	id := newCtr(t, m, "it-exit", "sh", "-c", "echo out; echo err >&2; exit 7")
 	ch, _ := m.WaitContainer(ctx, id, container.WaitConditionNextExit)
@@ -155,13 +159,13 @@ func TestReattachAfterRestart(t *testing.T) {
 	b := ctrBackend(t)
 	dir := t.TempDir()
 	store, _ := containers.OpenStore(dir)
-	first := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t))
+	first := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t), ports.New())
 	id := newCtr(t, first, "it-survivor", "sh", "-c", "trap 'exit 5' TERM; while true; do sleep 0.1; done")
 	if err := first.StartContainer(ctx, id); err != nil {
 		t.Fatal(err)
 	}
 	store2, _ := containers.OpenStore(dir)
-	second := containers.NewManager(ctx, store2, b.Runtime(), sharedNets(t))
+	second := containers.NewManager(ctx, store2, b.Runtime(), sharedNets(t), ports.New())
 	insp, err := second.InspectContainer(ctx, id)
 	if err != nil || !insp.State.Running {
 		t.Fatalf("after restart = %+v %v", insp.State, err)
@@ -192,7 +196,7 @@ func TestAttachExecFollow(t *testing.T) {
 	ctx := context.Background()
 	b := ctrBackend(t)
 	store, _ := containers.OpenStore(t.TempDir())
-	m := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t))
+	m := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t), ports.New())
 
 	resp, err := m.CreateContainer(ctx, api.CreateOptions{Req: container.CreateRequest{
 		Config:     &container.Config{Image: "alpine:3.22", Cmd: []string{"wc", "-l"}, OpenStdin: true, StdinOnce: true, AttachStdin: true},
@@ -291,7 +295,7 @@ func TestNetworking(t *testing.T) {
 	ctx := context.Background()
 	b := ctrBackend(t)
 	store, _ := containers.OpenStore(t.TempDir())
-	m := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t))
+	m := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t), ports.New())
 	if _, err := m.NetworkCreate(ctx, network.CreateRequest{Name: "it-app", IPAM: &network.IPAM{Config: []network.IPAMConfig{{Subnet: netip.MustParsePrefix("10.123.0.0/24")}}}}); err != nil {
 		t.Fatal(err)
 	}
@@ -330,5 +334,53 @@ func TestNetworking(t *testing.T) {
 	}
 	if err := m.NetworkRemove(ctx, "it-app"); err == nil {
 		t.Fatal("removing a network with a running member must fail")
+	}
+}
+
+// -p reaches the container through the proxy; stop releases the port.
+func TestPublishedPorts(t *testing.T) {
+	ctx := context.Background()
+	b := ctrBackend(t)
+	store, _ := containers.OpenStore(t.TempDir())
+	m := containers.NewManager(ctx, store, b.Runtime(), sharedNets(t), ports.New())
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostPort := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	ln.Close()
+	resp, err := m.CreateContainer(ctx, api.CreateOptions{Name: "it-ports", Req: container.CreateRequest{
+		Config: &container.Config{Image: "alpine:3.22", Hostname: "porthost",
+			Cmd: []string{"sh", "-c", "while true; do hostname | nc -l -p 80; done"}},
+		HostConfig: &container.HostConfig{PortBindings: network.PortMap{
+			network.MustParsePort("80/tcp"): {{HostIP: netip.MustParseAddr("127.0.0.1"), HostPort: hostPort}}}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = m.RemoveContainer(ctx, resp.ID, api.RemoveOptions{Force: true}) }()
+	if err := m.StartContainer(ctx, resp.ID); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	for i := 0; i < 50 && got != "porthost\n"; i++ { // nc needs a moment to listen
+		time.Sleep(100 * time.Millisecond)
+		if c, err := net.DialTimeout("tcp", "127.0.0.1:"+hostPort, time.Second); err == nil {
+			_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+			b, _ := io.ReadAll(c)
+			c.Close()
+			got = string(b)
+		}
+	}
+	if got != "porthost\n" {
+		t.Fatalf("via 127.0.0.1:%s = %q", hostPort, got)
+	}
+	stopAfter := 1
+	if err := m.StopContainer(ctx, resp.ID, api.StopOptions{Timeout: &stopAfter}); err != nil {
+		t.Fatal(err)
+	}
+	if c, err := net.DialTimeout("tcp", "127.0.0.1:"+hostPort, time.Second); err == nil {
+		c.Close()
+		t.Fatal("port still published after stop")
 	}
 }
