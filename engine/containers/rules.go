@@ -141,8 +141,6 @@ func unsupported(cfg *container.Config, hc *container.HostConfig) error {
 		return errs.Invalid(fmt.Sprintf("%s: not supported by sax yet (planned for %s)", what, milestone))
 	}
 	switch {
-	case len(hc.Binds) > 0 || len(hc.Mounts) > 0 || len(hc.VolumesFrom) > 0 || len(cfg.Volumes) > 0:
-		return later("volumes and bind mounts", "milestone 1.5")
 	case hc.RestartPolicy.Name != "" && hc.RestartPolicy.Name != container.RestartPolicyDisabled:
 		return later("restart policies", "milestone 1.5")
 	}

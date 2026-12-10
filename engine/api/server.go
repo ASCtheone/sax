@@ -41,6 +41,7 @@ type Backend interface {
 	ContainerBackend
 	NetworkBackend
 	PortBackend
+	VolumeBackend
 }
 
 // HostFacts describes the machine the engine runs on.
@@ -102,7 +103,8 @@ func New(cfg Config, b Backend, h Host) *Server {
 	s.mux.HandleFunc("POST /auth", s.auth)
 	s.mux.HandleFunc("/containers/", s.containers)
 	s.mux.HandleFunc("/exec/", s.exec)
-	s.mux.HandleFunc("GET /volumes", s.listVolumes)
+	s.mux.HandleFunc("/volumes", s.volumes)
+	s.mux.HandleFunc("/volumes/", s.volumes)
 	s.mux.HandleFunc("GET /sax/ports", s.publishedPorts)
 	s.mux.HandleFunc("/networks", s.networks)
 	s.mux.HandleFunc("/networks/", s.networks)
@@ -153,9 +155,3 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 // goVersion is reported in /version.
 var goVersion = runtime.Version()
-
-// listVolumes answers an empty list until volumes arrive (milestone 1.5):
-// compose lists volumes on every run, even without any.
-func (s *Server) listVolumes(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string][]any{"Volumes": {}, "Warnings": {}})
-}

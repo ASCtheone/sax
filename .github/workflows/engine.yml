@@ -148,6 +148,25 @@ jobs:
           docker run -d --name ci-p3 -p 127.0.0.1:18090-18095:80 alpine:3.22 sh -c 'while true; do hostname | nc -l -p 80; done'
           docker port ci-p3 80/tcp | grep -q '127.0.0.1:1809[0-5]'
           docker rm -f ci-p ci-p2 ci-p3
+          # volumes: named, copy-up, binds, tmpfs, anonymous, in use, rm -v, prune
+          docker volume create ci-data
+          docker run --rm -v ci-data:/d alpine:3.22 sh -c 'echo kept > /d/f'
+          test "$(docker run --rm -v ci-data:/d alpine:3.22 cat /d/f)" = kept
+          docker run --rm -v ci-etc:/etc alpine:3.22 test -f /etc/os-release
+          docker run --rm -v ci-etc:/x alpine:3.22 test -f /x/os-release
+          mkdir -p /tmp/ci-bind && echo host > /tmp/ci-bind/h
+          test "$(docker run --rm -v /tmp/ci-bind:/b:ro alpine:3.22 cat /b/h)" = host
+          ! docker run --rm -v /tmp/ci-bind:/b:ro alpine:3.22 touch /b/x
+          docker run --rm --tmpfs /scratch:size=1m alpine:3.22 sh -c 'mount | grep -q "/scratch type tmpfs"'
+          docker run -d --name ci-v -v ci-data:/d --mount type=volume,target=/anon alpine:3.22 sleep 300
+          ! docker volume rm ci-data
+          test "$(docker inspect -f '{{len .Mounts}}' ci-v)" = 2
+          test "$(docker volume ls -q | wc -l)" -eq 3
+          docker rm -f -v ci-v
+          test "$(docker volume ls -q | wc -l)" -eq 2
+          docker volume rm ci-data ci-etc
+          docker volume create ci-named && docker volume prune -f && docker volume inspect ci-named >/dev/null
+          docker volume prune -af && test -z "$(docker volume ls -q)"
           # the archive sax wrote loads into real dockerd too
           DOCKER_HOST= docker load -i /tmp/alpine.tar | grep -q 'Loaded image: alpine:3.22'
       - name: Engine log

@@ -16,6 +16,7 @@ import (
 	"github.com/asc/sax/engine/api"
 	"github.com/asc/sax/engine/errs"
 	"github.com/asc/sax/engine/ports"
+	"github.com/asc/sax/engine/volumes"
 )
 
 // --- fake runtime ---
@@ -123,6 +124,9 @@ func (f *fakeRuntime) ResolveImage(_ context.Context, ref, platform string) (Ima
 	if ref == "web" {
 		cfg.ExposedPorts = map[string]struct{}{"80/tcp": {}, "443/tcp": {}, "53/udp": {}}
 	}
+	if ref == "db" {
+		cfg.Volumes = map[string]struct{}{"/var/lib/db": {}}
+	}
 	return ImageInfo{ID: "sha256:img", Name: "docker.io/library/" + ref, Platform: "linux/arm64", Config: cfg}, nil
 }
 
@@ -197,7 +201,7 @@ func newTestManager(t *testing.T, rt *fakeRuntime) (*Manager, *Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := NewManager(context.Background(), s, rt, testNets(t), ports.NewWithListen(ports.Loopback))
+	m := NewManager(context.Background(), s, rt, testNets(t), ports.NewWithListen(ports.Loopback), testVols(t))
 	t.Cleanup(func() { settle(m) })
 	return m, s
 }
@@ -279,8 +283,8 @@ func TestCreateErrors(t *testing.T) {
 	if _, err := m.CreateContainer(ctx, req("", container.HostConfig{})); errs.Status(err) != 400 {
 		t.Fatalf("no image = %v", err)
 	}
-	if _, err := m.CreateContainer(ctx, req("alpine", container.HostConfig{Binds: []string{"/a:/b"}})); errs.Status(err) != 400 {
-		t.Fatalf("binds = %v", err)
+	if _, err := m.CreateContainer(ctx, req("alpine", container.HostConfig{RestartPolicy: container.RestartPolicy{Name: "always"}})); errs.Status(err) != 400 {
+		t.Fatalf("restart policy = %v", err)
 	}
 	bad := req("alpine", container.HostConfig{})
 	bad.Name = "bad name"
@@ -519,7 +523,7 @@ func TestReconcile(t *testing.T) {
 	rt := newFakeRuntime()
 	alive := &fakeTask{pid: 77, exited: make(chan Exit, 1)}
 	rt.reattach[aliveID] = alive
-	m := NewManager(context.Background(), s, rt, testNets(t), ports.NewWithListen(ports.Loopback))
+	m := NewManager(context.Background(), s, rt, testNets(t), ports.NewWithListen(ports.Loopback), testVols(t))
 	if r, _ := s.Get("lost"); r.State.Status != container.StateExited || r.State.ExitCode != lostExitCode {
 		t.Fatalf("lost = %+v", r.State)
 	}
@@ -588,4 +592,13 @@ func TestLogWriteAfterClose(t *testing.T) {
 	if err := l.Close(); err != nil {
 		t.Fatal("double close must be harmless")
 	}
+}
+
+func testVols(t *testing.T) *volumes.Store {
+	t.Helper()
+	v, err := volumes.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
 }

@@ -1,6 +1,8 @@
 package containerd
 
 import (
+	"path"
+	"sort"
 	"strings"
 
 	"github.com/containerd/containerd/v2/pkg/oci"
@@ -40,8 +42,9 @@ func specOpts(s containers.CreateSpec) []oci.SpecOpts {
 	case s.NetNS != "":
 		opts = append(opts, oci.WithLinuxNamespace(specs.LinuxNamespace{Type: specs.NetworkNamespace, Path: s.NetNS}))
 	}
-	if m := etcMounts(s); len(m) > 0 {
-		opts = append(opts, oci.WithMounts(m))
+	if m := append(etcMounts(s), userMounts(s)...); len(m) > 0 {
+		sort.SliceStable(m, func(i, j int) bool { return depth(m[i].Destination) < depth(m[j].Destination) })
+		opts = append(opts, oci.WithMounts(m)) // parents first
 	}
 	if s.Privileged {
 		opts = append(opts, oci.WithPrivileged, oci.WithAllDevicesAllowed, oci.WithHostDevices)
@@ -49,16 +52,32 @@ func specOpts(s containers.CreateSpec) []oci.SpecOpts {
 	return append(opts, capOpts(s.CapAdd, s.CapDrop)...)
 }
 
-// etcMounts bind-mounts the engine's generated /etc files, as Docker does.
+// etcMounts bind-mounts the engine's generated /etc files, as Docker
+// does, unless the user mounts something there.
 func etcMounts(s containers.CreateSpec) []specs.Mount {
+	user := map[string]bool{}
+	for _, m := range s.Mounts {
+		user[m.Destination] = true
+	}
 	var out []specs.Mount
 	for _, f := range []struct{ dst, src string }{{"/etc/hosts", s.HostsFile}, {"/etc/resolv.conf", s.ResolvFile}, {"/etc/hostname", s.HostnameFile}} {
-		if f.src != "" && !s.HostNetwork {
+		if f.src != "" && !s.HostNetwork && !user[f.dst] {
 			out = append(out, specs.Mount{Destination: f.dst, Type: "bind", Source: f.src, Options: []string{"rbind", "rprivate", "rw"}})
 		}
 	}
 	return out
 }
+
+// userMounts are the container's -v, --mount and --tmpfs mounts.
+func userMounts(s containers.CreateSpec) []specs.Mount {
+	out := make([]specs.Mount, 0, len(s.Mounts))
+	for _, m := range s.Mounts {
+		out = append(out, specs.Mount{Destination: m.Destination, Type: m.Type, Source: m.Source, Options: m.Options})
+	}
+	return out
+}
+
+func depth(p string) int { return strings.Count(path.Clean(p), "/") }
 
 // capOpts maps docker's --cap-add/--cap-drop (NET_ADMIN, CAP_NET_ADMIN,
 // ALL) to spec options.

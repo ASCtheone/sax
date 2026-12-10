@@ -47,6 +47,7 @@ type Record struct {
 	RestartCount int
 	Networks     map[string]Endpoint // by network name
 	Ports        []ports.Mapping     // published while running
+	Mounts       []Mount             // resolved at create
 }
 
 // Store keeps records in memory and in <dir>/<id>/config.json.
