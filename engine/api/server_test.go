@@ -9,15 +9,41 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/moby/moby/api/types/image"
+	"github.com/moby/moby/api/types/jsonstream"
 	"github.com/moby/moby/api/types/system"
 )
 
 type fakeBackend struct {
-	info SystemInfo
-	err  error
+	info   SystemInfo
+	err    error
+	images *fakeImages
 }
 
 func (f fakeBackend) System(context.Context) (SystemInfo, error) { return f.info, f.err }
+
+func (f fakeBackend) img() *fakeImages {
+	if f.images == nil {
+		return &fakeImages{}
+	}
+	return f.images
+}
+
+func (f fakeBackend) PullImage(ctx context.Context, o PullOptions, p func(jsonstream.Message)) error {
+	return f.img().PullImage(ctx, o, p)
+}
+func (f fakeBackend) ListImages(ctx context.Context, o ListOptions) ([]image.Summary, error) {
+	return f.img().ListImages(ctx, o)
+}
+func (f fakeBackend) InspectImage(ctx context.Context, n string) (image.InspectResponse, error) {
+	return f.img().InspectImage(ctx, n)
+}
+func (f fakeBackend) RemoveImage(ctx context.Context, n string, force bool) ([]image.DeleteResponse, error) {
+	return f.img().RemoveImage(ctx, n, force)
+}
+func (f fakeBackend) TagImage(ctx context.Context, src, repo, tag string) error {
+	return f.img().TagImage(ctx, src, repo, tag)
+}
 
 type fakeHost struct{}
 
@@ -109,7 +135,7 @@ func TestVersionBounds(t *testing.T) {
 
 func TestNotFoundAndMethod(t *testing.T) {
 	s := newTestServer(fakeBackend{})
-	rec := do(t, s, http.MethodGet, "/v1.57/containers/json")
+	rec := do(t, s, http.MethodGet, "/v1.57/networks")
 	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "not implemented by sax yet") {
 		t.Fatalf("unknown endpoint = %d %s", rec.Code, rec.Body)
 	}

@@ -1,0 +1,217 @@
+package api
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"sync"
+
+	"github.com/moby/moby/api/types/image"
+	"github.com/moby/moby/api/types/jsonstream"
+	"github.com/moby/moby/api/types/registry"
+
+	"github.com/asc/sax/engine/errs"
+)
+
+// PullOptions is one POST /images/create?fromImage=...
+type PullOptions struct {
+	Ref      string // as given by the client (alpine:latest)
+	Platform string // os/arch[/variant], empty for the engine's own
+	Auth     *registry.AuthConfig
+}
+
+// ListOptions is GET /images/json.
+type ListOptions struct {
+	All bool
+}
+
+// ImageBackend manages images.
+type ImageBackend interface {
+	PullImage(ctx context.Context, o PullOptions, progress func(jsonstream.Message)) error
+	ListImages(ctx context.Context, o ListOptions) ([]image.Summary, error)
+	InspectImage(ctx context.Context, name string) (image.InspectResponse, error)
+	RemoveImage(ctx context.Context, name string, force bool) ([]image.DeleteResponse, error)
+	TagImage(ctx context.Context, source, repo, tag string) error
+}
+
+// images routes /images/...; names may contain slashes (ghcr.io/o/r:v1),
+// so the path is parsed by hand.
+func (s *Server) images(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, "/images/")
+	switch {
+	case rest == "json" && r.Method == http.MethodGet:
+		s.listImages(w, r)
+	case rest == "create" && r.Method == http.MethodPost:
+		s.pullImage(w, r)
+	case strings.HasSuffix(rest, "/json") && r.Method == http.MethodGet:
+		s.inspectImage(w, r, strings.TrimSuffix(rest, "/json"))
+	case strings.HasSuffix(rest, "/tag") && r.Method == http.MethodPost:
+		s.tagImage(w, r, strings.TrimSuffix(rest, "/tag"))
+	case rest != "" && r.Method == http.MethodDelete:
+		s.removeImage(w, r, rest)
+	default:
+		s.notImplemented(w, r)
+	}
+}
+
+func (s *Server) listImages(w http.ResponseWriter, r *http.Request) {
+	list, err := s.backend.ListImages(r.Context(), ListOptions{All: parseBool(r.URL.Query().Get("all"))})
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if list == nil {
+		list = []image.Summary{}
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) inspectImage(w http.ResponseWriter, r *http.Request, name string) {
+	resp, err := s.backend.InspectImage(r.Context(), name)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) removeImage(w http.ResponseWriter, r *http.Request, name string) {
+	resp, err := s.backend.RemoveImage(r.Context(), name, parseBool(r.URL.Query().Get("force")))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) tagImage(w http.ResponseWriter, r *http.Request, name string) {
+	q := r.URL.Query()
+	if q.Get("repo") == "" {
+		writeError(w, http.StatusBadRequest, "repository name must be specified")
+		return
+	}
+	if err := s.backend.TagImage(r.Context(), name, q.Get("repo"), q.Get("tag")); err != nil {
+		writeErr(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+}
+
+// pullImage streams Docker's JSON progress messages. Errors before the
+// first message get a normal error response; later ones go in the stream.
+func (s *Server) pullImage(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	if q.Get("fromSrc") != "" {
+		writeError(w, http.StatusNotImplemented, "image import is not implemented by sax yet")
+		return
+	}
+	from := q.Get("fromImage")
+	if from == "" {
+		writeError(w, http.StatusBadRequest, "fromImage is required")
+		return
+	}
+	auth, err := decodeAuth(r.Header.Get(registry.AuthHeader))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid X-Registry-Auth header: "+err.Error())
+		return
+	}
+	ref := from
+	if tag := q.Get("tag"); tag != "" {
+		sep := ":"
+		if strings.Contains(tag, ":") {
+			sep = "@"
+		}
+		ref = from + sep + tag
+	}
+	st := &stream{w: w}
+	err = s.backend.PullImage(r.Context(), PullOptions{Ref: ref, Platform: q.Get("platform"), Auth: auth}, st.send)
+	if err != nil {
+		st.fail(err)
+	}
+}
+
+// stream writes newline-delimited JSON messages, flushing each one.
+type stream struct {
+	mu      sync.Mutex
+	w       http.ResponseWriter
+	started bool
+}
+
+func (st *stream) send(m jsonstream.Message) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.startLocked()
+	_ = json.NewEncoder(st.w).Encode(m)
+	if f, ok := st.w.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
+func (st *stream) startLocked() {
+	if st.started {
+		return
+	}
+	st.started = true
+	st.w.Header().Set("Content-Type", "application/json")
+	st.w.WriteHeader(http.StatusOK)
+}
+
+// streamError is a jsonstream.Message with the legacy "error" string that
+// older clients read.
+type streamError struct {
+	jsonstream.Message
+	ErrorMessage string `json:"error,omitempty"`
+}
+
+func (st *stream) fail(err error) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if !st.started {
+		writeErr(st.w, err)
+		return
+	}
+	_ = json.NewEncoder(st.w).Encode(streamError{
+		Message:      jsonstream.Message{Error: &jsonstream.Error{Message: err.Error()}},
+		ErrorMessage: err.Error(),
+	})
+}
+
+// decodeAuth reads the X-Registry-Auth header (base64url JSON; padded or
+// not, std alphabet tolerated). Empty means anonymous.
+func decodeAuth(h string) (*registry.AuthConfig, error) {
+	if h == "" {
+		return nil, nil
+	}
+	var raw []byte
+	var err error
+	for _, enc := range []*base64.Encoding{base64.URLEncoding, base64.RawURLEncoding, base64.StdEncoding, base64.RawStdEncoding} {
+		if raw, err = enc.DecodeString(h); err == nil {
+			break
+		}
+	}
+	if err != nil {
+		return nil, errors.New("not base64")
+	}
+	var a registry.AuthConfig
+	if err := json.Unmarshal(raw, &a); err != nil {
+		return nil, errors.New("not JSON")
+	}
+	return &a, nil
+}
+
+// parseBool accepts Docker's boolean query values.
+func parseBool(s string) bool {
+	switch strings.ToLower(s) {
+	case "1", "true", "yes":
+		return true
+	}
+	return false
+}
+
+// writeErr answers with the status errs assigns to err.
+func writeErr(w http.ResponseWriter, err error) {
+	writeError(w, errs.Status(err), err.Error())
+}

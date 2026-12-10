@@ -36,6 +36,7 @@ type SystemInfo struct {
 // Backend is the container runtime behind the API.
 type Backend interface {
 	System(ctx context.Context) (SystemInfo, error)
+	ImageBackend
 }
 
 // HostFacts describes the machine the engine runs on.
@@ -72,6 +73,7 @@ func New(cfg Config, b Backend, h Host) *Server {
 	s.mux.HandleFunc("HEAD /_ping", s.ping)
 	s.mux.HandleFunc("GET /version", s.version)
 	s.mux.HandleFunc("GET /info", s.info)
+	s.mux.HandleFunc("/images/", s.images)
 	s.mux.HandleFunc("/", s.notImplemented)
 	return s
 }
