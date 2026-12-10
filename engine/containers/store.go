@@ -29,6 +29,7 @@ type State struct {
 	Error      string
 	StartedAt  time.Time
 	FinishedAt time.Time
+	Health     *container.Health // with a health check, once started
 }
 
 // Record is everything the engine keeps about one container.
