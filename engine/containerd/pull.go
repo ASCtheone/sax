@@ -10,9 +10,6 @@ import (
 
 	"github.com/containerd/containerd/v2/client"
 	"github.com/containerd/containerd/v2/core/images"
-	"github.com/containerd/containerd/v2/core/remotes"
-	"github.com/containerd/containerd/v2/core/remotes/docker"
-	"github.com/containerd/containerd/v2/core/remotes/docker/config"
 	"github.com/containerd/containerd/v2/pkg/namespaces"
 	"github.com/containerd/errdefs"
 	"github.com/containerd/platforms"
@@ -64,7 +61,7 @@ func (b *Backend) PullImage(ctx context.Context, o api.PullOptions, send func(js
 		client.WithPullUnpack,
 		client.WithPullSnapshotter(snapshotter),
 		client.WithPlatform(platforms.Format(platform)),
-		client.WithResolver(newResolver(ctx, o.Auth)),
+		client.WithResolver(newResolverWith(ctx, o.Auth, nil)),
 		client.WithImageHandler(handler),
 	)
 	stop()
@@ -152,16 +149,6 @@ func tagOrDigest(name string) string {
 		return d.Digest().String()
 	}
 	return ""
-}
-
-// newResolver resolves registries with the client's credentials, if any.
-func newResolver(ctx context.Context, auth *registry.AuthConfig) remotes.Resolver {
-	opts := config.HostOptions{}
-	if auth != nil {
-		user, secret := credentials(auth)
-		opts.Credentials = func(string) (string, string, error) { return user, secret, nil }
-	}
-	return docker.NewResolver(docker.ResolverOptions{Hosts: config.ConfigureHosts(ctx, opts)})
 }
 
 // credentials picks the identity token, else username/password, else the

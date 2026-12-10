@@ -13,6 +13,7 @@ const (
 	kindNotFound kind = iota + 1
 	kindConflict
 	kindInvalid
+	kindUnauthorized
 )
 
 type classified struct {
@@ -30,6 +31,9 @@ func Conflict(msg string) error { return &classified{kindConflict, msg} }
 
 // Invalid is a bad request parameter (400).
 func Invalid(msg string) error { return &classified{kindInvalid, msg} }
+
+// Unauthorized is a registry login or permission failure (401).
+func Unauthorized(msg string) error { return &classified{kindUnauthorized, msg} }
 
 // IsNotFound reports whether err (or what it wraps) is NotFound.
 func IsNotFound(err error) bool { return kindOf(err) == kindNotFound }
@@ -51,6 +55,8 @@ func Status(err error) int {
 		return http.StatusConflict
 	case kindInvalid:
 		return http.StatusBadRequest
+	case kindUnauthorized:
+		return http.StatusUnauthorized
 	}
 	return http.StatusInternalServerError
 }

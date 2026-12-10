@@ -107,3 +107,14 @@ func appendUnique(s []string, v string) []string {
 	}
 	return append(s, v)
 }
+
+// isTagged reports whether a containerd name carries a tag (not only a
+// digest).
+func isTagged(name string) bool {
+	named, err := reference.ParseNormalizedNamed(name)
+	if err != nil {
+		return false
+	}
+	_, ok := named.(reference.Tagged)
+	return ok
+}

@@ -15,6 +15,7 @@ func TestStatus(t *testing.T) {
 		{NotFound("No such image: x"), http.StatusNotFound},
 		{Conflict("in use"), http.StatusConflict},
 		{Invalid("bad ref"), http.StatusBadRequest},
+		{Unauthorized("denied"), http.StatusUnauthorized},
 		{fmt.Errorf("wrapped: %w", NotFound("x")), http.StatusNotFound},
 		{errors.New("boom"), http.StatusInternalServerError},
 	}

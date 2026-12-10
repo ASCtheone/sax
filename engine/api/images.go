@@ -28,13 +28,26 @@ type ListOptions struct {
 	All bool
 }
 
-// ImageBackend manages images.
-type ImageBackend interface {
-	PullImage(ctx context.Context, o PullOptions, progress func(jsonstream.Message)) error
+// PruneOptions is POST /images/prune: All also removes tagged images
+// no container uses (docker image prune -a).
+type PruneOptions struct {
+	All bool
+}
+
+// ImageStore manages local images.
+type ImageStore interface {
 	ListImages(ctx context.Context, o ListOptions) ([]image.Summary, error)
 	InspectImage(ctx context.Context, name string) (image.InspectResponse, error)
+	ImageHistory(ctx context.Context, name string) ([]image.HistoryResponseItem, error)
 	RemoveImage(ctx context.Context, name string, force bool) ([]image.DeleteResponse, error)
 	TagImage(ctx context.Context, source, repo, tag string) error
+	PruneImages(ctx context.Context, o PruneOptions) (image.PruneReport, error)
+}
+
+// ImageBackend manages images and moves them in and out.
+type ImageBackend interface {
+	ImageStore
+	ImageTransfer
 }
 
 // images routes /images/...; names may contain slashes (ghcr.io/o/r:v1),
@@ -46,10 +59,22 @@ func (s *Server) images(w http.ResponseWriter, r *http.Request) {
 		s.listImages(w, r)
 	case rest == "create" && r.Method == http.MethodPost:
 		s.pullImage(w, r)
+	case rest == "load" && r.Method == http.MethodPost:
+		s.loadImages(w, r)
+	case rest == "get" && r.Method == http.MethodGet:
+		s.saveImages(w, r, r.URL.Query()["names"])
+	case rest == "prune" && r.Method == http.MethodPost:
+		s.pruneImages(w, r)
 	case strings.HasSuffix(rest, "/json") && r.Method == http.MethodGet:
 		s.inspectImage(w, r, strings.TrimSuffix(rest, "/json"))
+	case strings.HasSuffix(rest, "/history") && r.Method == http.MethodGet:
+		s.imageHistory(w, r, strings.TrimSuffix(rest, "/history"))
+	case strings.HasSuffix(rest, "/get") && r.Method == http.MethodGet:
+		s.saveImages(w, r, []string{strings.TrimSuffix(rest, "/get")})
 	case strings.HasSuffix(rest, "/tag") && r.Method == http.MethodPost:
 		s.tagImage(w, r, strings.TrimSuffix(rest, "/tag"))
+	case strings.HasSuffix(rest, "/push") && r.Method == http.MethodPost:
+		s.pushImage(w, r, strings.TrimSuffix(rest, "/push"))
 	case rest != "" && r.Method == http.MethodDelete:
 		s.removeImage(w, r, rest)
 	default:
@@ -74,6 +99,42 @@ func (s *Server) inspectImage(w http.ResponseWriter, r *http.Request, name strin
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) imageHistory(w http.ResponseWriter, r *http.Request, name string) {
+	resp, err := s.backend.ImageHistory(r.Context(), name)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) pruneImages(w http.ResponseWriter, r *http.Request) {
+	f, err := parseFilters(r.URL.Query().Get("filters"))
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	var o PruneOptions
+	for k, vals := range f {
+		if k != "dangling" {
+			writeError(w, http.StatusBadRequest, "invalid filter '"+k+"': not supported by sax yet")
+			return
+		}
+		for _, v := range vals {
+			o.All = o.All || !parseBool(v)
+		}
+	}
+	resp, err := s.backend.PruneImages(r.Context(), o)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if resp.ImagesDeleted == nil {
+		resp.ImagesDeleted = []image.DeleteResponse{}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
