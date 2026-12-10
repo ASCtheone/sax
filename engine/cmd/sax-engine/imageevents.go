@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/distribution/reference"
 	"github.com/moby/moby/api/types/events"
 	"github.com/moby/moby/api/types/image"
 	"github.com/moby/moby/api/types/jsonstream"
@@ -48,6 +49,21 @@ func (b imageBackend) publish(action events.Action, id, name string) {
 		attrs["name"] = name
 	}
 	b.bus.Publish(events.ImageEventType, action, id, attrs)
+}
+
+// publishBuilt publishes a build's image (docker build through the
+// engine's BuildKit): "tag" for each name, or "create" when untagged.
+func (b imageBackend) publishBuilt(names []string, id string) {
+	if len(names) == 0 {
+		b.publish(events.ActionCreate, id, "")
+		return
+	}
+	for _, n := range names {
+		if named, err := reference.ParseNormalizedNamed(n); err == nil {
+			n = reference.FamiliarString(named)
+		}
+		b.publish(events.ActionTag, id, n)
+	}
 }
 
 // PullImage publishes "pull" with the reference pulled.

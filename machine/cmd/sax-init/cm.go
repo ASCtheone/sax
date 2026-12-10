@@ -7,6 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"time"
+
+	"github.com/vishvananda/netlink"
 )
 
 const (
@@ -73,6 +75,32 @@ func engineBinary() string {
 	return engineInitrd
 }
 
+// hostGatewayLabel tells buildx the address --add-host NAME:host-gateway
+// means, as dockerd's builder does: the guest's default gateway, which is
+// the Mac. None when the guest has no default route.
+func hostGatewayLabel() []string {
+	routes, err := netlink.RouteList(nil, netlink.FAMILY_V4)
+	if err != nil {
+		return nil
+	}
+	for _, r := range routes {
+		if isDefaultRoute(r) && r.Gw != nil {
+			return []string{"--containerd-worker-labels=org.mobyproject.buildkit.worker.moby.host-gateway-ip=" + r.Gw.String()}
+		}
+	}
+	return nil
+}
+
+// isDefaultRoute: netlink gives the default route a nil destination or,
+// in newer versions, 0.0.0.0/0.
+func isDefaultRoute(r netlink.Route) bool {
+	if r.Dst == nil {
+		return true
+	}
+	ones, _ := r.Dst.Mask.Size()
+	return ones == 0 && r.Dst.IP.IsUnspecified()
+}
+
 // startCM runs containerd, buildkitd on its containerd worker, then the
 // sax engine (Docker API), when
 // sax.cm=1. State is on the data disk when there is one, else in RAM.
@@ -96,12 +124,14 @@ func startCM() error {
 		},
 		{
 			name: "buildkitd",
-			argv: []string{bin + "/buildkitd",
+			argv: append([]string{bin + "/buildkitd",
 				"--addr", "unix://" + buildkitSock, "--root", "/var/lib/buildkit",
 				"--oci-worker=false", "--containerd-worker=true",
 				"--containerd-worker-addr=" + containerdSock,
 				"--containerd-worker-namespace=" + cmNamespace,
-				"--containerd-worker-net=host"},
+				"--containerd-worker-net=host",
+				// as dockerd's builder: docker build --network host works
+				"--allow-insecure-entitlement=network.host"}, hostGatewayLabel()...),
 			// HTTP/2 downloads (Dockerfile ADD from GitHub's CDN) fail through
 			// the VZ NAT with PROTOCOL_ERROR; HTTP/1.1 works.
 			env: append(env, "GODEBUG=http2client=0"), sock: buildkitSock, logPath: "/run/buildkitd.log", timeout: 30 * time.Second,
@@ -110,7 +140,7 @@ func startCM() error {
 	daemons = append(daemons, daemon{
 		name: "sax-engine",
 		argv: []string{engineBinary(), "--listen", engineSock, "--containerd", containerdSock,
-			"--namespace", cmNamespace, "--root", "/var/lib/sax/engine"},
+			"--namespace", cmNamespace, "--root", "/var/lib/sax/engine", "--buildkit", "unix://" + buildkitSock},
 		env: env, sock: engineSock, logPath: "/run/sax-engine.log", timeout: 30 * time.Second,
 	})
 	for _, d := range daemons {
