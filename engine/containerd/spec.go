@@ -34,13 +34,30 @@ func specOpts(s containers.CreateSpec) []oci.SpecOpts {
 	if s.ReadOnly {
 		opts = append(opts, oci.WithRootFSReadonly())
 	}
-	if s.HostNetwork {
+	switch {
+	case s.HostNetwork:
 		opts = append(opts, oci.WithHostNamespace(specs.NetworkNamespace), oci.WithHostHostsFile, oci.WithHostResolvconf)
+	case s.NetNS != "":
+		opts = append(opts, oci.WithLinuxNamespace(specs.LinuxNamespace{Type: specs.NetworkNamespace, Path: s.NetNS}))
+	}
+	if m := etcMounts(s); len(m) > 0 {
+		opts = append(opts, oci.WithMounts(m))
 	}
 	if s.Privileged {
 		opts = append(opts, oci.WithPrivileged, oci.WithAllDevicesAllowed, oci.WithHostDevices)
 	}
 	return append(opts, capOpts(s.CapAdd, s.CapDrop)...)
+}
+
+// etcMounts bind-mounts the engine's generated /etc files, as Docker does.
+func etcMounts(s containers.CreateSpec) []specs.Mount {
+	var out []specs.Mount
+	for _, f := range []struct{ dst, src string }{{"/etc/hosts", s.HostsFile}, {"/etc/resolv.conf", s.ResolvFile}, {"/etc/hostname", s.HostnameFile}} {
+		if f.src != "" && !s.HostNetwork {
+			out = append(out, specs.Mount{Destination: f.dst, Type: "bind", Source: f.src, Options: []string{"rbind", "rprivate", "rw"}})
+		}
+	}
+	return out
 }
 
 // capOpts maps docker's --cap-add/--cap-drop (NET_ADMIN, CAP_NET_ADMIN,

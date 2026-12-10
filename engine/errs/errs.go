@@ -15,6 +15,7 @@ const (
 	kindInvalid
 	kindUnauthorized
 	kindNotModified
+	kindForbidden
 )
 
 type classified struct {
@@ -38,6 +39,10 @@ func Unauthorized(msg string) error { return &classified{kindUnauthorized, msg} 
 
 // NotModified is a no-op request, like starting a running container (304).
 func NotModified(msg string) error { return &classified{kindNotModified, msg} }
+
+// Forbidden is an operation Docker refuses outright, like removing a
+// predefined network (403).
+func Forbidden(msg string) error { return &classified{kindForbidden, msg} }
 
 // IsNotModified reports whether err (or what it wraps) is NotModified.
 func IsNotModified(err error) bool { return kindOf(err) == kindNotModified }
@@ -66,6 +71,8 @@ func Status(err error) int {
 		return http.StatusUnauthorized
 	case kindNotModified:
 		return http.StatusNotModified
+	case kindForbidden:
+		return http.StatusForbidden
 	}
 	return http.StatusInternalServerError
 }

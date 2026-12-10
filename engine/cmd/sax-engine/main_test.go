@@ -41,3 +41,19 @@ func TestListenUnix(t *testing.T) {
 		t.Fatal("regular file at socket path was replaced")
 	}
 }
+
+func TestHostResolvConf(t *testing.T) {
+	d := t.TempDir()
+	stub, real := filepath.Join(d, "stub"), filepath.Join(d, "real")
+	_ = os.WriteFile(stub, []byte("nameserver 127.0.0.53\n"), 0o644)
+	_ = os.WriteFile(real, []byte("nameserver 10.0.0.2\n"), 0o644)
+	if got := string(hostResolvConf(stub, real)); got != "nameserver 10.0.0.2\n" {
+		t.Fatalf("stub fallback = %q", got)
+	}
+	if got := string(hostResolvConf(real, stub)); got != "nameserver 10.0.0.2\n" {
+		t.Fatalf("primary = %q", got)
+	}
+	if got := string(hostResolvConf(stub, filepath.Join(d, "missing"))); got != "nameserver 127.0.0.53\n" {
+		t.Fatalf("no alternative = %q", got)
+	}
+}

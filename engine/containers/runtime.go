@@ -27,9 +27,12 @@ type CreateSpec struct {
 	Hostname, Domainname    string
 	TTY, OpenStdin          bool
 	Privileged, ReadOnly    bool
-	HostNetwork             bool // false: own network namespace (loopback only)
-	CapAdd, CapDrop         []string
-	Labels                  map[string]string
+	HostNetwork             bool   // the machine's network
+	NetNS                   string // else: the network namespace to join
+	// generated /etc files bind-mounted into the container ("" = none)
+	HostsFile, ResolvFile, HostnameFile string
+	CapAdd, CapDrop                     []string
+	Labels                              map[string]string
 }
 
 // StdIO is a process's standard streams; nil Stdin means no stdin.

@@ -3,6 +3,7 @@ package containers
 import (
 	"context"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -49,10 +50,36 @@ func summary(r Record, now time.Time) container.Summary {
 		Command: commandText(r.Path, r.Args), Created: r.Created.Unix(), Ports: []container.PortSummary{},
 		Labels: nonNilMap(r.Config.Labels), State: r.State.Status, Status: statusText(r.State, now),
 		Mounts:          []container.MountPoint{},
-		NetworkSettings: &container.NetworkSettingsSummary{Networks: map[string]*network.EndpointSettings{}},
+		NetworkSettings: &container.NetworkSettingsSummary{Networks: endpointSettings(r)},
 	}
 	s.HostConfig.NetworkMode = string(r.HostConfig.NetworkMode)
 	return s
+}
+
+// endpointSettings is Docker's view of r's networks.
+func endpointSettings(r Record) map[string]*network.EndpointSettings {
+	out := make(map[string]*network.EndpointSettings, len(r.Networks))
+	for name, e := range r.Networks {
+		s := &network.EndpointSettings{NetworkID: e.NetworkID, Aliases: nonNilSlice(e.Aliases)}
+		if e.IPv4.IsValid() {
+			s.IPAMConfig = &network.EndpointIPAMConfig{IPv4Address: e.IPv4}
+		}
+		if e.attached() {
+			s.EndpointID, s.Gateway, s.IPAddress, s.IPPrefixLen = e.EndpointID, e.Gateway, e.IP.Addr(), e.IP.Bits()
+			s.MacAddress, _ = parseMAC(e.MAC)
+			s.DNSNames = dnsNames(r, e)
+		}
+		out[name] = s
+	}
+	return out
+}
+
+func parseMAC(s string) (network.HardwareAddr, error) {
+	if s == "" {
+		return nil, nil
+	}
+	hw, err := net.ParseMAC(s)
+	return network.HardwareAddr(hw), err
 }
 
 func commandText(path string, args []string) string {
@@ -146,8 +173,21 @@ func (m *Manager) InspectContainer(_ context.Context, ref string) (container.Ins
 		Image: r.ImageID, Name: "/" + r.Name, RestartCount: r.RestartCount, Driver: storageDriver,
 		Platform: "linux", LogPath: m.logPath(r.ID), HostConfig: &hc, Config: &cfg,
 		Mounts: []container.MountPoint{}, ExecIDs: nil,
-		NetworkSettings: &container.NetworkSettings{Networks: map[string]*network.EndpointSettings{}},
+		NetworkSettings: m.networkSettings(r),
 	}, nil
+}
+
+func (m *Manager) networkSettings(r Record) *container.NetworkSettings {
+	ns := &container.NetworkSettings{Networks: endpointSettings(r), Ports: network.PortMap{}}
+	if m.isRunning(r.ID) {
+		switch modeOf(r.HostConfig) {
+		case modeNetworks, modeNone:
+			ns.SandboxID, ns.SandboxKey = r.ID, m.nets.SandboxPath(r.ID)
+		case modeContainer:
+			ns.SandboxKey = m.nets.SandboxPath(modeTarget(r.HostConfig))
+		}
+	}
+	return ns
 }
 
 func timeText(t time.Time) string {

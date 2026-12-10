@@ -17,6 +17,7 @@ type fakeBackend struct {
 	err  error
 	*fakeImages
 	*fakeContainers
+	*fakeNetworks
 }
 
 func (f fakeBackend) System(context.Context) (SystemInfo, error) { return f.info, f.err }
@@ -111,7 +112,10 @@ func TestVersionBounds(t *testing.T) {
 
 func TestNotFoundAndMethod(t *testing.T) {
 	s := newTestServer(fakeBackend{})
-	rec := do(t, s, http.MethodGet, "/v1.57/networks")
+	if rec := do(t, s, http.MethodGet, "/v1.57/volumes"); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"Volumes":[]`) {
+		t.Fatalf("volume list = %d %s", rec.Code, rec.Body)
+	}
+	rec := do(t, s, http.MethodPost, "/v1.57/volumes/create")
 	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "not implemented by sax yet") {
 		t.Fatalf("unknown endpoint = %d %s", rec.Code, rec.Body)
 	}

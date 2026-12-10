@@ -193,7 +193,23 @@ func newTestManager(t *testing.T, rt *fakeRuntime) (*Manager, *Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return NewManager(context.Background(), s, rt), s
+	m := NewManager(context.Background(), s, rt, testNets(t))
+	t.Cleanup(func() { settle(m) })
+	return m, s
+}
+
+// settle waits briefly for exiting tasks to finish their bookkeeping
+// (network teardown, state), so nothing writes after the test's files go.
+func settle(m *Manager) {
+	for i := 0; i < 50; i++ {
+		m.mu.Lock()
+		n := len(m.tasks)
+		m.mu.Unlock()
+		if n == 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 }
 
 func create(t *testing.T, m *Manager, name string, cfg container.Config, hc container.HostConfig) string {
@@ -230,7 +246,7 @@ func TestCreateFillsDefaults(t *testing.T) {
 	m, _ := newTestManager(t, rt)
 	id := create(t, m, "", container.Config{Env: []string{"IMG=2", "X=1"}, Labels: map[string]string{"app": "web"}, Tty: true}, container.HostConfig{})
 	spec := rt.specs[id]
-	if spec.Path != "/bin/sh" || len(spec.Args) != 0 || spec.WorkingDir != "/srv" || !spec.HostNetwork || !spec.TTY {
+	if spec.Path != "/bin/sh" || len(spec.Args) != 0 || spec.WorkingDir != "/srv" || spec.HostNetwork || spec.NetNS == "" || !spec.TTY {
 		t.Fatalf("spec = %+v", spec)
 	}
 	if strings.Join(spec.Env, " ") != "PATH=/bin IMG=2 X=1" || spec.Labels["from"] != "image" || spec.Labels["app"] != "web" {
@@ -499,7 +515,7 @@ func TestReconcile(t *testing.T) {
 	rt := newFakeRuntime()
 	alive := &fakeTask{pid: 77, exited: make(chan Exit, 1)}
 	rt.reattach[aliveID] = alive
-	m := NewManager(context.Background(), s, rt)
+	m := NewManager(context.Background(), s, rt, testNets(t))
 	if r, _ := s.Get("lost"); r.State.Status != container.StateExited || r.State.ExitCode != lostExitCode {
 		t.Fatalf("lost = %+v", r.State)
 	}

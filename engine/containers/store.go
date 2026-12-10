@@ -44,6 +44,7 @@ type Record struct {
 	HostConfig   container.HostConfig
 	State        State
 	RestartCount int
+	Networks     map[string]Endpoint // by network name
 }
 
 // Store keeps records in memory and in <dir>/<id>/config.json.
