@@ -88,7 +88,7 @@ func (m *Manager) readStatus(name string) (*Status, error) {
 
 // cleanRunFiles removes what a dead helper may leave behind.
 func (m *Manager) cleanRunFiles(name string) {
-	for _, f := range []string{statusFile, "agent.sock", "containerd.sock", "buildkitd.sock"} {
+	for _, f := range []string{statusFile, "agent.sock", "docker.sock", "containerd.sock", "buildkitd.sock"} {
 		_ = os.Remove(filepath.Join(m.Dir(name), f))
 	}
 }

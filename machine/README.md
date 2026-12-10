@@ -15,7 +15,7 @@ sax cm machine ssh [name] [-- cmd...]     # login shell, or a command (exit code
 ```
 - **State:** each machine lives in `~/.sax/machines/<name>/`:
   - `config.json`, `data.img` (sparse ext4), and the logs `daemon.log`, `machine.log` and `console.log`;
-  - while it runs: `machine.json` (pid, boot time, sockets, shares), `agent.sock`, `containerd.sock` and `buildkitd.sock`.
+  - while it runs: `machine.json` (pid, boot time, sockets, shares), `agent.sock`, **`docker.sock`** (the sax engine's Docker API, see `engine/`), `containerd.sock` and `buildkitd.sock`.
 - **Start:** `start` runs `sax-machine -cm -daemon -state DIR ...` detached in its own session, so the VM outlives `sax`, then waits for `machine.json`.
 - **Stop:** SIGTERM, which powers the guest off cleanly. The helper is killed after 15 s.
 - **ssh:** runs `sax-machine attach -state DIR`, which talks to sax-init's exec service through `agent.sock`.

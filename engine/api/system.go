@@ -1,0 +1,96 @@
+package api
+
+import (
+	"net/http"
+	"time"
+
+	"github.com/moby/moby/api/types/swarm"
+	"github.com/moby/moby/api/types/system"
+)
+
+func (s *Server) ping(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Cache-Control", "no-cache, no-store, must-revalidate")
+	h.Set("Pragma", "no-cache")
+	h.Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	if r.Method != http.MethodHead {
+		_, _ = w.Write([]byte("OK"))
+	}
+}
+
+func (s *Server) version(w http.ResponseWriter, r *http.Request) {
+	si, err := s.backend.System(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	f := s.host.Facts()
+	v := system.VersionResponse{
+		Platform:      system.PlatformInfo{Name: "sax engine"},
+		Version:       s.cfg.Version,
+		APIVersion:    MaxAPIVersion,
+		MinAPIVersion: MinAPIVersion,
+		Os:            "linux",
+		Arch:          f.GOARCH,
+		GitCommit:     s.cfg.GitCommit,
+		GoVersion:     goVersion,
+		KernelVersion: f.KernelVersion,
+		Components: []system.ComponentVersion{
+			{Name: "Engine", Version: s.cfg.Version, Details: map[string]string{
+				"ApiVersion": MaxAPIVersion, "MinAPIVersion": MinAPIVersion, "GitCommit": s.cfg.GitCommit,
+				"GoVersion": goVersion, "Os": "linux", "Arch": f.GOARCH, "KernelVersion": f.KernelVersion,
+			}},
+			{Name: "containerd", Version: si.ContainerdVersion, Details: map[string]string{"GitCommit": si.ContainerdRevision}},
+		},
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) info(w http.ResponseWriter, r *http.Request) {
+	si, err := s.backend.System(r.Context())
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	f := s.host.Facts()
+	i := system.Info{
+		ID:                s.cfg.ID,
+		Containers:        si.Containers,
+		ContainersRunning: si.Running,
+		ContainersPaused:  si.Paused,
+		ContainersStopped: si.Stopped,
+		Images:            si.Images,
+		Driver:            "overlayfs",
+		MemoryLimit:       true,
+		SwapLimit:         true,
+		CPUCfsPeriod:      true,
+		CPUCfsQuota:       true,
+		CPUShares:         true,
+		CPUSet:            true,
+		PidsLimit:         true,
+		SystemTime:        time.Now().Format(time.RFC3339Nano),
+		LoggingDriver:     "json-file",
+		CgroupDriver:      "cgroupfs",
+		CgroupVersion:     f.CgroupVersion,
+		KernelVersion:     f.KernelVersion,
+		OperatingSystem:   f.OperatingSystem,
+		OSVersion:         f.OSVersion,
+		OSType:            "linux",
+		Architecture:      f.Arch,
+		NCPU:              f.NCPU,
+		MemTotal:          f.MemTotal,
+		DockerRootDir:     s.cfg.RootDir,
+		Name:              f.Hostname,
+		ServerVersion:     s.cfg.Version,
+		DefaultRuntime:    "runc",
+		ContainerdCommit:  system.Commit{ID: si.ContainerdRevision},
+		SecurityOptions:   []string{"name=cgroupns"},
+		Swarm:             swarm.Info{LocalNodeState: swarm.LocalNodeStateInactive},
+		Containerd: &system.ContainerdInfo{
+			Address:    si.ContainerdAddress,
+			Namespaces: system.ContainerdNamespaces{Containers: si.Namespace, Plugins: si.Namespace},
+		},
+	}
+	writeJSON(w, http.StatusOK, i)
+}

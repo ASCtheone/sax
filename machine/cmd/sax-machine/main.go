@@ -363,6 +363,7 @@ func applyCMDefaults(o *options, outDir, runDir string) {
 	for _, s := range []sockSpec{
 		{HostPath: filepath.Join(runDir, "containerd.sock"), GuestPath: "/run/containerd/containerd.sock"},
 		{HostPath: filepath.Join(runDir, "buildkitd.sock"), GuestPath: "/run/buildkit/buildkitd.sock"},
+		{HostPath: filepath.Join(runDir, "docker.sock"), GuestPath: "/run/sax/engine.sock"},
 	} {
 		if !hasHostSock(o.socks, s.HostPath) {
 			o.socks = append(o.socks, s)

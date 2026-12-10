@@ -12,6 +12,9 @@ import (
 const (
 	cmBinDir       = "/opt/cm" // shared read-only from the host (out/cm)
 	containerdSock = "/run/containerd/containerd.sock"
+	engineSock     = "/run/sax/engine.sock" // Docker API, forwarded to the host as docker.sock
+	engineInitrd   = "/bin/sax-engine"      // shipped in the initrd
+	engineImage    = "/usr/local/bin/sax-engine"
 	buildkitSock   = "/run/buildkit/buildkitd.sock"
 	cmNamespace    = "sax"
 )
@@ -62,7 +65,16 @@ func cmBinaries() string {
 	return cmBinDir
 }
 
-// startCM runs containerd, then buildkitd on its containerd worker, when
+// engineBinary is the engine copied into the root image, else the initrd's.
+func engineBinary() string {
+	if _, err := os.Stat(engineImage); err == nil {
+		return engineImage
+	}
+	return engineInitrd
+}
+
+// startCM runs containerd, buildkitd on its containerd worker, then the
+// sax engine (Docker API), when
 // sax.cm=1. State is on the data disk when there is one, else in RAM.
 func startCM() error {
 	if cmdlineValue("sax.cm") != "1" {
@@ -95,6 +107,12 @@ func startCM() error {
 			env: append(env, "GODEBUG=http2client=0"), sock: buildkitSock, logPath: "/run/buildkitd.log", timeout: 30 * time.Second,
 		},
 	}
+	daemons = append(daemons, daemon{
+		name: "sax-engine",
+		argv: []string{engineBinary(), "--listen", engineSock, "--containerd", containerdSock,
+			"--namespace", cmNamespace, "--root", "/var/lib/sax/engine"},
+		env: env, sock: engineSock, logPath: "/run/sax-engine.log", timeout: 30 * time.Second,
+	})
 	for _, d := range daemons {
 		if err := d.start(); err != nil {
 			return err
