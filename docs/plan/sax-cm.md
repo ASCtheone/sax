@@ -228,7 +228,7 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - Compose `depends_on: condition: service_healthy` works.
 - Not yet:
   - probes do not publish `exec_*` events (dockerd does);
-  - `docker build` through the engine (buildx's default builder needs the archive API). `docker buildx` with a `remote` driver on the machine's BuildKit socket works, and `docker load` brings the result in.
+  - ~~`docker build` through the engine~~: done in 2.3.
 
 **1.5d result (2026-12-10): `system df` and `system prune` done; milestone 1.5 is complete.**
 - `docker system df` (and `-v`) reports images, containers, volumes and an empty build cache. It answers both the per-type form of API 1.52 and later and the legacy lists older clients read.
@@ -258,6 +258,25 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - a context from stdin or a URL (`-`, git, tarballs), and a Dockerfile from stdin (`-f -`);
   - rebuilding a tag leaves no `<none>` image for the old one: BuildKit moves the name and the old image is collected (dockerd keeps it as dangling);
   - the build cache is BuildKit's own: `system df` and `builder prune` do not see it (see 1.5d).
+
+**2.3 result (2026-12-10): `docker build` and `docker buildx build` work against the sax socket.**
+- The engine serves dockerd's builder endpoints from the machine's buildkitd (`sax-engine --buildkit`, set by sax-init).
+  - `POST /grpc` answers `101` and serves BuildKit's control API over HTTP/2. Every call is relayed byte for byte, except `Solve`.
+  - `POST /session` bridges the client's session (context upload, secrets, SSH, registry auth) onto BuildKit's `Control.Session` stream, with only the `X-Docker-Expose-Session-*` headers as metadata.
+  - `/_ping` announces `Builder-Version: 2`.
+- buildx picks its `docker` driver for the sax context on its own, because `/grpc` answers. It then exports with dockerd's `moby` exporter, which a standalone buildkitd lacks.
+  - The engine rewrites that exporter in `Solve` into BuildKit's `image` exporter as dockerd's containerd store runs it: names normalised (`app` becomes `docker.io/library/app:latest`), unpacked, and untagged results named `moby-dangling@<digest>`.
+- Checked with the Mac's docker CLI:
+  - `docker build` (`-t`, `--build-arg`, `--target`, `-q`, a context from stdin, `--secret`, `--push`) and `docker buildx build --load`;
+  - `docker compose build`, `docker buildx history ls` and `docker builder prune`;
+  - Ctrl-C, which cancels the step in BuildKit;
+  - a rebuild with nothing changed takes 1.1 s, including the CLI's start-up.
+- buildkitd is set up as dockerd's builder is. It allows the `network.host` entitlement, so `--network host` works. It carries the worker label that gives `--add-host NAME:host-gateway` the guest's default gateway, which is the Mac.
+- A build publishes image events, as dockerd's does: `tag` for each name, or `create` when untagged.
+- `sax cm build` (2.1) stays as the path that does not need the Docker CLI.
+- Not yet:
+  - `docker system df` and `POST /build/prune` still report an empty build cache; `docker builder prune` and `docker buildx du` reach BuildKit's own;
+  - multi-platform builds (2.2: QEMU or Rosetta in the guest).
 
 ### Phase 1: Core runtime
 

@@ -86,3 +86,14 @@ func TestImageEvents(t *testing.T) {
 		t.Fatalf("failed events:\n%s", strings.Join(failed, "\n"))
 	}
 }
+
+func TestPublishBuilt(t *testing.T) {
+	var r recorder
+	b := imageBackend{ops: fakeOps{}, bus: &r}
+	b.publishBuilt([]string{"docker.io/library/app:latest", "ghcr.io/o/r:v1"}, "sha256:1")
+	b.publishBuilt(nil, "sha256:2")
+	want := "image tag sha256:1 app:latest|image tag sha256:1 ghcr.io/o/r:v1|image create sha256:2 "
+	if got := strings.Join(r, "|"); got != want {
+		t.Fatalf("events = %q", got)
+	}
+}

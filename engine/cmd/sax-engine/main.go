@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/asc/sax/engine/api"
+	"github.com/asc/sax/engine/buildkit"
 	"github.com/asc/sax/engine/containerd"
 	"github.com/asc/sax/engine/containers"
 	"github.com/asc/sax/engine/events"
@@ -40,6 +41,7 @@ var (
 type options struct {
 	listen, containerd, namespace, root string
 	cniBin, bridge, runDir              string
+	buildkit                            string // buildkitd address; "" for no builder
 }
 
 func main() {
@@ -51,6 +53,7 @@ func main() {
 	flag.StringVar(&o.runDir, "run", "/run/sax", "runtime state directory (network namespaces, IP leases): tmpfs")
 	flag.StringVar(&o.cniBin, "cni-bin", "/opt/cni/bin", "CNI plugin directory")
 	flag.StringVar(&o.bridge, "bridge", "sax0", "interface name of the default bridge network")
+	flag.StringVar(&o.buildkit, "buildkit", "", "buildkitd address (unix:///run/buildkit/buildkitd.sock) behind docker build; empty: none")
 	flag.Parse()
 	if err := run(o); err != nil {
 		log.Fatalf("sax-engine: %v", err)
@@ -93,10 +96,21 @@ func run(o options) error {
 	if err != nil {
 		return err
 	}
-	srv := newHTTPServer(api.New(api.Config{Version: version, GitCommit: commit, ID: id, RootDir: o.root}, engine{newImageBackend(b, bus), mgr}, host.Real{}))
+	images := newImageBackend(b, bus)
+	cfg := api.Config{Version: version, GitCommit: commit, ID: id, RootDir: o.root}
+	if o.buildkit != "" {
+		bk, err := buildkit.New(o.buildkit)
+		if err != nil {
+			return err
+		}
+		defer bk.Close()
+		bk.OnBuilt = images.publishBuilt
+		cfg.BuildKit = bk // only when set: a nil *Proxy would not be a nil interface
+	}
+	srv := newHTTPServer(api.New(cfg, engine{images, mgr}, host.Real{}))
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
-	log.Printf("sax-engine %s: Docker API on unix://%s (containerd %s, namespace %s)", version, o.listen, o.containerd, o.namespace)
+	log.Printf("sax-engine %s: Docker API on unix://%s (containerd %s, namespace %s, buildkit %q)", version, o.listen, o.containerd, o.namespace, o.buildkit)
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)

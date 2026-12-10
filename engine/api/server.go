@@ -17,8 +17,9 @@ import (
 type Config struct {
 	Version   string // sax engine version
 	GitCommit string
-	ID        string // stable engine ID
-	RootDir   string // engine state directory
+	ID        string   // stable engine ID
+	RootDir   string   // engine state directory
+	BuildKit  BuildKit // the builder behind /grpc and /session; nil: none
 }
 
 // SystemInfo is what the backend reports for /version and /info.
@@ -111,6 +112,8 @@ func New(cfg Config, b Backend, h Host) *Server {
 	s.mux.HandleFunc("GET /events", s.streamEvents)
 	s.mux.HandleFunc("GET /system/df", s.diskUsage)
 	s.mux.HandleFunc("POST /build/prune", s.pruneBuildCache)
+	s.mux.HandleFunc("POST /grpc", s.buildGRPC)
+	s.mux.HandleFunc("POST /session", s.buildSession)
 	s.mux.HandleFunc("/networks", s.networks)
 	s.mux.HandleFunc("/networks/", s.networks)
 	s.mux.HandleFunc("/", s.notImplemented)

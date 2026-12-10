@@ -57,7 +57,7 @@ jobs:
       - name: Docker CLI against sax-engine
         run: |
           go build -o /tmp/sax-engine ./cmd/sax-engine
-          sudo /tmp/sax-engine --listen /tmp/sax/engine.sock --root /tmp/sax/root --namespace sax-ci > /tmp/sax-engine.log 2>&1 &
+          sudo /tmp/sax-engine --listen /tmp/sax/engine.sock --root /tmp/sax/root --namespace sax-ci --buildkit unix:///tmp/bk.sock > /tmp/sax-engine.log 2>&1 &
           for i in $(seq 50); do sudo test -S /tmp/sax/engine.sock && break; sleep 0.2; done
           sudo chmod 666 /tmp/sax/engine.sock
           export DOCKER_HOST=unix:///tmp/sax/engine.sock
@@ -217,7 +217,7 @@ jobs:
           # sax cm build: BuildKit's containerd worker in the engine's namespace
           sudo /tmp/bk/bin/buildkitd --addr unix:///tmp/bk.sock --root /tmp/bk/root --oci-worker=false \
             --containerd-worker=true --containerd-worker-addr=/run/containerd/containerd.sock \
-            --containerd-worker-namespace=sax-ci > /tmp/buildkitd.log 2>&1 &
+            --containerd-worker-namespace=sax-ci --allow-insecure-entitlement=network.host > /tmp/buildkitd.log 2>&1 &
           for i in $(seq 50); do sudo test -S /tmp/bk.sock && break; sleep 0.2; done
           sudo chmod 666 /tmp/bk.sock
           go build -o /tmp/sax-build ./cmd/sax-build
@@ -233,6 +233,15 @@ jobs:
           test "$(docker images -f reference=sax/built --format '{{.Tag}}')" = ci
           ! /tmp/sax-build --addr unix:///tmp/bk.sock --target nope /tmp/bctx
           docker rmi sax/built:ci "$id"
+          # docker build itself: buildx's docker driver on the engine's /grpc and /session
+          docker buildx ls | grep -q ' docker '
+          docker build -t sax/dbuild:ci --build-arg MSG=via-docker /tmp/bctx
+          docker run --rm sax/dbuild:ci | tr '\n' ' ' | grep -q 'via-docker hi'
+          printf 'FROM alpine:3.22\nRUN echo stdin\n' | docker build -q -t sax/stdin:ci -
+          docker image inspect sax/stdin:ci >/dev/null
+          printf 'FROM alpine:3.22\nRUN echo host-net\n' | docker build -q --network host - >/dev/null
+          docker builder prune -af | grep -q 'Total'
+          docker rmi sax/dbuild:ci sax/stdin:ci
           # the archive sax wrote loads into real dockerd too
           DOCKER_HOST= docker load -i /tmp/alpine.tar | grep -q 'Loaded image: alpine:3.22'
       - name: Engine log
