@@ -2,10 +2,7 @@ package api
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/moby/moby/api/types/events"
@@ -92,29 +89,5 @@ func (s *Server) streamEvents(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// parseEventTime reads since/until: Unix seconds with optional fraction
-// (what the CLI sends), RFC 3339, or a duration back from now.
-func parseEventTime(v string, now time.Time) (time.Time, error) {
-	if v == "" {
-		return time.Time{}, nil
-	}
-	if secs, frac, ok := strings.Cut(v, "."); ok || isDigits(v) {
-		s, err1 := strconv.ParseInt(secs, 10, 64)
-		var ns int64
-		var err2 error
-		if ok {
-			frac = (frac + "000000000")[:9]
-			ns, err2 = strconv.ParseInt(frac, 10, 64)
-		}
-		if err1 == nil && err2 == nil {
-			return time.Unix(s, ns), nil
-		}
-	}
-	if t, err := time.Parse(time.RFC3339Nano, v); err == nil {
-		return t, nil
-	}
-	if d, err := time.ParseDuration(v); err == nil {
-		return now.Add(-d), nil
-	}
-	return time.Time{}, fmt.Errorf("invalid timestamp %q", v)
-}
+// parseEventTime reads since/until with dockerd's rules.
+func parseEventTime(v string, now time.Time) (time.Time, error) { return ParseTimestamp(v, now) }

@@ -194,6 +194,17 @@ jobs:
           test "$(docker ps -q --filter health=unhealthy | wc -l)" -eq 1
           docker events --since 30s --until 0s --filter event=health_status --format '{{.Action}}' | grep -q 'health_status: healthy'
           docker rm -f ci-hok ci-hbad
+          # system df and prune
+          docker run --name ci-df alpine:3.22 sh -c 'dd if=/dev/zero of=/f bs=1k count=300 2>/dev/null'
+          docker run --name ci-keep --label keep=1 alpine:3.22 true
+          docker system df
+          docker system df -v | grep -q ci-df
+          DOCKER_API_VERSION=1.47 docker system df | grep -q '^Images'
+          docker system prune -f --filter 'label!=keep' | tee /tmp/prune.log
+          grep -q 'Total reclaimed space: [1-9]' /tmp/prune.log
+          ! docker inspect ci-df >/dev/null 2>&1
+          docker inspect ci-keep >/dev/null
+          docker rm ci-keep
           # the archive sax wrote loads into real dockerd too
           DOCKER_HOST= docker load -i /tmp/alpine.tar | grep -q 'Loaded image: alpine:3.22'
       - name: Engine log

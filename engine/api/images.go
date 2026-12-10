@@ -5,9 +5,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/moby/moby/api/types/image"
 	"github.com/moby/moby/api/types/jsonstream"
@@ -31,7 +33,9 @@ type ListOptions struct {
 // PruneOptions is POST /images/prune: All also removes tagged images
 // no container uses (docker image prune -a).
 type PruneOptions struct {
-	All bool
+	All             bool
+	Until           time.Time // created before; zero: any
+	Labels, NotWith []string  // label and label! filters
 }
 
 // ImageStore manages local images.
@@ -120,12 +124,23 @@ func (s *Server) pruneImages(w http.ResponseWriter, r *http.Request) {
 	}
 	var o PruneOptions
 	for k, vals := range f {
-		if k != "dangling" {
-			writeError(w, http.StatusBadRequest, "invalid filter '"+k+"': not supported by sax yet")
+		switch k {
+		case "dangling":
+			for _, v := range vals {
+				o.All = o.All || !parseBool(v)
+			}
+		case "until":
+			if o.Until, err = parseUntil(vals[0], time.Now()); err != nil {
+				writeError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+		case "label":
+			o.Labels = vals
+		case "label!":
+			o.NotWith = vals
+		default:
+			writeError(w, http.StatusBadRequest, "invalid filter '"+k+"'")
 			return
-		}
-		for _, v := range vals {
-			o.All = o.All || !parseBool(v)
 		}
 	}
 	resp, err := s.backend.PruneImages(r.Context(), o)
@@ -280,4 +295,14 @@ func writeErr(w http.ResponseWriter, err error) {
 		return
 	}
 	writeError(w, code, err.Error())
+}
+
+// parseUntil reads a prune's until: a duration back from now, Unix
+// seconds or a timestamp.
+func parseUntil(v string, now time.Time) (time.Time, error) {
+	t, err := parseEventTime(v, now)
+	if err != nil || t.IsZero() {
+		return time.Time{}, fmt.Errorf("invalid until filter %q", v)
+	}
+	return t, nil
 }

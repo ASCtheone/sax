@@ -204,6 +204,13 @@ func (f *fakeRuntime) Delete(_ context.Context, id string) error {
 	return nil
 }
 
+func (f *fakeRuntime) Usage(_ context.Context, id string) (int64, error) {
+	if id == "" {
+		return 0, errs.NotFound("no snapshot")
+	}
+	return 1000, nil
+}
+
 func (f *fakeRuntime) task(id string) *fakeTask {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -512,12 +519,18 @@ func TestListFiltersAndPrune(t *testing.T) {
 	if _, err := m.ListContainers(ctx, api.ContainerListOptions{Filters: map[string][]string{"status": {"sleepy"}}}); errs.Status(err) != 400 {
 		t.Fatalf("bad status = %v", err)
 	}
+	if r, err := m.PruneContainers(ctx, map[string][]string{"until": {"1h"}}); err != nil || len(r.ContainersDeleted) != 0 {
+		t.Fatalf("prune until 1h ago = %+v %v", r, err) // all were created just now
+	}
 	report, err := m.PruneContainers(ctx, nil)
-	if err != nil || len(report.ContainersDeleted) != 1 || report.ContainersDeleted[0] != a {
+	if err != nil || len(report.ContainersDeleted) != 1 || report.ContainersDeleted[0] != a || report.SpaceReclaimed != 1000 {
 		t.Fatalf("prune = %+v %v", report, err)
 	}
-	if _, err := m.PruneContainers(ctx, map[string][]string{"until": {"1h"}}); errs.Status(err) != 400 {
+	if _, err := m.PruneContainers(ctx, map[string][]string{"ancestor": {"x"}}); errs.Status(err) != 400 {
 		t.Fatalf("prune filter = %v", err)
+	}
+	if _, err := m.PruneContainers(ctx, map[string][]string{"until": {"soon"}}); errs.Status(err) != 400 {
+		t.Fatalf("prune until = %v", err)
 	}
 }
 

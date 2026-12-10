@@ -685,23 +685,3 @@ func (m *Manager) WaitContainer(ctx context.Context, ref string, cond container.
 	}()
 	return ch, nil
 }
-
-// PruneContainers implements api.ContainerBackend: removes every stopped
-// container. Filters are not supported yet.
-func (m *Manager) PruneContainers(ctx context.Context, filters map[string][]string) (container.PruneReport, error) {
-	for k := range filters {
-		return container.PruneReport{}, errs.Invalid("invalid filter '" + k + "': not supported by sax yet")
-	}
-	report := container.PruneReport{ContainersDeleted: []string{}}
-	for _, r := range m.store.List() {
-		r, unlock, err := m.locked(r.ID)
-		if err != nil {
-			continue
-		}
-		if !m.isRunning(r.ID) && m.removeLocked(ctx, r) == nil {
-			report.ContainersDeleted = append(report.ContainersDeleted, r.ID)
-		}
-		unlock()
-	}
-	return report, nil
-}

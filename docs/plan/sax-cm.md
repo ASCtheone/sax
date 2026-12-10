@@ -216,7 +216,7 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - `docker update --restart`;
   - a restarted container's first output can be missed by an attached `compose up`, which re-attaches on `start` (dockerd has the same race).
 
-**1.5c result (2026-12-10): health checks done; `system df`/`prune` follow in 1.5d.**
+**1.5c result (2026-12-10): health checks done; `system df`/`prune` followed in 1.5d.**
 - The image's `HEALTHCHECK` and `--health-*` (or compose `healthcheck:`) run in the container as dockerd runs them: `CMD` and `CMD-SHELL` (through the config's `Shell`, else `/bin/sh -c`), `NONE` disables. The container's settings override the image's field by field.
 - dockerd's rules:
   - the defaults are a 30 s interval and timeout and 3 retries;
@@ -229,6 +229,19 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - Not yet:
   - probes do not publish `exec_*` events (dockerd does);
   - `docker build` through the engine (buildx's default builder needs the archive API). `docker buildx` with a `remote` driver on the machine's BuildKit socket works, and `docker load` brings the result in.
+
+**1.5d result (2026-12-10): `system df` and `system prune` done; milestone 1.5 is complete.**
+- `docker system df` (and `-v`) reports images, containers, volumes and an empty build cache. It answers both the per-type form of API 1.52 and later and the legacy lists older clients read.
+  - Images: the size counts each blob and unpacked layer once however many images share it (dockerd's `LayersSize`); images a container uses are active.
+  - Each image has its shared size (what other images use too), so `-v` shows shared and unique sizes; reclaimable is the unique size of unused images, as the CLI computes it.
+  - Containers: the size of each writable layer, reclaimable when stopped. Volumes: their sizes, reclaimable when no container mounts them.
+- `docker system prune` (with `-a` and `--volumes`) works end to end.
+  - Container prune reports the space it frees.
+  - Container, network and image prune take `until` (a duration, Unix seconds or a timestamp), `label` and `label!`; volume prune takes `label`, `label!` and `all`.
+  - `POST /build/prune` answers an empty report.
+- Not yet:
+  - the build cache: BuildKit runs beside the engine and its cache is not reported or pruned through it. A BuildKit build's leases in the engine's namespace count as image space;
+  - `system df` does not count the size of container logs.
 
 ### Phase 1: Core runtime
 

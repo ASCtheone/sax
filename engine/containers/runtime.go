@@ -94,4 +94,6 @@ type Runtime interface {
 	Delete(ctx context.Context, id string) error
 	// Exec starts an extra process in the running container id.
 	Exec(ctx context.Context, id, execID string, spec ExecSpec, io StdIO) (Task, error)
+	// Usage is the size of the container's writable layer.
+	Usage(ctx context.Context, id string) (int64, error)
 }
