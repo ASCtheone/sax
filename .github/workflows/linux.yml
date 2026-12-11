@@ -1,8 +1,8 @@
 name: Linux
 
-# sax on Linux hosts (roadmap phase 5): the release tarball, installed with
-# install.sh under systemd on each distribution's own containerd, passes
-# the Docker CLI compatibility suite.
+# sax on Linux hosts (roadmap phase 5): the tarball (install.sh) and the
+# deb and rpm packages, installed under systemd on each distribution's own
+# containerd, pass the Docker CLI compatibility suite.
 on:
   pull_request:
     paths:
@@ -38,25 +38,33 @@ jobs:
             go.sum
             engine/go.sum
       - name: Build
-        run: packaging/linux/build-tarball.sh amd64 dist
+        run: packaging/linux/build-tarball.sh --packages amd64 dist
       - uses: actions/upload-artifact@v4
         with:
           name: sax-linux-amd64
-          path: dist/*.tar.gz
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+            dist/*.rpm
           retention-days: 7
 
   distro:
+    name: ${{ matrix.distro }} ${{ matrix.package }}
     needs: tarball
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        distro: [ubuntu, fedora, arch]
+        include:
+          - { distro: ubuntu, package: "*.tar.gz" }
+          - { distro: ubuntu, package: "*.deb" }
+          - { distro: fedora, package: "*.rpm" }
+          - { distro: arch, package: "*.tar.gz" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: sax-linux-amd64
           path: dist
-      - name: CLI suite on ${{ matrix.distro }}
-        run: packaging/linux/test-distro.sh ${{ matrix.distro }} dist/*.tar.gz
+      - name: CLI suite on ${{ matrix.distro }} (${{ matrix.package }})
+        run: packaging/linux/test-distro.sh ${{ matrix.distro }} dist/${{ matrix.package }}
