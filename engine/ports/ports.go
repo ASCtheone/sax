@@ -83,13 +83,14 @@ func (d *published) close() {
 
 // Proxy owns the host listeners.
 type Proxy struct {
-	mu     sync.Mutex
-	byCtr  map[string][]*published
-	subs   map[int]chan struct{}
-	nextID int
-	cursor int
-	listen func(network, addr string) (net.Listener, error)
-	dial   func(network, addr string, timeout time.Duration) (net.Conn, error)
+	mu      sync.Mutex
+	byCtr   map[string][]*published
+	subs    map[int]chan struct{}
+	nextID  int
+	cursor  int
+	listen  func(network, addr string) (net.Listener, error)
+	dial    func(network, addr string, timeout time.Duration) (net.Conn, error)
+	exposer Exposer // rootless: also opens each port on the host; nil: none
 }
 
 // New returns an empty proxy.
@@ -99,6 +100,15 @@ func New() *Proxy { return NewWithListen(net.Listen) }
 func NewWithListen(listen func(network, addr string) (net.Listener, error)) *Proxy {
 	return &Proxy{byCtr: map[string][]*published{}, subs: map[int]chan struct{}{}, cursor: EphemeralLow,
 		listen: listen, dial: net.DialTimeout}
+}
+
+// NewWithExposer is NewWithListen whose ports x also exposes on the host,
+// on the address each binding asked for (under rootlesskit the listeners
+// are in its network namespace).
+func NewWithExposer(listen func(network, addr string) (net.Listener, error), x Exposer) *Proxy {
+	p := NewWithListen(listen)
+	p.exposer = x
+	return p
 }
 
 // bindAddr is where the proxy listens for a requested host IP: loopback
@@ -164,6 +174,11 @@ func (p *Proxy) bind(b Binding) (net.Listener, uint16, error) {
 		if err != nil {
 			return nil, 0, allocated(b, b.HostPortLow)
 		}
+		if p.exposer != nil {
+			if ln, err = p.expose(ln, b, b.HostPortLow); err != nil {
+				return nil, 0, fmt.Errorf("Bind for %s:%d failed: %w", displayIP(b.HostIP), b.HostPortLow, err)
+			}
+		}
 		return ln, b.HostPortLow, nil
 	}
 	lo, hi := int(b.HostPortLow), int(b.HostPortHigh)
@@ -171,12 +186,19 @@ func (p *Proxy) bind(b Binding) (net.Listener, uint16, error) {
 	if lo == 0 {
 		lo, hi, start = EphemeralLow, EphemeralHigh, p.cursor
 	}
+	var lastErr error // the host side's, under rootlesskit
 	for i := 0; i <= hi-lo; i++ {
 		port := lo + (start-lo+i)%(hi-lo+1)
 		if p.usedLocked(uint16(port)) {
 			continue
 		}
 		if ln, err := p.listen("tcp", net.JoinHostPort(addr, strconv.Itoa(port))); err == nil {
+			if p.exposer != nil {
+				if ln, err = p.expose(ln, b, uint16(port)); err != nil {
+					lastErr = err
+					continue
+				}
+			}
 			if b.HostPortLow == 0 {
 				p.cursor = port + 1
 				if p.cursor > EphemeralHigh {
@@ -185,6 +207,9 @@ func (p *Proxy) bind(b Binding) (net.Listener, uint16, error) {
 			}
 			return ln, uint16(port), nil
 		}
+	}
+	if lastErr != nil {
+		return nil, 0, fmt.Errorf("Bind for %s:%d-%d failed: %w", displayIP(b.HostIP), lo, hi, lastErr)
 	}
 	return nil, 0, fmt.Errorf("Bind for %s:%d-%d failed: all ports are allocated", displayIP(b.HostIP), lo, hi)
 }

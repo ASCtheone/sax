@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
-	"strings"
-	"net/netip"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -40,16 +40,21 @@ func (f *fakeExposer) Expose(hostIP string, port uint16) (func() error, error) {
 // withdrawn with its listener.
 func TestExposedPublish(t *testing.T) {
 	x := &fakeExposer{exposed: map[string]bool{}}
-	p := NewWithListen(WithExposer(Loopback, x))
-	ms, err := p.Publish("c1", netip.MustParseAddr("127.0.0.1"), []Binding{{HostIP: "127.0.0.1", ContainerPort: 80}, {ContainerPort: 81}})
+	p := NewWithExposer(Loopback, x)
+	ms, err := p.Publish("c1", netip.MustParseAddr("127.0.0.1"), []Binding{
+		{HostIP: "127.0.0.1", ContainerPort: 80}, {ContainerPort: 81}, {HostIP: "10.0.0.5", ContainerPort: 82}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range ms {
-		k := net.JoinHostPort(bindAddr(m.HostIP), strconv.Itoa(int(m.HostPort)))
+	// on the host: the address asked for, not all addresses
+	for i, ip := range []string{"127.0.0.1", "0.0.0.0", "10.0.0.5"} {
+		k := net.JoinHostPort(ip, strconv.Itoa(int(ms[i].HostPort)))
 		if !x.exposed[k] {
 			t.Fatalf("%s not exposed: %v", k, x.exposed)
 		}
+	}
+	if len(x.exposed) != 3 {
+		t.Fatalf("exposed %v", x.exposed)
 	}
 	p.Unpublish("c1")
 	if len(x.exposed) != 0 {
@@ -59,10 +64,11 @@ func TestExposedPublish(t *testing.T) {
 
 // A port the host side refuses is not published, and its listener closes.
 func TestExposeFails(t *testing.T) {
-	x := &fakeExposer{exposed: map[string]bool{}, fail: errors.New("port in use on the host")}
-	p := NewWithListen(WithExposer(Loopback, x))
-	if _, err := p.Publish("c1", netip.MustParseAddr("127.0.0.1"), []Binding{{HostPortLow: 18099, HostPortHigh: 18099, ContainerPort: 80}}); err == nil {
-		t.Fatal("published although the host side failed")
+	x := &fakeExposer{exposed: map[string]bool{}, fail: errors.New("permission denied (ip_unprivileged_port_start)")}
+	p := NewWithExposer(Loopback, x)
+	_, err := p.Publish("c1", netip.MustParseAddr("127.0.0.1"), []Binding{{HostPortLow: 18099, HostPortHigh: 18099, ContainerPort: 80}})
+	if err == nil || !strings.Contains(err.Error(), "ip_unprivileged_port_start") {
+		t.Fatalf("published although the host side failed, or its error is hidden: %v", err)
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:18099")
 	if err != nil {

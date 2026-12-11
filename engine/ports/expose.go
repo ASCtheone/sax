@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"strconv"
 	"sync"
 	"time"
 
@@ -21,30 +20,23 @@ type Exposer interface {
 	Expose(hostIP string, port uint16) (remove func() error, err error)
 }
 
-// WithExposer wraps listen so every listener is also exposed by x, and
-// withdrawn when it closes.
-func WithExposer(listen func(network, addr string) (net.Listener, error), x Exposer) func(network, addr string) (net.Listener, error) {
-	return func(network, addr string) (net.Listener, error) {
-		ln, err := listen(network, addr)
-		if err != nil {
-			return nil, err
-		}
-		host, p, err := net.SplitHostPort(ln.Addr().String())
-		if err == nil {
-			var n int
-			if n, err = strconv.Atoi(p); err == nil {
-				if hostIP, _, splitErr := net.SplitHostPort(addr); splitErr == nil && hostIP != "" {
-					host = hostIP // the address asked for, not what the listener reports (::)
-				}
-				var remove func() error
-				if remove, err = x.Expose(host, uint16(n)); err == nil {
-					return &exposed{Listener: ln, remove: remove}, nil
-				}
-			}
-		}
+// exposeIP is the host address a binding is exposed on: the one asked
+// for, or all addresses.
+func exposeIP(hostIP string) string {
+	if hostIP == "" {
+		return "0.0.0.0"
+	}
+	return hostIP
+}
+
+// expose makes ln, listening on port for b, reachable on the host too.
+func (p *Proxy) expose(ln net.Listener, b Binding, port uint16) (net.Listener, error) {
+	remove, err := p.exposer.Expose(exposeIP(b.HostIP), port)
+	if err != nil {
 		ln.Close()
 		return nil, err
 	}
+	return &exposed{Listener: ln, remove: remove}, nil
 }
 
 type exposed struct {

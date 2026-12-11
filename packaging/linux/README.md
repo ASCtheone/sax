@@ -55,14 +55,21 @@ sudo loginctl enable-linger $USER                               # optional: star
 
 - Needs `newuidmap`/`newgidmap` (`uidmap`, `shadow-utils` or `shadow`), the
   user in `/etc/subuid` and `/etc/subgid` (`useradd` does it), and `ip`.
-- Networking: slirp4netns when installed (recommended), else pasta, else
-  rootlesskit's built-in gvisor-tap-vsock, under which containers can reach
-  services on the host's `127.0.0.1`. Published ports are opened on the host
+- Networking: slirp4netns when installed (recommended), else rootlesskit's
+  built-in gvisor-tap-vsock, under which containers can reach services on the
+  host's `127.0.0.1`. pasta only with `SAX_ROOTLESS_NET=pasta`: it forwards
+  every bound port on all addresses, so `-p 127.0.0.1:...` is not
+  loopback-only there. Published ports are opened on the host
   as the user, so ports below 1024 need
   `sysctl net.ipv4.ip_unprivileged_port_start`.
 - On hosts that restrict unprivileged user namespaces (Ubuntu 24.04 and
   later), the installers load an AppArmor profile, `sax-rootlesskit`, that
-  lets sax's rootlesskit create one.
+  lets sax's rootlesskit create one. Like Ubuntu's own profile for its
+  rootlesskit, this lets any local user get a user namespace through that
+  binary; remove `/etc/apparmor.d/sax-rootlesskit` (and
+  `apparmor_parser -R` it) if no one on the host uses rootless mode.
+- Removing the package leaves users' running `sax-rootless` units up until
+  they stop them.
 - State lives in `~/.local/share/sax`; stopping the unit stops the user's
   containers. Containers get no AppArmor profile (an unprivileged engine
   can't load one); seccomp applies as usual.

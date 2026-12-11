@@ -263,5 +263,5 @@ func portProxy() (*ports.Proxy, error) {
 		return ports.New(), nil
 	}
 	log.Printf("rootless: publishing ports through rootlesskit (%s)", dir)
-	return ports.NewWithListen(ports.WithExposer(net.Listen, rk)), nil
+	return ports.NewWithExposer(net.Listen, rk), nil
 }

@@ -5,10 +5,14 @@ getent group sax >/dev/null || groupadd --system sax
 # The rootless engine's AppArmor profile, where AppArmor restricts
 # unprivileged user namespaces (its parser then knows the userns rule).
 load_apparmor() { # load_apparmor PROFILE_FILE
-	[ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ] && command -v apparmor_parser >/dev/null || return 0
+	[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] &&
+		command -v apparmor_parser >/dev/null || return 0
 	install -m 0644 "$1" /etc/apparmor.d/sax-rootlesskit
-	apparmor_parser -r /etc/apparmor.d/sax-rootlesskit ||
-		echo "could not load the AppArmor profile /etc/apparmor.d/sax-rootlesskit: rootless mode may not start" >&2
+	if ! apparmor_parser -r /etc/apparmor.d/sax-rootlesskit; then
+		# an AppArmor without the userns rule would fail on it at every boot
+		rm -f /etc/apparmor.d/sax-rootlesskit
+		echo "could not load the AppArmor profile for rootlesskit: rootless mode may not start" >&2
+	fi
 }
 load_apparmor /usr/share/sax/apparmor/sax-rootlesskit
 if [ -d /run/systemd/system ]; then
