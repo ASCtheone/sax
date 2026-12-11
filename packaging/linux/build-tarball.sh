@@ -69,5 +69,5 @@ sed -e "s#\${STAGE}#$stage#g" -e "s#\${PKGDIR}#$pkgdir#g" \
 	-e "s#\${ARCH}#$arch#g" -e "s#\${VERSION}#${version#v}#g" "$here/nfpm.yaml" >"$pkgdir/nfpm.yaml"
 for p in deb rpm; do
 	(cd "$root" && GOOS= GOARCH= go run "github.com/goreleaser/nfpm/v2/cmd/nfpm@v$nfpm_version" package \
-		-f "$pkgdir/nfpm.yaml" -p $p -t "$out/") 2>&1 | sed -n 's/.*created package: //p'
+		-f "$pkgdir/nfpm.yaml" -p $p -t "$out/")
 done
