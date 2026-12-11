@@ -361,3 +361,16 @@ func TestNetUp_HostClash(t *testing.T) {
 		t.Errorf("v1 is down, v3 may serve bob.lan: %v", err)
 	}
 }
+
+func TestAppCommandCM(t *testing.T) {
+	got := appCommand(vnet.SessionSpec{CM: "db", Compose: "compose.dev.yaml"})
+	exe, _ := os.Executable()
+	want := shellJoin([]string{exe, "cmm", "-f", "compose.dev.yaml", "up", "-d", "db"}) + " && " +
+		shellJoin([]string{exe, "cmm", "-f", "compose.dev.yaml", "_tab", "db"})
+	if got != want {
+		t.Fatalf("cm command = %q, want %q", got, want)
+	}
+	if got := appCommand(vnet.SessionSpec{CM: "db"}); strings.Contains(got, " -f ") || !strings.HasSuffix(got, "_tab db") {
+		t.Fatalf("cm without compose = %q", got)
+	}
+}

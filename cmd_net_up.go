@@ -363,6 +363,18 @@ func appCommand(spec vnet.SessionSpec) string {
 		return shellJoin(nx.Command(vnet.NXTask(value)...))
 	case "npm":
 		return "npm run " + value
+	case "cm": // up the service on the machine, then show it as sax cmm view does
+		exe, err := os.Executable()
+		if err != nil {
+			exe = "sax"
+		}
+		base := []string{exe, "cmm"}
+		if f := strings.TrimSpace(spec.Compose); f != "" {
+			base = append(base, "-f", f)
+		}
+		up := append(append([]string{}, base...), "up", "-d", value)
+		tab := append(append([]string{}, base...), "_tab", value)
+		return shellJoin(up) + " && " + shellJoin(tab)
 	}
 	return value
 }
