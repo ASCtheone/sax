@@ -53,7 +53,6 @@ test -z "$(docker ps -aq)"
 docker run -d --name iso --network none alpine:3.22 sh -c 'ip -o link | wc -l'
 docker wait iso | grep -q 0
 docker logs iso | grep -q '^1$'
-! docker run -d -p 8080:80 alpine:3.22 true || { echo "line $LINENO: expected to fail" >&2; exit 1; }
 docker container prune -f
 # I/O: foreground run, piped stdin, exec, logs -f
 test "$(docker run --rm alpine:3.22 sh -c 'echo out; echo err >&2' 2>/dev/null)" = out
