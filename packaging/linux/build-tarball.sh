@@ -1,11 +1,19 @@
 #!/bin/sh
 # Builds sax-<version>-linux-<arch>.tar.gz: sax, sax-build, the engine,
-# BuildKit and the CNI plugins it needs, the systemd units and install.sh.
-#   packaging/linux/build-tarball.sh [amd64|arm64] [outdir]
+# BuildKit and the CNI plugins it needs, the systemd units and install.sh;
+# with --packages, also sax_<version>_<arch>.deb and sax-<version>.<arch>.rpm
+# (installed in /usr, services enabled by the package scripts).
+#   packaging/linux/build-tarball.sh [--packages] [amd64|arm64] [outdir]
 set -eu
 
+packages=0
+if [ "${1:-}" = --packages ]; then
+	packages=1
+	shift
+fi
 arch=${1:-amd64}
 out=${2:-dist}
+nfpm_version=2.49.1
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cni_version=1.10.0
 buildkit_version=0.35.1
@@ -48,3 +56,16 @@ cp "$here/install.sh" "$here/sax-engine.service" "$here/sax-buildkitd.service" "
 chmod 0755 "$stage/install.sh"
 tar -czf "$out/$name.tar.gz" -C "$work" "$name"
 echo "$out/$name.tar.gz"
+
+[ $packages = 1 ] || exit 0
+pkgdir=$work/pkg
+mkdir -p "$pkgdir"
+for u in sax-engine.service sax-buildkitd.service; do
+	sed "s#@LIBEXEC@#/usr/libexec/sax#g" "$here/$u" >"$pkgdir/$u"
+done
+cp "$here/postinstall.sh" "$here/preremove.sh" "$here/postremove.sh" "$pkgdir/"
+for p in deb rpm; do
+	(cd "$root" && STAGE=$stage PKGDIR=$pkgdir ARCH=$arch VERSION=${version#v} GOOS= GOARCH= \
+		go run "github.com/goreleaser/nfpm/v2/cmd/nfpm@v$nfpm_version" package \
+		-f "$here/nfpm.yaml" -p $p -t "$out/") | sed -n 's/.*created package: //p'
+done

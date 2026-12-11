@@ -1,0 +1,51 @@
+# deb and rpm packages of sax on Linux (build-tarball.sh --packages).
+# build-tarball.sh --packages sets STAGE (the staged tarball tree), PKGDIR
+# (units and scripts for /usr), ARCH and VERSION.
+name: sax
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+version_schema: semver
+section: admin
+priority: optional
+maintainer: sax maintainers <noreply@github.com>
+description: |
+  sax: terminal sessions, dev servers and a Docker-compatible container
+  engine. On Linux the engine (Docker API) and its BuildKit run as systemd
+  services on the system containerd.
+vendor: sax
+homepage: https://github.com/ASCtheone/sax
+license: Apache-2.0
+
+overrides:
+  deb:
+    depends:
+      - containerd | containerd.io
+      - iptables
+  rpm:
+    depends:
+      - containerd
+      - iptables
+
+contents:
+  - src: ${STAGE}/bin/sax
+    dst: /usr/bin/sax
+  - src: ${STAGE}/bin/sax-build
+    dst: /usr/bin/sax-build
+  - src: ${STAGE}/libexec/sax-engine
+    dst: /usr/libexec/sax/sax-engine
+  - src: ${STAGE}/libexec/buildkitd
+    dst: /usr/libexec/sax/buildkitd
+  - src: ${STAGE}/libexec/cni/
+    dst: /usr/libexec/sax/cni/
+  - src: ${PKGDIR}/sax-engine.service
+    dst: /usr/lib/systemd/system/sax-engine.service
+  - src: ${PKGDIR}/sax-buildkitd.service
+    dst: /usr/lib/systemd/system/sax-buildkitd.service
+  - src: ${STAGE}/README.md
+    dst: /usr/share/doc/sax/README.md
+
+scripts:
+  postinstall: ${PKGDIR}/postinstall.sh
+  preremove: ${PKGDIR}/preremove.sh
+  postremove: ${PKGDIR}/postremove.sh
