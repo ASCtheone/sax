@@ -28,6 +28,8 @@ func cmmOps(ctx context.Context, g cmmGlobal, cmd string, args []string, out io.
 	switch cmd {
 	case "view":
 		return cmmViewCommand(ctx, g, args, out)
+	case "net":
+		return cmmNetCommand(ctx, g, args, out)
 	case "_tab":
 		return cmmTabCommand(ctx, g, args, out)
 	case "logs":

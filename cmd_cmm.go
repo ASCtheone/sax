@@ -22,9 +22,10 @@ const cmmUsage = `usage: sax cmm [-f FILE]... [-p NAME] [--profile P]... [--env-
 Compose on a sax machine (compose.yaml, as docker compose reads it).
 
 commands:
-  up [-d] [--view] [--build|--no-build] [--wait [--wait-timeout S]] [--force-recreate] [--no-recreate]
+  up [-d] [--view|--net] [--build|--no-build] [--wait [--wait-timeout S]] [--force-recreate] [--no-recreate]
      [--remove-orphans] [--pull always|missing|never] [SERVICE...]
   view [-a|-d]        a sax session with one tab per service: its URLs, then its logs
+  net [-a|-d]         the same as a sax net project: http://<svc>.<project>.localhost:7480
   build [--no-cache] [--pull] [-q] [SERVICE...]
   run [--rm] [-d] [-T] [--no-deps] [--service-ports] [--name N] [--entrypoint E]
       [-e K=V] [-u USER] [-w DIR] SERVICE [COMMAND [ARGS...]]
@@ -131,6 +132,7 @@ func cmmCommand(ctx context.Context, g cmmGlobal, cmd string, args []string, out
 		fs.BoolVar(&o.Wait, "wait", false, "")
 		waitTimeout := fs.Int("wait-timeout", 0, "")
 		view := fs.Bool("view", false, "")
+		netFlag := fs.Bool("net", false, "")
 		services, err := parseInterspersed(fs, args)
 		if err != nil {
 			return err
@@ -141,8 +143,11 @@ func cmmCommand(ctx context.Context, g cmmGlobal, cmd string, args []string, out
 		if o.Build && o.NoBuild {
 			return usageError{errors.New("--build and --no-build are incompatible")}
 		}
-		attachView := *view && !*detach && wantsAttach(nil) // -d --view: open it, stay here
-		if *view {
+		if *view && *netFlag {
+			return usageError{errors.New("--view and --net are incompatible (--net has its own tabs)")}
+		}
+		attachView := (*view || *netFlag) && !*detach && wantsAttach(nil) // -d --view: open it, stay here
+		if *view || *netFlag {
 			*detach = true // the view's tabs show the logs
 		}
 		if o.Wait {
@@ -156,6 +161,12 @@ func cmmCommand(ctx context.Context, g cmmGlobal, cmd string, args []string, out
 		r, err := cmmRunner(ctx, g, out)
 		if err != nil {
 			return err
+		}
+		if *netFlag { // apps for the services brought up (the selection and its dependencies)
+			if err := r.Up(ctx, o); err != nil {
+				return err
+			}
+			return cmmNetUp(out, g, r.Project, attachView)
 		}
 		if *view {
 			if err := r.Up(ctx, o); err != nil {
@@ -188,6 +199,7 @@ func cmmCommand(ctx context.Context, g cmmGlobal, cmd string, args []string, out
 			return err
 		}
 		cmmCloseView(out, cmmSessions, g.machine, r.Project.Name)
+		cmmNetDown(out, g.machine, r.Project.Name)
 		return nil
 	case "ps":
 		var o cmm.PsOptions

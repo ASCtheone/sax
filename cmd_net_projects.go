@@ -231,6 +231,9 @@ func netProjects(w io.Writer, run sessionRunner, dir string) error {
 // label names the project in messages: its file, plus the project name for
 // a projects file.
 func (p project) label() string {
+	if p.Source == "" { // made by sax cmm
+		return "project " + p.Name
+	}
 	if !p.Multi {
 		return displayPath(p.Source)
 	}

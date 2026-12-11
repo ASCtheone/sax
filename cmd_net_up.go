@@ -174,7 +174,17 @@ func netJoin(s vnet.Store, saxName, netFlag, ip string) ([]string, vnet.Member, 
 // tabs for apps that are not running yet. With attach it then opens that
 // session.
 func netUp(w io.Writer, s vnet.Store, run sessionRunner, ref projectRef, attach bool) error {
-	u, err := prepareProject(w, s, run, ref)
+	p, err := resolveProject(ref)
+	if err != nil {
+		return err
+	}
+	return netUpProject(w, s, run, p, attach)
+}
+
+// netUpProject brings up a resolved project (from a file, or one sax cmm
+// made from a compose project).
+func netUpProject(w io.Writer, s vnet.Store, run sessionRunner, p project, attach bool) error {
+	u, err := prepareResolved(w, s, run, p)
 	if err != nil {
 		return err
 	}
@@ -289,13 +299,21 @@ func prepareProject(w io.Writer, s vnet.Store, run sessionRunner, ref projectRef
 	if err != nil {
 		return preparedProject{}, err
 	}
+	return prepareResolved(w, s, run, p)
+}
+
+// prepareResolved is prepareProject for a project already found. A project
+// without a Source file (made by sax cmm) records none on its router.
+func prepareResolved(w io.Writer, s vnet.Store, run sessionRunner, p project) (preparedProject, error) {
 	e := p.EnvFile
 	plan, warnings, err := e.Plan()
 	if err != nil {
 		return preparedProject{}, fmt.Errorf("%s: %w", p.label(), err)
 	}
-	if src, err := filepath.Abs(p.Source); err == nil {
-		plan = plan.WithSource(src, p.Name)
+	if p.Source != "" {
+		if src, err := filepath.Abs(p.Source); err == nil {
+			plan = plan.WithSource(src, p.Name)
+		}
 	}
 	paths, err := installShim()
 	if err != nil {

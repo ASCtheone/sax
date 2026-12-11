@@ -441,7 +441,23 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - `sax net up` gives it a tab that runs `sax cmm up -d <service>`, then the service's URLs and logs as in a `sax cmm view` tab. The published ports show in the status bar.
 - `sax net project app add|set … --cm <service> [--compose FILE]` edits it.
 - `sax net down` closes the tab but leaves the service running on the machine. `sax cmm down` stops it.
-- The app's vnet address and routes don't reach the container yet; that's 4.3.
+- The app's vnet address and routes reach the container since 4.3.
+
+**4.3 (2026-12-11): compose services behind the gateway.**
+- **`cm` apps in a router get routes and names.** A view tab running inside a router (`sax net up`) registers its service's published TCP ports in the router's listener registry, as the shim does for an app's listeners. `<app ip>:<container port>` → `127.0.0.1:<host port>`, owned by the tab process, so the entries lapse with it.
+  - Gateway routes (`shop.lan/* -> web:80`) reach the container.
+  - So do the router's other apps, by name (`http://web/`, `db:5432`).
+  - Routed ports must be published; an ephemeral `ports: ["80"]` is enough.
+- **Plain compose projects.** `sax cmm net [-a|-d]` and `sax cmm up --net` make a sax net project of the compose project:
+  - a router named after it (as a DNS label), with one app per service;
+  - a route `<svc>.<project>/*` to each service's first published TCP port, so the service is at `http://<svc>.<project>.localhost:7480`, or `http://<svc>.<project>` after `sax net register`;
+  - services without a published port are named in a note.
+  - `up --net` brings up the services it was given (with its flags), then opens their apps. `sax cmm net`, like `view`, only shows the project; the apps never run `up` themselves, so they can't race.
+  - A machine other than `default` is part of the router name. `COMPOSE_*` variables reach the apps.
+  - sax records which project and machine made each router, and refuses a router of that name it didn't make for this project (`my_shop` and `my-shop` map to the same name). `sax cmm down` brings its router down and removes it.
+  - Registry entries are withdrawn when the service stops, the machine can't be reached, or the tab ends. Ports published on another host IP aren't registered.
+- Checked on the machine: the gateway route and a Node app reaching a compose service by name in a `.sax.lan` project, `up -d --net` serving `http://web.<project>.localhost:7480`, and `down` leaving no router, view or marker behind.
+- Limit, as for every vnet app on macOS: the shim can't load into SIP-protected binaries (`/usr/bin/curl`), so those can't resolve router names.
 
 ### Phase 1: Core runtime
 
