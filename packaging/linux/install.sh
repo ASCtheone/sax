@@ -59,9 +59,10 @@ install_all() {
 	done
 	install -d -m 0711 /var/lib/sax
 	systemctl daemon-reload
-	systemctl enable containerd.service >/dev/null 2>&1 || true
+	# containerd may be shared (Docker uses it too): start it, never restart it
+	systemctl enable --now containerd.service >/dev/null 2>&1 || true
 	systemctl enable sax-buildkitd.service sax-engine.service
-	systemctl restart containerd.service sax-buildkitd.service sax-engine.service
+	systemctl restart sax-buildkitd.service sax-engine.service
 
 	i=0
 	until [ -S /run/sax/engine.sock ] || [ $i -ge 50 ]; do sleep 0.2; i=$((i + 1)); done
