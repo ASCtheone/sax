@@ -215,6 +215,9 @@ func (m *Manager) CreateContainer(ctx context.Context, o api.CreateOptions) (con
 	if _, err := linuxResources(hc.Resources); err != nil { // devices must exist
 		return container.CreateResponse{}, errs.Invalid(err.Error())
 	}
+	if _, err := ParseSecurityOpt(hc.SecurityOpt); err != nil {
+		return container.CreateResponse{}, errs.Invalid(err.Error())
+	}
 	eps, err := m.netConfig(&cfg, &hc, o.Req.NetworkingConfig)
 	if err != nil {
 		return container.CreateResponse{}, err
@@ -306,6 +309,7 @@ func (m *Manager) createSpec(r Record) CreateSpec {
 	m.netSpec(r, &s)
 	s.Mounts = m.mountSpecs(r)
 	s.Resources, _ = linuxResources(r.HostConfig.Resources) // checked at create
+	s.Security, _ = ParseSecurityOpt(r.HostConfig.SecurityOpt)
 	return s
 }
 

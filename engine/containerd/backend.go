@@ -50,6 +50,7 @@ func (b *Backend) System(ctx context.Context) (api.SystemInfo, error) {
 		return api.SystemInfo{}, fmt.Errorf("list images: %w", err)
 	}
 	si.Images = len(imgs)
+	si.SecurityOptions = SecurityOptions()
 	return si, nil
 }
 

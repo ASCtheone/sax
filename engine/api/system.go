@@ -88,7 +88,7 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		ServerVersion:     s.cfg.Version,
 		DefaultRuntime:    "runc",
 		ContainerdCommit:  system.Commit{ID: si.ContainerdRevision},
-		SecurityOptions:   []string{"name=cgroupns"},
+		SecurityOptions:   securityOptions(si),
 		Swarm:             swarm.Info{LocalNodeState: swarm.LocalNodeStateInactive},
 		Containerd: &system.ContainerdInfo{
 			Address:    si.ContainerdAddress,
@@ -96,4 +96,13 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	writeJSON(w, http.StatusOK, i)
+}
+
+// securityOptions is /info's list; a backend that reports none has cgroup
+// namespaces only.
+func securityOptions(si SystemInfo) []string {
+	if len(si.SecurityOptions) > 0 {
+		return si.SecurityOptions
+	}
+	return []string{"name=cgroupns"}
 }

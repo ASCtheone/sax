@@ -1,19 +1,21 @@
 package containerd
 
 import (
+	"context"
 	"path"
 	"sort"
 	"strings"
 
+	"github.com/containerd/containerd/v2/core/containers"
 	"github.com/containerd/containerd/v2/pkg/oci"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 
-	"github.com/asc/sax/engine/containers"
+	saxc "github.com/asc/sax/engine/containers"
 )
 
 // specOpts turns a resolved CreateSpec into OCI spec options, applied
 // after the image's own config.
-func specOpts(s containers.CreateSpec) []oci.SpecOpts {
+func specOpts(s saxc.CreateSpec) []oci.SpecOpts {
 	cwd := s.WorkingDir
 	if cwd == "" {
 		cwd = "/"
@@ -57,12 +59,24 @@ func specOpts(s containers.CreateSpec) []oci.SpecOpts {
 		opts = append(opts, oci.WithPrivileged, oci.WithAllDevicesAllowed, oci.WithHostDevices)
 	}
 	opts = append(opts, withResources(s.Resources))
-	return append(opts, capOpts(s.CapAdd, s.CapDrop)...)
+	opts = append(opts, capOpts(s.CapAdd, s.CapDrop)...)
+	// after the capabilities: the default seccomp profile allows the
+	// syscalls of the capabilities the container has
+	sec, err := securityOpts(s)
+	if err != nil {
+		return append(opts, failOpt(err))
+	}
+	return append(opts, sec...)
+}
+
+// failOpt fails creating the spec with err.
+func failOpt(err error) oci.SpecOpts {
+	return func(context.Context, oci.Client, *containers.Container, *specs.Spec) error { return err }
 }
 
 // etcMounts bind-mounts the engine's generated /etc files, as Docker
 // does, unless the user mounts something there.
-func etcMounts(s containers.CreateSpec) []specs.Mount {
+func etcMounts(s saxc.CreateSpec) []specs.Mount {
 	user := map[string]bool{}
 	for _, m := range s.Mounts {
 		user[m.Destination] = true
@@ -78,7 +92,7 @@ func etcMounts(s containers.CreateSpec) []specs.Mount {
 
 // cgroupMount is dockerd's /sys/fs/cgroup: the container's own cgroup
 // (its namespace's root), read-only unless privileged.
-func cgroupMount(s containers.CreateSpec) specs.Mount {
+func cgroupMount(s saxc.CreateSpec) specs.Mount {
 	mode := "ro"
 	if s.Privileged {
 		mode = "rw"
@@ -87,7 +101,7 @@ func cgroupMount(s containers.CreateSpec) specs.Mount {
 }
 
 // userMounts are the container's -v, --mount and --tmpfs mounts.
-func userMounts(s containers.CreateSpec) []specs.Mount {
+func userMounts(s saxc.CreateSpec) []specs.Mount {
 	out := make([]specs.Mount, 0, len(s.Mounts))
 	for _, m := range s.Mounts {
 		out = append(out, specs.Mount{Destination: m.Destination, Type: m.Type, Source: m.Source, Options: m.Options})

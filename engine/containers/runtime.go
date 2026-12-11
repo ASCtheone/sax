@@ -42,6 +42,7 @@ type CreateSpec struct {
 	Labels                              map[string]string
 	Mounts                              []MountSpec           // parents before children
 	Resources                           *specs.LinuxResources // cgroup limits; nil: none
+	Security                            Security              // --security-opt
 }
 
 // MountSpec is one resolved mount of a container.
