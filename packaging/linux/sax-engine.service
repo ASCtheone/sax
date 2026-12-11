@@ -1,0 +1,26 @@
+[Unit]
+Description=sax container engine (Docker API on containerd)
+Documentation=https://github.com/ASCtheone/sax
+After=network-online.target containerd.service sax-buildkitd.service
+Wants=network-online.target sax-buildkitd.service
+Requires=containerd.service
+
+[Service]
+Type=simple
+ExecStart=@LIBEXEC@/sax-engine \
+  --listen /run/sax/engine.sock --group sax \
+  --containerd /run/containerd/containerd.sock --namespace sax \
+  --root /var/lib/sax/engine --run /run/sax \
+  --cni-bin @LIBEXEC@/cni \
+  --buildkit unix:///run/sax/buildkit/buildkitd.sock
+# containers live in containerd's shims, not here: stopping the engine
+# leaves them running, as with dockerd's live-restore
+KillMode=process
+Delegate=yes
+Restart=always
+RestartSec=2
+LimitNOFILE=1048576
+TasksMax=infinity
+
+[Install]
+WantedBy=multi-user.target

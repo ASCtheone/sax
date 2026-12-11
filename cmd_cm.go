@@ -58,11 +58,14 @@ func doCMMachine(args []string, out io.Writer) int {
 		fmt.Fprintln(os.Stderr, cmUsage)
 		return 2
 	}
+	cmd, rest := args[0], args[1:]
+	if machine.NativeOnly() {
+		return cmNativeMachine(cmd, rest, out)
+	}
 	m, err := machine.NewManager()
 	if err != nil {
 		return cmFail(err)
 	}
-	cmd, rest := args[0], args[1:]
 	switch cmd {
 	case "start":
 		return cmMachineStart(m, rest, out)

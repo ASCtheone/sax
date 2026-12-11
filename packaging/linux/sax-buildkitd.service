@@ -1,0 +1,24 @@
+[Unit]
+Description=BuildKit for the sax container engine (sax cm build, docker build)
+Documentation=https://github.com/ASCtheone/sax
+After=containerd.service
+Requires=containerd.service
+
+[Service]
+Type=simple
+ExecStart=@LIBEXEC@/buildkitd \
+  --addr unix:///run/sax/buildkit/buildkitd.sock --group sax \
+  --root /var/lib/sax/buildkit \
+  --oci-worker=false --containerd-worker=true \
+  --containerd-worker-addr=/run/containerd/containerd.sock \
+  --containerd-worker-namespace=sax \
+  --containerd-worker-net=host \
+  --allow-insecure-entitlement=network.host
+KillMode=process
+Delegate=yes
+Restart=always
+RestartSec=2
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target

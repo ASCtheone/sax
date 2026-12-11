@@ -276,7 +276,18 @@ var errMachineDown = errors.New("machine")
 
 // cmmSocket is a machine's Docker API socket; tests point it elsewhere so
 // they never drive a real machine.
-var cmmSocket = func(name string) (string, error) {
+var cmmSocket = cmmSocketReal
+
+// cmmSocketReal is machine name's Docker API socket: the host engine's on
+// Linux, else in the machine's directory.
+func cmmSocketReal(name string) (string, error) {
+	if machine.Native(name) {
+		sock, _ := machine.NativeSockets()
+		return sock, nil
+	}
+	if machine.NativeOnly() {
+		return "", errNoMachines(name)
+	}
 	m, err := machine.NewManager()
 	if err != nil {
 		return "", err
@@ -294,7 +305,11 @@ func cmmRunner(ctx context.Context, g cmmGlobal, out io.Writer) (*cmm.Runner, er
 	if err != nil {
 		return nil, err
 	}
-	if _, err := os.Stat(sock); err != nil {
+	if machine.Native(g.machine) {
+		if err := machine.CheckSocket(sock, "sax-engine"); err != nil {
+			return nil, fmt.Errorf("%w: %w", errMachineDown, err)
+		}
+	} else if _, err := os.Stat(sock); err != nil {
 		return nil, fmt.Errorf("%w: %q is not running (sax cm machine start %s)", errMachineDown, g.machine, g.machine)
 	}
 	c, err := cmm.Connect("unix://" + sock)

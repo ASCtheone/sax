@@ -19,11 +19,7 @@ func cmBuild(args []string) int {
 		fmt.Fprintln(os.Stderr, "sax cm build:", err)
 		return 2
 	}
-	m, err := machine.NewManager()
-	if err != nil {
-		return cmFail(err)
-	}
-	addr, err := buildkitAddr(m, name)
+	addr, err := machineBuildkit(name)
 	if err != nil {
 		return cmFail(err)
 	}
@@ -69,6 +65,33 @@ func runForwarding(cmd *exec.Cmd) int {
 		return cmFail(err)
 	}
 	return 0
+}
+
+// machineBuildkit is the BuildKit address of machine name: the host's
+// sax-buildkitd on Linux, else the running machine's.
+func machineBuildkit(name string) (string, error) {
+	if machine.Native(name) {
+		_, sock := machine.NativeSockets()
+		if err := machine.CheckSocket(sock, "sax-buildkitd"); err != nil {
+			return "", err
+		}
+		return "unix://" + sock, nil
+	}
+	if machine.NativeOnly() {
+		return "", errNoMachines(name)
+	}
+	m, err := machine.NewManager()
+	if err != nil {
+		return "", err
+	}
+	return buildkitAddr(m, name)
+}
+
+// errNoMachines is the answer to a machine name other than the default on
+// an OS without machines.
+func errNoMachines(name string) error {
+	return fmt.Errorf("no machine %q: on Linux, sax runs containers on this host (machine %s, the sax-engine service); machines are VMs on macOS",
+		name, machine.DefaultName)
 }
 
 // buildkitAddr is the BuildKit socket of the running machine name.

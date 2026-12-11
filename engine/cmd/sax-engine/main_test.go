@@ -6,7 +6,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/user"
 	"path/filepath"
+	"strconv"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -30,7 +33,7 @@ func TestListenUnix(t *testing.T) {
 	}
 	defer os.RemoveAll(dir)
 	p := filepath.Join(dir, "sub", "engine.sock")
-	ln, err := listenUnix(p)
+	ln, err := listenUnix(p, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,9 +45,38 @@ func TestListenUnix(t *testing.T) {
 	if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := listenUnix(p); err == nil {
+	if _, err := listenUnix(p, ""); err == nil {
 		t.Fatal("regular file at socket path was replaced")
 	}
+}
+
+// --group gives the socket to a group whose members may use the engine; a
+// group that doesn't exist leaves it to the owner.
+func TestListenUnixGroup(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "saxeng")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	g, err := user.LookupGroupId(strconv.Itoa(os.Getgid()))
+	if err != nil {
+		t.Skip(err)
+	}
+	p := filepath.Join(dir, "engine.sock")
+	ln, err := listenUnix(p, g.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, _ := os.Stat(p)
+	if gid := fi.Sys().(*syscall.Stat_t).Gid; int(gid) != os.Getgid() {
+		t.Fatalf("socket gid %d, want %d", gid, os.Getgid())
+	}
+	ln.Close()
+	ln, err = listenUnix(p, "sax-no-such-group")
+	if err != nil {
+		t.Fatalf("missing group: %v", err)
+	}
+	ln.Close()
 }
 
 func TestHostResolvConf(t *testing.T) {

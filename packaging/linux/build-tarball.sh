@@ -1,0 +1,49 @@
+#!/bin/sh
+# Builds sax-<version>-linux-<arch>.tar.gz: sax, sax-build, the engine,
+# BuildKit and the CNI plugins it needs, the systemd units and install.sh.
+#   packaging/linux/build-tarball.sh [amd64|arm64] [outdir]
+set -eu
+
+arch=${1:-amd64}
+out=${2:-dist}
+root=$(cd "$(dirname "$0")/../.." && pwd)
+cni_version=1.10.0
+buildkit_version=0.35.1
+case $arch in
+amd64) buildkit_sha=b248c2b91698aafef11818fe8b681dc5e341581f7d5676709ff45ca1f29b0408 ;;
+arm64) buildkit_sha=46c7d1799250bd8b31266ed718715ab9d3464bad0455d5bfbe48e2eeb92ca965 ;;
+*) echo "build-tarball.sh: unsupported arch $arch" >&2; exit 2 ;;
+esac
+
+version=$(git -C "$root" describe --tags --always --dirty)
+commit=$(git -C "$root" rev-parse --short HEAD)
+date=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+name=sax-$version-linux-$arch
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+stage=$work/$name
+mkdir -p "$stage/bin" "$stage/libexec/cni" "$out"
+
+export GOOS=linux GOARCH=$arch CGO_ENABLED=0
+ldflags="-s -w -X main.version=$version -X main.commit=$commit -X main.date=$date"
+(cd "$root" && go build -trimpath -ldflags "$ldflags" -o "$stage/bin/sax" .)
+(cd "$root/engine" && go build -trimpath -ldflags "-s -w" -o "$stage/bin/sax-build" ./cmd/sax-build)
+(cd "$root/engine" && go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$stage/libexec/sax-engine" ./cmd/sax-engine)
+
+bk=buildkit-v$buildkit_version.linux-$arch.tar.gz
+curl -fsSLo "$work/$bk" "https://github.com/moby/buildkit/releases/download/v$buildkit_version/$bk"
+echo "$buildkit_sha  $work/$bk" | sha256sum -c - >/dev/null
+tar -xzf "$work/$bk" -C "$work" bin/buildkitd
+mv "$work/bin/buildkitd" "$stage/libexec/"
+
+cni=cni-plugins-linux-$arch-v$cni_version.tgz
+base=https://github.com/containernetworking/plugins/releases/download/v$cni_version
+curl -fsSLo "$work/$cni" "$base/$cni"
+curl -fsSLo "$work/$cni.sha256" "$base/$cni.sha256"
+(cd "$work" && sha256sum -c "$cni.sha256" >/dev/null)
+tar -xzf "$work/$cni" -C "$stage/libexec/cni" ./bridge ./host-local ./loopback ./firewall
+
+here=$root/packaging/linux
+cp "$here/install.sh" "$here/sax-engine.service" "$here/sax-buildkitd.service" "$here/README.md" "$stage/"
+tar -czf "$out/$name.tar.gz" -C "$work" "$name"
+echo "$out/$name.tar.gz"

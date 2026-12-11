@@ -16,7 +16,9 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"os/user"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -42,6 +44,7 @@ type options struct {
 	listen, containerd, namespace, root string
 	cniBin, bridge, runDir              string
 	buildkit                            string // buildkitd address; "" for no builder
+	group                               string // the socket's group; "" keeps root's
 }
 
 func main() {
@@ -53,6 +56,7 @@ func main() {
 	flag.StringVar(&o.runDir, "run", "/run/sax", "runtime state directory (network namespaces, IP leases): tmpfs")
 	flag.StringVar(&o.cniBin, "cni-bin", "/opt/cni/bin", "CNI plugin directory")
 	flag.StringVar(&o.bridge, "bridge", "sax0", "interface name of the default bridge network")
+	flag.StringVar(&o.group, "group", "", "group that may use the socket, as dockerd's docker group (sax); empty: the owner's")
 	flag.StringVar(&o.buildkit, "buildkit", "", "buildkitd address (unix:///run/buildkit/buildkitd.sock) behind docker build; empty: none")
 	flag.Parse()
 	if err := run(o); err != nil {
@@ -95,7 +99,7 @@ func run(o options) error {
 		return err
 	}
 	mgr := containers.NewManager(context.Background(), containers.Deps{Store: store, Runtime: b.Runtime(), Networks: nets, Ports: ports.New(), Volumes: vols, Events: bus, Cgroups: cgroupsOf()})
-	ln, err := listenUnix(o.listen)
+	ln, err := listenUnix(o.listen, o.group)
 	if err != nil {
 		return err
 	}
@@ -143,8 +147,10 @@ func newHTTPServer(h closer) *http.Server {
 	return srv
 }
 
-// listenUnix replaces a stale socket and restricts it to its owner group.
-func listenUnix(path string) (net.Listener, error) {
+// listenUnix replaces a stale socket and restricts it to its owner and
+// group: the given one (members may use the engine), else the owner's. A
+// group that doesn't exist is logged and skipped, as dockerd does.
+func listenUnix(path, group string) (net.Listener, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, fmt.Errorf("create socket dir: %w", err)
 	}
@@ -163,6 +169,22 @@ func listenUnix(path string) (net.Listener, error) {
 	if err := os.Chmod(path, 0o660); err != nil {
 		ln.Close()
 		return nil, fmt.Errorf("chmod socket: %w", err)
+	}
+	if group == "" {
+		return ln, nil
+	}
+	g, err := user.LookupGroup(group)
+	if err != nil {
+		log.Printf("socket group %q: %v; only the owner can use %s", group, err, path)
+		return ln, nil
+	}
+	gid, err := strconv.Atoi(g.Gid)
+	if err == nil {
+		err = os.Chown(path, -1, gid)
+	}
+	if err != nil {
+		ln.Close()
+		return nil, fmt.Errorf("socket group %s: %w", group, err)
 	}
 	return ln, nil
 }
