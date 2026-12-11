@@ -332,7 +332,7 @@ func registerSend(s *Server) {
 	s.RegisterTool(
 		ToolDef{
 			Name:        "sax_send",
-			Description: "Send text or keystrokes to a session's active pane. Use \\n for Enter. Useful for running commands in a terminal session.",
+			Description: "Send text or keystrokes to a session's active pane, as typed on a keyboard. \\n (or a newline) is Enter; also \\t, \\e (Escape), \\xNN for any byte (\\x03 Ctrl-C, \\x15 Ctrl-U) and \\\\ for a backslash. Useful for running commands in a terminal session, also one that runs ssh or a nested sax.",
 			InputSchema: InputSchema{
 				Type: "object",
 				Properties: map[string]interface{}{
@@ -342,7 +342,7 @@ func registerSend(s *Server) {
 					},
 					"text": map[string]interface{}{
 						"type":        "string",
-						"description": "Text to send (use \\n for Enter)",
+						"description": "Text to send (\\n is Enter; \\t, \\e, \\xNN, \\\\ also work)",
 					},
 				},
 				Required: []string{"name", "text"},
@@ -355,8 +355,7 @@ func registerSend(s *Server) {
 				return errorResult("name and text are required")
 			}
 
-			// Interpret \n as actual newlines
-			text = strings.ReplaceAll(text, `\n`, "\n")
+			text = decodeKeys(text)
 
 			sent, err := ipc.Send(name, text)
 			if err != nil {
