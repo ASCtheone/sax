@@ -59,4 +59,30 @@ func TestNamespaceModes(t *testing.T) {
 	if got := rt.pidNS[joiner]; got != want {
 		t.Fatalf("pid ns = %q, want %q", got, want)
 	}
+	// the target dies while the joiner starts: the joiner must not run
+	if err := m.StopContainer(ctx, joiner, api.StopOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	m.pinPID = func(int) (func() bool, func(), error) {
+		return func() bool { return false }, func() { released = true }, nil
+	}
+	if err := m.StartContainer(ctx, joiner); errs.Status(err) != 409 {
+		t.Fatalf("target died mid-start = %v", err)
+	}
+	if m.isRunning(joiner) || !released {
+		t.Fatalf("running=%v released=%v", m.isRunning(joiner), released)
+	}
+}
+
+func TestBootOrderJoinersLast(t *testing.T) {
+	m, _ := newTestManager(t, newFakeRuntime())
+	tgt := create(t, m, "tgt", container.Config{}, container.HostConfig{})
+	pj := create(t, m, "pj", container.Config{}, container.HostConfig{PidMode: "container:tgt"})
+	nj := create(t, m, "nj", container.Config{}, container.HostConfig{NetworkMode: "container:tgt"})
+	other := create(t, m, "other", container.Config{}, container.HostConfig{})
+	got := m.bootOrder([]string{pj, nj, tgt, other})
+	if got[0] != tgt || got[1] != other || got[2] != pj || got[3] != nj {
+		t.Fatalf("order = %v", got)
+	}
 }

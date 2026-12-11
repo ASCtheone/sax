@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/distribution/reference"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 
@@ -23,12 +22,19 @@ var psFilterKeys = map[string]bool{
 // filter is docker ps --filter.
 type filter struct {
 	f             map[string][]string
-	before, since time.Time // zero: no bound
+	before, since time.Time       // zero: no bound
+	ancestors     map[string]bool // image IDs the ancestor values name
 }
 
-// newFilter validates f; before and since name containers, found by get.
-func newFilter(f map[string][]string, get func(string) (Record, error)) (filter, error) {
-	out := filter{f: f}
+// newFilter validates f; before and since name containers, found by get,
+// and ancestor values local images, found by image (their IDs).
+func newFilter(f map[string][]string, get func(string) (Record, error), image func(string) (string, error)) (filter, error) {
+	out := filter{f: f, ancestors: map[string]bool{}}
+	for _, ref := range f["ancestor"] {
+		if id, err := image(ref); err == nil { // dockerd: an unknown image matches nothing
+			out.ancestors[id] = true
+		}
+	}
 	for k := range f {
 		if !psFilterKeys[k] {
 			return filter{}, errs.Invalid("invalid filter '" + k + "'")
@@ -103,32 +109,13 @@ func (fl filter) ok(r Record) bool {
 		}) &&
 		anyMatch(fl.f["health"], func(v string) bool { return string(healthStatus(r)) == v }) &&
 		allMatch(fl.f["label"], func(v string) bool { return hasLabel(r.Config.Labels, v) }) &&
-		anyMatch(fl.f["ancestor"], func(v string) bool { return isAncestor(r, v) }) &&
+		(len(fl.f["ancestor"]) == 0 || fl.ancestors[r.ImageID]) &&
 		anyMatch(fl.f["volume"], func(v string) bool { return usesVolume(r, v) }) &&
 		anyMatch(fl.f["network"], func(v string) bool { return onNetwork(r, v) }) &&
 		anyMatch(fl.f["publish"], func(v string) bool { return publishes(r, v) }) &&
 		anyMatch(fl.f["expose"], func(v string) bool { return exposes(r, v) }) &&
 		anyMatch(fl.f["isolation"], func(v string) bool { return v == "default" || v == "" }) &&
 		anyMatch(fl.f["is-task"], func(v string) bool { b, _ := strconv.ParseBool(v); return !b })
-}
-
-// isAncestor: the container runs the image named or ID-prefixed by v.
-func isAncestor(r Record, v string) bool {
-	if hex := strings.TrimPrefix(v, "sha256:"); hex != "" && strings.HasPrefix(strings.TrimPrefix(r.ImageID, "sha256:"), hex) {
-		return true
-	}
-	named, err := reference.ParseNormalizedNamed(v)
-	if err != nil {
-		return false
-	}
-	want := reference.TagNameOnly(named).String()
-	if want == r.ImageName {
-		return true
-	}
-	if cfg, err := reference.ParseNormalizedNamed(r.Config.Image); err == nil {
-		return reference.TagNameOnly(cfg).String() == want
-	}
-	return false
 }
 
 // usesVolume: dockerd matches a mount's name or its destination.
@@ -154,14 +141,23 @@ func onNetwork(r Record, v string) bool {
 	return false
 }
 
-// publishes: a published host port (or range) with its protocol.
+// publishes: like dockerd, a published container port (or range) with
+// its protocol, from -p (running or not) or a live -P mapping.
 func publishes(r Record, v string) bool {
 	pr, err := network.ParsePortRange(v)
 	if err != nil {
 		return false
 	}
+	in := func(proto string, num uint16) bool {
+		return proto == string(pr.Proto()) && num >= pr.Start() && num <= pr.End()
+	}
+	for p := range r.HostConfig.PortBindings {
+		if in(string(p.Proto()), p.Num()) {
+			return true
+		}
+	}
 	for _, m := range r.Ports {
-		if string(pr.Proto()) == m.Proto && m.HostPort >= pr.Start() && m.HostPort <= pr.End() {
+		if in(m.Proto, m.ContainerPort) {
 			return true
 		}
 	}

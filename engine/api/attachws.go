@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 
@@ -58,6 +59,13 @@ func (a *wsAttach) open(bool) (Streams, error) {
 	}}
 	go func() {
 		defer close(a.served)
+		// x/net panics if the connection cannot be hijacked; outside the
+		// request goroutine nothing else would recover that
+		defer func() {
+			if p := recover(); p != nil {
+				log.Printf("attach websocket: %v", p)
+			}
+		}()
 		srv.ServeHTTP(a.w, a.r)
 	}()
 	select {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/mount"
+	"github.com/moby/moby/api/types/network"
 
 	"github.com/asc/sax/engine/api"
 	"github.com/asc/sax/engine/errs"
@@ -23,7 +24,8 @@ func TestPsFilters(t *testing.T) {
 	m.now = func() time.Time { clock = clock.Add(time.Second); return clock }
 	create(t, m, "a", container.Config{Image: "web"}, container.HostConfig{})
 	create(t, m, "b", container.Config{Image: "db"}, container.HostConfig{
-		Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: "data", Target: "/data"}}})
+		Mounts:       []mount.Mount{{Type: mount.TypeVolume, Source: "data", Target: "/data"}},
+		PortBindings: network.PortMap{network.MustParsePort("90/tcp"): {{HostPort: "9000"}}}})
 	c := create(t, m, "c", container.Config{Image: "alpine"}, container.HostConfig{})
 	if _, err := s.Update(c, func(r Record) Record {
 		r.Ports = []ports.Mapping{{Proto: "tcp", HostPort: 8080, ContainerPort: 80}}
@@ -36,15 +38,19 @@ func TestPsFilters(t *testing.T) {
 		want string
 	}{
 		{map[string][]string{"ancestor": {"web"}}, "a"},
-		{map[string][]string{"ancestor": {"docker.io/library/db:latest"}}, "b"},
+		{map[string][]string{"ancestor": {"db"}}, "b"},
+		{map[string][]string{"ancestor": {"web", "db"}}, "a,b"},
+		{map[string][]string{"ancestor": {"missing"}}, ""},
 		{map[string][]string{"volume": {"data"}}, "b"},
 		{map[string][]string{"volume": {"/data"}}, "b"},
 		{map[string][]string{"network": {"bridge"}}, "a,b,c"},
 		{map[string][]string{"before": {"c"}}, "a,b"},
 		{map[string][]string{"since": {"a"}}, "b,c"},
-		{map[string][]string{"publish": {"8080"}}, "c"},
-		{map[string][]string{"publish": {"8000-8100/tcp"}}, "c"},
-		{map[string][]string{"publish": {"8080/udp"}}, ""},
+		{map[string][]string{"publish": {"80"}}, "c"},
+		{map[string][]string{"publish": {"8080"}}, ""}, // the container port counts, as in dockerd
+		{map[string][]string{"publish": {"1-85/tcp"}}, "c"},
+		{map[string][]string{"publish": {"80/udp"}}, ""},
+		{map[string][]string{"publish": {"90"}}, "b"}, // -p on a stopped container
 		{map[string][]string{"expose": {"443"}}, "a"},
 		{map[string][]string{"is-task": {"true"}}, ""},
 		{map[string][]string{"is-task": {"false"}, "isolation": {"default"}}, "a,b,c"},

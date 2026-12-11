@@ -22,7 +22,7 @@ import (
 
 var (
 	procMu  sync.Mutex
-	tracked = map[int]bool{}
+	tracked = map[int]*exec.Cmd{}
 )
 
 // reapInterval backs up SIGCHLD, which coalesces.
@@ -36,7 +36,7 @@ func startTracked(cmd *exec.Cmd, start func() error) error {
 	if err := start(); err != nil {
 		return err
 	}
-	tracked[cmd.Process.Pid] = true
+	tracked[cmd.Process.Pid] = cmd
 	return nil
 }
 
@@ -45,8 +45,11 @@ func untrack(cmd *exec.Cmd) {
 		return
 	}
 	procMu.Lock()
-	delete(tracked, cmd.Process.Pid)
-	procMu.Unlock()
+	defer procMu.Unlock()
+	// Wait freed the pid: a newer child may hold it already
+	if tracked[cmd.Process.Pid] == cmd {
+		delete(tracked, cmd.Process.Pid)
+	}
 }
 
 // serveReaper reaps orphaned zombies on SIGCHLD and every reapInterval.
@@ -68,7 +71,7 @@ func reapOrphans() {
 	procMu.Lock()
 	defer procMu.Unlock()
 	for _, pid := range zombieChildren("/proc", os.Getpid()) {
-		if tracked[pid] {
+		if tracked[pid] != nil {
 			continue
 		}
 		var ws unix.WaitStatus

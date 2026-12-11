@@ -244,6 +244,23 @@ jobs:
           docker rmi sax/dbuild:ci sax/stdin:ci
           # the archive sax wrote loads into real dockerd too
           DOCKER_HOST= docker load -i /tmp/alpine.tar | grep -q 'Loaded image: alpine:3.22'
+      - name: testcontainers-go against sax-engine
+        working-directory: engine/compat/testcontainers
+        env:
+          DOCKER_HOST: unix:///tmp/sax/engine.sock
+        run: go test -count=1 -v -timeout 10m .
+      - name: devcontainers CLI against sax-engine
+        env:
+          DOCKER_HOST: unix:///tmp/sax/engine.sock
+          DEVC_CLI: "@devcontainers/cli@0.92.0"
+        run: |
+          w=$(mktemp -d)
+          mkdir -p $w/.devcontainer && echo hi > $w/marker
+          printf '{"image":"alpine:3.22","containerEnv":{"FROM_DEVC":"yes"},"postCreateCommand":"touch /tmp/post-created"}' > $w/.devcontainer/devcontainer.json
+          npx -y $DEVC_CLI up --workspace-folder $w | tail -1 | grep -q '"outcome":"success"'
+          out=$(npx -y $DEVC_CLI exec --workspace-folder $w sh -c 'cat marker; echo $FROM_DEVC; ls /tmp/post-created')
+          echo "$out"
+          test "$(echo $out)" = "hi yes /tmp/post-created"
       - name: Engine log
         if: always()
         run: cat /tmp/sax-engine.log /tmp/buildkitd.log || true

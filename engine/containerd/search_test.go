@@ -24,10 +24,38 @@ func TestSearchEndpoint(t *testing.T) {
 		{"myhost:5000/app", "https://myhost:5000/v1/", "app"},
 	}
 	for _, tt := range tests {
-		e, r := searchEndpoint(tt.term)
-		if e != tt.endpoint || r != tt.remote {
+		e, r, err := searchEndpoint(tt.term)
+		if err != nil || e != tt.endpoint || r != tt.remote {
 			t.Errorf("searchEndpoint(%q) = %q %q, want %q %q", tt.term, e, r, tt.endpoint, tt.remote)
 		}
+	}
+}
+
+func TestSearchEndpointRejectsUserinfo(t *testing.T) {
+	for _, term := range []string{"a@evil.com/x", "user:pw@reg.example.com/x"} {
+		if _, _, err := searchEndpoint(term); errs.Status(err) != 400 {
+			t.Errorf("%q: %v", term, err)
+		}
+	}
+}
+
+func TestIsLoopbackEndpoint(t *testing.T) {
+	for ep, want := range map[string]bool{
+		"https://localhost:5000/v1/": true, "https://127.0.0.1:5000/v1/": true, "https://[::1]:5000/v1/": true,
+		"https://reg.example.com/v1/": false, "http://localhost/v1/": false,
+	} {
+		if got := isLoopbackEndpoint(ep); got != want {
+			t.Errorf("%s = %v", ep, got)
+		}
+	}
+}
+
+func TestNoDowngrade(t *testing.T) {
+	from, _ := http.NewRequest(http.MethodGet, "https://reg.example.com/v1/search", http.NoBody)
+	same, _ := http.NewRequest(http.MethodGet, "https://reg.example.com/v1/x", http.NoBody)
+	down, _ := http.NewRequest(http.MethodGet, "http://reg.example.com/v1/x", http.NoBody)
+	if noDowngrade(same, []*http.Request{from}) != nil || noDowngrade(down, []*http.Request{from}) == nil {
+		t.Fatal("redirect policy")
 	}
 }
 
@@ -49,6 +77,9 @@ func TestSearchFilters(t *testing.T) {
 		{map[string][]string{"stars": {"x"}}, "", "invalid filter 'stars=x'"},
 		{map[string][]string{"is-official": {"maybe"}}, "", "invalid filter 'is-official=maybe'"},
 		{map[string][]string{"nope": {"1"}}, "", "invalid filter 'nope'"},
+		{map[string][]string{"is-official": {"1"}}, "alpine", ""},
+		{map[string][]string{"is-official": {"t"}}, "", "invalid filter 'is-official=t'"},
+		{map[string][]string{"is-official": {"true", "false"}}, "", "invalid filter 'is-official': conflicting values"},
 	}
 	for _, tt := range tests {
 		f, err := parseSearchFilters(tt.filters)

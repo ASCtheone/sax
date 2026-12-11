@@ -56,3 +56,15 @@ func TestAttachWebsocketErrors(t *testing.T) {
 		t.Fatalf("plain GET = %d %s", rec.Code, rec.Body)
 	}
 }
+
+func TestWSAttachNoHijackDoesNotCrash(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/containers/x/attach/ws", http.NoBody)
+	for k, v := range map[string]string{"Upgrade": "websocket", "Connection": "Upgrade", "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==", "Sec-WebSocket-Version": "13", "Origin": "http://x"} {
+		r.Header.Set(k, v)
+	}
+	a := newWSAttach(httptest.NewRecorder(), r) // a recorder cannot be hijacked
+	if _, err := a.open(false); err != errHandshake {
+		t.Fatalf("open = %v", err)
+	}
+	a.close()
+}
