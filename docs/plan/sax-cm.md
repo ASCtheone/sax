@@ -459,6 +459,19 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - Checked on the machine: the gateway route and a Node app reaching a compose service by name in a `.sax.lan` project, `up -d --net` serving `http://web.<project>.localhost:7480`, and `down` leaving no router, view or marker behind.
 - Limit, as for every vnet app on macOS: the shim can't load into SIP-protected binaries (`/usr/bin/curl`), so those can't resolve router names.
 
+**5.1 (2026-12-11): the engine runs natively on Linux.**
+- **The default machine is the host.** On Linux, `sax cmm`, `sax cm build` and `sax cm context` use the engine on this host (`/run/sax/engine.sock`, its BuildKit at `/run/sax/buildkit/buildkitd.sock`; `SAX_ENGINE_SOCK`, `SAX_BUILDKIT_SOCK`).
+  - Errors say how to start the service or join the `sax` group. `sax cm machine status` reports the engine; VM-only commands and other machine names explain that Linux has no machines.
+- **Services.** `sax-engine.service` and `sax-buildkitd.service` run on the system containerd, which they start but never restart (Docker may share it). The socket belongs to the `sax` group (`sax-engine --group`), like dockerd's `docker` group. Docker can stay installed: sax has its own namespace, bridge, networks and sockets.
+- **Packages** (`packaging/linux`):
+  - a tarball with `install.sh` (into `/usr/local`; `--uninstall [--purge]`), holding sax, sax-build, the engine, BuildKit 0.35.1 and the CNI plugins, downloads checked against pinned checksums;
+  - deb and rpm packages from the same files (nfpm, into `/usr`), whose scripts make the group and enable the services; removal keeps `/var/lib/sax`.
+- **The suite on three distributions, with no VM.** The Docker CLI checks moved to `engine/compat/cli-suite.sh`, which CI's Engine workflow runs. `packaging/linux/test-distro.sh` boots a distribution with systemd in a privileged container, installs sax with its package manager or `install.sh`, starts a registry, and runs the suite with pinned docker CLI 29.10.2, compose 5.8.1 and buildx 0.39.1.
+  - Passed: Ubuntu 24.04 (containerd 2.2.1; tarball and deb), Fedora 43 (2.2.10; tarball and rpm), Arch (2.4.3; tarball). The Linux workflow runs these on every change.
+  - The suite's negative checks (`! cmd`) now fail it: bash's `set -e` skips them, so they had never been enforced. One was stale (`-p` refused, from before 1.4b) and is gone.
+  - testcontainers and devcontainers still run only on CI's Ubuntu runner.
+- Still to do: a release workflow step that publishes the tarball and packages, and an Arch package (PKGBUILD).
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |

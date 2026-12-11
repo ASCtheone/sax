@@ -170,11 +170,7 @@ func upAttached(ctx context.Context, r *cmm.Runner, o cmm.UpOptions, services []
 // as sax cm build does; the image lands in the engine's store.
 func cmmBuilder(machineName string) cmm.Builder {
 	return func(ctx context.Context, argv []string) error {
-		m, err := machine.NewManager()
-		if err != nil {
-			return err
-		}
-		addr, err := buildkitAddr(m, machineName)
+		addr, err := machineBuildkit(machineName)
 		if err != nil {
 			return err
 		}

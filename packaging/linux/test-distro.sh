@@ -1,0 +1,112 @@
+#!/bin/sh
+# Runs the Docker CLI compatibility suite (engine/compat/cli-suite.sh) on a
+# Linux distribution, with no VM: the distribution boots with systemd in a
+# privileged container, sax is installed on the distribution's own
+# containerd, and the suite runs against it. PACKAGE is the tarball
+# (installed with install.sh), a .deb or an .rpm (the package manager).
+#   packaging/linux/test-distro.sh ubuntu|fedora|arch PACKAGE
+# Needs docker (the host's engine runs the test container). KEEP=1 keeps
+# the container afterwards (sax-distro-<name>).
+set -eu
+
+distro=${1:?usage: test-distro.sh ubuntu|fedora|arch PACKAGE}
+pkg=${2:?usage: test-distro.sh ubuntu|fedora|arch PACKAGE}
+root=$(cd "$(dirname "$0")/../.." && pwd)
+name=sax-distro-$distro
+image=sax-distro-test:$distro
+
+# The suite's client tools and registry, the same on every distribution.
+docker_version=29.10.2
+docker_sha=6813af07af22b513006ef8c5a06ce9de8e19342274fdd300999ebd11ef5501d9
+compose_version=5.8.1
+compose_sha=cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359
+buildx_version=0.39.1
+buildx_sha=903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4
+registry_version=3.1.4
+registry_sha=e8bca42afb26203cab3c82dff2fafdc043d8d7e58e01171fa1726162a4f7d24e
+
+case $distro in
+ubuntu)
+	base=ubuntu:24.04
+	pkgs='apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv dbus containerd iptables curl ca-certificates && apt-get clean'
+	;;
+fedora)
+	base=fedora:43
+	pkgs='dnf -y install systemd containerd iptables-nft curl tar gzip shadow-utils procps-ng && dnf clean all'
+	;;
+arch)
+	base=archlinux:latest
+	pkgs='pacman -Syu --noconfirm --needed containerd iptables-nft curl tar gzip && pacman -Scc --noconfirm'
+	;;
+*) echo "test-distro.sh: unknown distribution $distro (ubuntu, fedora, arch)" >&2; exit 2 ;;
+esac
+
+ctx=$(mktemp -d)
+trap 'rm -rf "$ctx"' EXIT
+cat >"$ctx/Dockerfile" <<EOF
+FROM $base
+RUN $pkgs
+RUN set -e; cd /tmp; \
+  curl -fsSL --retry 5 --retry-all-errors -o d.tgz https://download.docker.com/linux/static/stable/x86_64/docker-$docker_version.tgz; \
+  echo "$docker_sha  d.tgz" | sha256sum -c -; tar -xzf d.tgz docker/docker; mv docker/docker /usr/local/bin/; \
+  mkdir -p /usr/local/lib/docker/cli-plugins; cd /usr/local/lib/docker/cli-plugins; \
+  curl -fsSL --retry 5 --retry-all-errors -o docker-compose https://github.com/docker/compose/releases/download/v$compose_version/docker-compose-linux-x86_64; \
+  echo "$compose_sha  docker-compose" | sha256sum -c -; \
+  curl -fsSL --retry 5 --retry-all-errors -o docker-buildx https://github.com/docker/buildx/releases/download/v$buildx_version/buildx-v$buildx_version.linux-amd64; \
+  echo "$buildx_sha  docker-buildx" | sha256sum -c -; chmod +x docker-compose docker-buildx; \
+  cd /tmp; curl -fsSL --retry 5 --retry-all-errors -o r.tgz https://github.com/distribution/distribution/releases/download/v$registry_version/registry_${registry_version}_linux_amd64.tar.gz; \
+  echo "$registry_sha  r.tgz" | sha256sum -c -; tar -xzf r.tgz registry; mv registry /usr/local/bin/; rm -rf /tmp/*
+STOPSIGNAL SIGRTMIN+3
+CMD ["/usr/lib/systemd/systemd"]
+EOF
+docker build -q -t "$image" "$ctx" >/dev/null
+
+docker rm -f -v "$name" >/dev/null 2>&1 || true
+# containerd and BuildKit need a real filesystem (overlay on overlay fails):
+# their state goes in anonymous volumes, removed with the container
+docker run -d --name "$name" --privileged --cgroupns=private \
+	--tmpfs /run --tmpfs /tmp \
+	--mount type=volume,dst=/var/lib/containerd --mount type=volume,dst=/var/lib/sax \
+	"$image" >/dev/null
+cleanup() {
+	rm -rf "$ctx"
+	if [ "${KEEP:-}" = 1 ]; then
+		echo "kept $name (docker exec -it $name bash)"
+	else
+		docker rm -f -v "$name" >/dev/null 2>&1 || true
+	fi
+}
+trap cleanup EXIT
+
+inside() { docker exec "$name" sh -c "$*"; }
+i=0
+until inside 'systemctl is-system-running 2>/dev/null | grep -Eq "running|degraded"' || [ $i -ge 60 ]; do
+	sleep 1
+	i=$((i + 1))
+done
+
+case $pkg in
+*.deb) installer='apt-get install -y /root/sax.deb' ;;
+*.rpm) installer='dnf install -y /root/sax.rpm' ;;
+*.tar.gz) installer='mkdir -p /opt/sax && tar -xzf /root/sax.tar.gz -C /opt/sax --strip-components=1 && /opt/sax/install.sh' ;;
+*) echo "test-distro.sh: $pkg is not a .tar.gz, .deb or .rpm" >&2; exit 2 ;;
+esac
+dest=/root/sax.${pkg##*.}
+[ "${pkg%.tar.gz}" = "$pkg" ] || dest=/root/sax.tar.gz
+docker cp "$pkg" "$name:$dest" # docker cp can't write into a tmpfs
+docker cp "$root/engine/compat/cli-suite.sh" "$name:/usr/local/bin/cli-suite.sh"
+inside "$installer"
+inside 'sax cm machine status'
+# a user in the sax group, not root, reaches the engine and BuildKit
+inside 'useradd -m -G sax saxuser && su saxuser -c "sax cm machine status && DOCKER_HOST=unix:///run/sax/engine.sock docker version --format {{.Server.Version}} && ls -l /run/sax/buildkit/buildkitd.sock"' ||
+	{ echo "== $distro: a sax group member can't use the engine"; inside 'ls -la /run/sax /run/sax/buildkit'; exit 1; }
+inside 'mkdir -p /var/lib/registry && printf "version: 0.1\nstorage:\n  filesystem:\n    rootdirectory: /var/lib/registry\nhttp:\n  addr: 127.0.0.1:5000\n" > /etc/registry.yml && systemd-run --unit sax-test-registry /usr/local/bin/registry serve /etc/registry.yml >/dev/null'
+
+echo "== $distro ($(basename "$pkg")): $(inside '. /etc/os-release; echo $PRETTY_NAME'), containerd $(inside 'containerd --version | cut -d" " -f3')"
+if inside 'DOCKER_HOST=unix:///run/sax/engine.sock BUILDKIT_ADDR=unix:///run/sax/buildkit/buildkitd.sock SAX_BUILD=$(command -v sax-build) bash -x /usr/local/bin/cli-suite.sh > /tmp/suite.log 2>&1'; then
+	echo "== $distro: suite passed"
+else
+	echo "== $distro: suite FAILED; last lines:"
+	inside 'tail -25 /tmp/suite.log; journalctl -u sax-engine -n 20 --no-pager'
+	exit 1
+fi
