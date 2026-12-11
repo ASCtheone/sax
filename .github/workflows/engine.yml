@@ -249,6 +249,17 @@ jobs:
         env:
           DOCKER_HOST: unix:///tmp/sax/engine.sock
         run: go test -count=1 -v -timeout 10m .
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: engine/compat/testcontainers-java/pom.xml
+      - name: testcontainers-java against sax-engine
+        working-directory: engine/compat/testcontainers-java
+        env:
+          DOCKER_HOST: unix:///tmp/sax/engine.sock
+        run: mvn -B -q test
       - name: devcontainers CLI against sax-engine
         env:
           DOCKER_HOST: unix:///tmp/sax/engine.sock
