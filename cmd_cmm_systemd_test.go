@@ -42,7 +42,7 @@ func TestCMMSystemd(t *testing.T) {
 		"Requires=sax-engine.service",
 		"After=sax-engine.service",
 		"Type=oneshot", "RemainAfterExit=yes",
-		`WorkingDirectory="` + dir + `"`,
+		"WorkingDirectory=" + dir + "\n", // a path setting: never quoted
 		` cmm -f "` + filepath.Join(dir, "compose.yaml") + `" -p shop up -d --remove-orphans`,
 		` cmm -f "` + filepath.Join(dir, "compose.yaml") + `" -p shop stop`,
 		"WantedBy=multi-user.target",
