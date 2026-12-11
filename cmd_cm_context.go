@@ -1,9 +1,11 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"text/tabwriter"
 
@@ -14,6 +16,9 @@ const cmContextUsage = `usage: sax cm context [name]    make the docker CLI use 
        sax cm context ls        docker contexts, the current one marked
        sax cm context rm [name] remove machine name's context
        sax cm context default   switch the docker CLI back to its default context
+       sax cm context link [name] [--force]
+                                link /var/run/docker.sock to the machine (sudo), for
+                                tools that ignore contexts; --force replaces another link
 
 The context is "sax" for the default machine, "sax-<name>" for others. It is
 written to the docker CLI's config ($DOCKER_CONFIG or ~/.docker), keeping
@@ -44,6 +49,8 @@ func runCMContext(machinesRoot, cfgDir string, args []string, out io.Writer) int
 	case "rm", "remove":
 		name, _ := splitMachineName(rest)
 		return cmContextFail(machine.RemoveDockerContext(cfgDir, machine.ContextName(name)))
+	case "link":
+		return cmContextLink(machinesRoot, rest, out, sudoLink)
 	case "default":
 		if err := machine.UseDockerContext(cfgDir, ""); err != nil {
 			return cmContextFail(err)
@@ -77,6 +84,54 @@ func cmContextUse(machinesRoot, cfgDir, name string, out io.Writer) int {
 	fmt.Fprintf(out, "docker now uses context %s (%s)\n", ctx.Name, ctx.Host)
 	if h := os.Getenv("DOCKER_HOST"); h != "" {
 		fmt.Fprintf(out, "note: DOCKER_HOST=%s is set and overrides the context\n", h)
+	}
+	return 0
+}
+
+// systemDockerSock is where tools look when they ignore DOCKER_HOST.
+var systemDockerSock = "/var/run/docker.sock"
+
+// sudoLink makes link point at target as root.
+func sudoLink(target, link string) error {
+	cmd := exec.Command("sudo", "ln", "-sfn", target, link)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return cmd.Run()
+}
+
+func cmContextLink(machinesRoot string, args []string, out io.Writer, link func(target, link string) error) int {
+	force := false
+	var rest []string
+	for _, a := range args {
+		if a == "--force" || a == "-f" {
+			force = true
+			continue
+		}
+		rest = append(rest, a)
+	}
+	name, extra := splitMachineName(rest)
+	if len(extra) > 0 {
+		fmt.Fprintln(os.Stderr, cmContextUsage)
+		return 2
+	}
+	if _, err := os.Stat(filepath.Join(machinesRoot, name)); err != nil {
+		return cmContextFail(fmt.Errorf("no machine %q (sax cm machine start %s)", name, name))
+	}
+	sock := filepath.Join(machinesRoot, name, "docker.sock")
+	cur, err := os.Readlink(systemDockerSock)
+	switch {
+	case err == nil && cur == sock:
+		fmt.Fprintf(out, "%s already points at %s\n", systemDockerSock, sock)
+		return 0
+	case err == nil && !force:
+		return cmContextFail(fmt.Errorf("%s points at %s; --force to replace it", systemDockerSock, cur))
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		if _, statErr := os.Lstat(systemDockerSock); statErr == nil {
+			return cmContextFail(fmt.Errorf("%s exists and is not a link (another engine?); left alone", systemDockerSock))
+		}
+	}
+	fmt.Fprintf(out, "linking %s -> %s (sudo)\n", systemDockerSock, sock)
+	if err := link(sock, systemDockerSock); err != nil {
+		return cmContextFail(fmt.Errorf("link %s: %w", systemDockerSock, err))
 	}
 	return 0
 }
