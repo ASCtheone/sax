@@ -448,6 +448,8 @@ func keyToBytes(msg tea.KeyMsg) []byte {
 		return []byte{7}
 	case tea.KeyCtrlH:
 		return []byte{8}
+	case tea.KeyCtrlJ: // line feed: sax_send, pasted text, Ctrl-J in a nested sax
+		return []byte{'\n'}
 	case tea.KeyCtrlK:
 		return []byte{11}
 	case tea.KeyCtrlL:
@@ -474,6 +476,16 @@ func keyToBytes(msg tea.KeyMsg) []byte {
 		return []byte{25}
 	case tea.KeyCtrlZ:
 		return []byte{26}
+	case tea.KeyCtrlQ:
+		return []byte{17}
+	case tea.KeyCtrlBackslash: // SIGQUIT
+		return []byte{28}
+	case tea.KeyCtrlCloseBracket: // telnet's escape
+		return []byte{29}
+	case tea.KeyCtrlCaret:
+		return []byte{30}
+	case tea.KeyCtrlUnderscore: // undo in readline and emacs
+		return []byte{31}
 	case tea.KeyRunes:
 		return []byte(string(msg.Runes))
 	}
