@@ -22,10 +22,18 @@ overrides:
     depends:
       - containerd | containerd.io
       - iptables
+      - uidmap # newuidmap/newgidmap, for rootless mode
+      - iproute2 # ip, for rootlesskit
+    recommends:
+      - slirp4netns # rootless networking that keeps containers off the host's loopback
   rpm:
     depends:
       - containerd
       - iptables
+      - shadow-utils # newuidmap/newgidmap, for rootless mode
+      - iproute
+    recommends:
+      - slirp4netns
 
 contents:
   - src: ${STAGE}/bin/sax
@@ -36,6 +44,14 @@ contents:
     dst: /usr/libexec/sax/sax-engine
   - src: ${STAGE}/libexec/buildkitd
     dst: /usr/libexec/sax/buildkitd
+  - src: ${STAGE}/libexec/rootlesskit
+    dst: /usr/libexec/sax/rootlesskit
+  - src: ${STAGE}/libexec/sax-rootless.sh
+    dst: /usr/libexec/sax/sax-rootless.sh
+  - src: ${PKGDIR}/sax-rootless.service
+    dst: /usr/lib/systemd/user/sax-rootless.service
+  - src: ${PKGDIR}/sax-rootlesskit.apparmor
+    dst: /usr/share/sax/apparmor/sax-rootlesskit
   - src: ${STAGE}/libexec/cni/
     dst: /usr/libexec/sax/cni/
   - src: ${PKGDIR}/sax-engine.service
