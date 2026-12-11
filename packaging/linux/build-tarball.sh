@@ -17,13 +17,16 @@ nfpm_version=2.49.1
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cni_version=1.10.0
 buildkit_version=0.35.1
+rootlesskit_version=3.4.0
 case $arch in
 amd64)
 	buildkit_sha=b248c2b91698aafef11818fe8b681dc5e341581f7d5676709ff45ca1f29b0408
-	cni_sha=ce8603d6a1bd448efba5bd6dc44f38dce349f821aa57e1bb354b52628ebf1853 ;;
+	cni_sha=ce8603d6a1bd448efba5bd6dc44f38dce349f821aa57e1bb354b52628ebf1853
+	rk_arch=x86_64 rk_sha=1a0a0f65c557f0a4af408e2843b9d6ffbef7a14b31b97e8a0d1c42a8339a736a ;;
 arm64)
 	buildkit_sha=46c7d1799250bd8b31266ed718715ab9d3464bad0455d5bfbe48e2eeb92ca965
-	cni_sha=4f25d7f136be368746185fba6557d799cf3e1890f7556d450744ea20d300d68c ;;
+	cni_sha=4f25d7f136be368746185fba6557d799cf3e1890f7556d450744ea20d300d68c
+	rk_arch=aarch64 rk_sha=024c5ec14d5f90d1db5afc0498c0bad6aa7fa66d5a5b02d30608f6b01e448e4a ;;
 *) echo "build-tarball.sh: unsupported arch $arch" >&2; exit 2 ;;
 esac
 
@@ -55,8 +58,18 @@ curl -fsSL --retry 5 --retry-all-errors -o "$work/$cni" "$base/$cni"
 echo "$cni_sha  $work/$cni" | sha256sum -c - >/dev/null
 tar -xzf "$work/$cni" -C "$stage/libexec/cni" ./bridge ./host-local ./loopback ./firewall
 
+# rootless mode (sax-rootless.sh): rootlesskit
+rk=rootlesskit-$rk_arch.tar.gz
+curl -fsSL --retry 5 --retry-all-errors -o "$work/$rk" \
+	"https://github.com/rootless-containers/rootlesskit/releases/download/v$rootlesskit_version/$rk"
+echo "$rk_sha  $work/$rk" | sha256sum -c - >/dev/null
+tar -xzf "$work/$rk" -C "$stage/libexec" rootlesskit
+
 here=$root/packaging/linux
-cp "$here/install.sh" "$here/sax-engine.service" "$here/sax-buildkitd.service" "$here/README.md" "$stage/"
+cp "$here/sax-rootless.sh" "$stage/libexec/"
+chmod 0755 "$stage/libexec/sax-rootless.sh"
+cp "$here/install.sh" "$here/sax-engine.service" "$here/sax-buildkitd.service" "$here/sax-rootless.service" \
+	"$here/sax-rootlesskit.apparmor" "$here/README.md" "$stage/"
 chmod 0755 "$stage/install.sh"
 tar -czf "$out/$name.tar.gz" -C "$work" "$name"
 echo "$out/$name.tar.gz"
@@ -77,7 +90,7 @@ pkg_version() {
 }
 pkgdir=$work/pkg
 mkdir -p "$pkgdir"
-for u in sax-engine.service sax-buildkitd.service; do
+for u in sax-engine.service sax-buildkitd.service sax-rootless.service sax-rootlesskit.apparmor; do
 	sed "s#@LIBEXEC@#/usr/libexec/sax#g" "$here/$u" >"$pkgdir/$u"
 done
 cp "$here/postinstall.sh" "$here/preremove.sh" "$here/postremove.sh" "$pkgdir/"

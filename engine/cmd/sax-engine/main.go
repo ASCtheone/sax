@@ -98,7 +98,11 @@ func run(o options) error {
 	if err != nil {
 		return err
 	}
-	mgr := containers.NewManager(context.Background(), containers.Deps{Store: store, Runtime: b.Runtime(), Networks: nets, Ports: ports.New(), Volumes: vols, Events: bus, Cgroups: cgroupsOf()})
+	proxy, err := portProxy()
+	if err != nil {
+		return err
+	}
+	mgr := containers.NewManager(context.Background(), containers.Deps{Store: store, Runtime: b.Runtime(), Networks: nets, Ports: proxy, Volumes: vols, Events: bus, Cgroups: cgroupsOf()})
 	ln, err := listenUnix(o.listen, o.group)
 	if err != nil {
 		return err
@@ -236,4 +240,28 @@ func cgroupsOf() *containers.Cgroups {
 	cg := containers.ProbeCgroups("/sys/fs/cgroup", "/proc/self/cgroup")
 	log.Printf("cgroups: memory=%t cpu=%t cpuset=%s pids=%t io=%t io.weight=%t", cg.Memory, cg.CPU, cg.Cpus, cg.Pids, cg.IO, cg.IOWeight)
 	return &cg
+}
+
+// portProxy listens for published ports. Under rootlesskit
+// (ROOTLESSKIT_STATE_DIR set), the listeners are in rootlesskit's network
+// namespace, so its port driver also exposes each one on the host.
+func portProxy() (*ports.Proxy, error) {
+	dir := os.Getenv("ROOTLESSKIT_STATE_DIR")
+	if dir == "" {
+		return ports.New(), nil
+	}
+	rk, err := ports.NewRootlesskit(filepath.Join(dir, "api.sock"))
+	if err != nil {
+		return nil, err
+	}
+	expose, err := rk.Exposes()
+	if err != nil {
+		return nil, err
+	}
+	if !expose {
+		log.Printf("rootless: rootlesskit's network driver forwards published ports (%s)", dir)
+		return ports.New(), nil
+	}
+	log.Printf("rootless: publishing ports through rootlesskit (%s)", dir)
+	return ports.NewWithExposer(net.Listen, rk), nil
 }

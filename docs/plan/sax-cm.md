@@ -472,6 +472,19 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - testcontainers and devcontainers still run only on CI's Ubuntu runner.
 - Still to do: a release workflow step that publishes the tarball and packages, and an Arch package (PKGBUILD).
 
+**5.2 (2026-12-11): rootless.**
+- **`sax-rootless.sh` and the `sax-rootless` user unit.** rootlesskit 3.4 (shipped, checksum pinned) makes the user, mount, PID, cgroup and network namespaces. Inside, as the namespace's root, the script starts the distribution's containerd (its own config and state in `~/.local/share/sax`), BuildKit and the engine. The Docker API is at `$XDG_RUNTIME_DIR/sax/engine.sock`. `--cgroupns` with `--evacuate-cgroup2` and the unit's `Delegate=yes` let the engine set container limits.
+- **Networking:** slirp4netns, else gvisor-tap-vsock (containers can then reach the host's loopback; the launcher says so). pasta only when asked for, since its forwarding ignores bind addresses.
+  - With the builtin port driver, the engine exposes each published port on the host through rootlesskit's API and withdraws it with the listener. With pasta's implicit driver, pasta forwards ports itself; the engine asks rootlesskit which driver it has.
+  - The distributions' pasta is also too old for rootlesskit's options; the packages recommend slirp4netns.
+- **Packaging:**
+  - Dependencies: `uidmap`/`shadow-utils` and `iproute2`.
+  - An AppArmor profile lets sax's rootlesskit create user namespaces. It is installed only where AppArmor restricts them, so AppArmor 3 hosts never see the `userns` rule.
+- **The suite, rootless, on three distributions.** `test-distro.sh ROOTLESS=1` creates a user, enables lingering and the user unit, and runs the registry inside rootlesskit's namespaces (where the engine's `localhost:5000` is). It then runs the whole Docker CLI suite as that user.
+  - Passes on Ubuntu 24.04 (deb), Fedora 43 (rpm) and Arch (tarball), in CI on every change.
+  - The CI runner lifts Ubuntu's `apparmor_restrict_unprivileged_userns`. The test images make `newuidmap` setuid, since its file capabilities don't survive the image layers.
+- **Limits:** containers get no AppArmor profile (the engine can't load one). Ports below 1024 need `ip_unprivileged_port_start`. Stopping the unit stops the containers, as with rootless Docker.
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |

@@ -1,0 +1,17 @@
+[Unit]
+Description=sax container engine without root (Docker API at unix://%t/sax/engine.sock)
+Documentation=https://github.com/ASCtheone/sax
+
+[Service]
+Type=simple
+ExecStart=@LIBEXEC@/sax-rootless.sh
+# the containers run in this unit's cgroup: delegated, so the engine can
+# set their limits; stopping the unit stops them, as with rootless Docker
+Delegate=yes
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=30
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=default.target

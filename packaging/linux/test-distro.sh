@@ -6,7 +6,11 @@
 # (installed with install.sh), a .deb or an .rpm (the package manager).
 #   packaging/linux/test-distro.sh ubuntu|fedora|arch PACKAGE
 # Needs docker (the host's engine runs the test container). KEEP=1 keeps
-# the container afterwards (sax-distro-<name>).
+# the container afterwards (sax-distro-<name>). ROOTLESS=1 runs the suite
+# as a user, on that user's rootless engine (sax-rootless.service); the
+# host must allow unprivileged user namespaces (on Ubuntu 24.04 and later:
+# sysctl kernel.apparmor_restrict_unprivileged_userns=0, or sax's AppArmor
+# profile for rootlesskit loaded on the host).
 set -eu
 
 distro=${1:?usage: test-distro.sh ubuntu|fedora|arch PACKAGE}
@@ -28,15 +32,15 @@ registry_sha=e8bca42afb26203cab3c82dff2fafdc043d8d7e58e01171fa1726162a4f7d24e
 case $distro in
 ubuntu)
 	base=ubuntu:24.04
-	pkgs='apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv dbus containerd iptables curl ca-certificates && apt-get clean'
+	pkgs='apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv libpam-systemd dbus containerd iptables iproute2 uidmap slirp4netns curl ca-certificates && apt-get clean'
 	;;
 fedora)
 	base=fedora:43
-	pkgs='dnf -y install systemd containerd iptables-nft curl tar gzip shadow-utils procps-ng && dnf clean all'
+	pkgs='dnf -y install systemd systemd-pam slirp4netns iproute containerd iptables-nft curl tar gzip shadow-utils procps-ng && dnf clean all'
 	;;
 arch)
 	base=archlinux:latest
-	pkgs='pacman -Syu --noconfirm --needed containerd iptables-nft curl tar gzip && pacman -Scc --noconfirm'
+	pkgs='pacman -Syu --noconfirm --needed containerd iptables-nft iproute2 slirp4netns curl tar gzip && pacman -Scc --noconfirm'
 	;;
 *) echo "test-distro.sh: unknown distribution $distro (ubuntu, fedora, arch)" >&2; exit 2 ;;
 esac
@@ -46,6 +50,9 @@ trap 'rm -rf "$ctx"' EXIT
 cat >"$ctx/Dockerfile" <<EOF
 FROM $base
 RUN $pkgs
+# newuidmap/newgidmap keep their file capabilities on a real install, not
+# in these image layers: make them setuid root, their classic packaging
+RUN chmod u+s /usr/bin/newuidmap /usr/bin/newgidmap
 RUN set -e; cd /tmp; \
   curl -fsSL --retry 5 --retry-all-errors -o d.tgz https://download.docker.com/linux/static/stable/x86_64/docker-$docker_version.tgz; \
   echo "$docker_sha  d.tgz" | sha256sum -c -; tar -xzf d.tgz docker/docker; mv docker/docker /usr/local/bin/; \
@@ -66,7 +73,7 @@ docker rm -f -v "$name" >/dev/null 2>&1 || true
 # their state goes in anonymous volumes, removed with the container
 docker run -d --name "$name" --privileged --cgroupns=private \
 	--tmpfs /run --tmpfs /tmp \
-	--mount type=volume,dst=/var/lib/containerd --mount type=volume,dst=/var/lib/sax \
+	--mount type=volume,dst=/var/lib/containerd --mount type=volume,dst=/var/lib/sax --mount type=volume,dst=/home \
 	"$image" >/dev/null
 cleanup() {
 	rm -rf "$ctx"
@@ -102,11 +109,32 @@ inside 'useradd -m -G sax saxuser && su saxuser -c "sax cm machine status && DOC
 	{ echo "== $distro: a sax group member can't use the engine"; inside 'ls -la /run/sax /run/sax/buildkit'; exit 1; }
 inside 'mkdir -p /var/lib/registry && printf "version: 0.1\nstorage:\n  filesystem:\n    rootdirectory: /var/lib/registry\nhttp:\n  addr: 127.0.0.1:5000\n" > /etc/registry.yml && systemd-run --unit sax-test-registry /usr/local/bin/registry serve /etc/registry.yml >/dev/null'
 
-echo "== $distro ($(basename "$pkg")): $(inside '. /etc/os-release; echo $PRETTY_NAME'), containerd $(inside 'containerd --version | cut -d" " -f3')"
-if inside 'DOCKER_HOST=unix:///run/sax/engine.sock BUILDKIT_ADDR=unix:///run/sax/buildkit/buildkitd.sock SAX_BUILD=$(command -v sax-build) bash -x /usr/local/bin/cli-suite.sh > /tmp/suite.log 2>&1'; then
+# rootless_up starts saxuser's rootless engine, and the suite's registry in
+# its network namespace (where the engine reaches localhost:5000)
+rootless_up() {
+	# the user's systemd (linger), then the unit through its private socket
+	inside 'loginctl enable-linger saxuser && u=$(id -u saxuser) && i=0; until systemctl is-active -q user@$u.service || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done'
+	inside 'runuser -u saxuser -- env XDG_RUNTIME_DIR=/run/user/$(id -u saxuser) systemctl --user enable --now sax-rootless.service' >/dev/null
+	inside 'r=/run/user/$(id -u saxuser)/sax; i=0; until [ -S $r/engine.sock ] || [ $i -ge 60 ]; do sleep 1; i=$((i+1)); done; [ -S $r/engine.sock ]' ||
+		{ echo "== $distro: the rootless engine did not start"; inside 'journalctl _UID=$(id -u saxuser) -n 40 --no-pager'; exit 1; }
+	inside 'sed "s#/var/lib/registry#/tmp/registry#" /etc/registry.yml >/tmp/registry-rootless.yml'
+	inside 'runuser -u saxuser -- sh -c "cd /tmp && nohup nsenter -U --preserve-credentials -m -n -t \$(cat /run/user/\$(id -u)/sax/rootlesskit/child_pid) /usr/local/bin/registry serve /tmp/registry-rootless.yml >/tmp/registry.log 2>&1 &"'
+}
+
+mode=
+suite='DOCKER_HOST=unix:///run/sax/engine.sock BUILDKIT_ADDR=unix:///run/sax/buildkit/buildkitd.sock SAX_BUILD=$(command -v sax-build) bash -x /usr/local/bin/cli-suite.sh > /tmp/suite.log 2>&1'
+if [ "${ROOTLESS:-}" = 1 ]; then
+	mode=", rootless"
+	rootless_up
+	run=/run/user/$(inside 'id -u saxuser')/sax
+	suite="runuser -u saxuser -- env DOCKER_HOST=unix://$run/engine.sock BUILDKIT_ADDR=unix://$run/buildkit/buildkitd.sock SAX_BUILD=\$(command -v sax-build) HOME=/home/saxuser bash -x /usr/local/bin/cli-suite.sh > /tmp/suite.log 2>&1"
+fi
+
+echo "== $distro ($(basename "$pkg")$mode): $(inside '. /etc/os-release; echo $PRETTY_NAME'), containerd $(inside 'containerd --version | cut -d" " -f3')"
+if inside "$suite"; then
 	echo "== $distro: suite passed"
 else
 	echo "== $distro: suite FAILED; last lines:"
-	inside 'tail -25 /tmp/suite.log; journalctl -u sax-engine -n 20 --no-pager'
+	inside 'tail -25 /tmp/suite.log; journalctl -u sax-engine -n 20 --no-pager; journalctl _UID=$(id -u saxuser) -n 30 --no-pager'
 	exit 1
 fi

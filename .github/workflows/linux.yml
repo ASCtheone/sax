@@ -49,7 +49,7 @@ jobs:
           retention-days: 7
 
   distro:
-    name: ${{ matrix.distro }} ${{ matrix.package }}
+    name: ${{ matrix.distro }} ${{ matrix.package }}${{ matrix.rootless && ' rootless' || '' }}
     needs: tarball
     runs-on: ubuntu-latest
     strategy:
@@ -60,11 +60,19 @@ jobs:
           - { distro: ubuntu, package: "*.deb" }
           - { distro: fedora, package: "*.rpm" }
           - { distro: arch, package: "*.tar.gz" }
+          - { distro: ubuntu, package: "*.deb", rootless: "1" }
+          - { distro: fedora, package: "*.rpm", rootless: "1" }
+          - { distro: arch, package: "*.tar.gz", rootless: "1" }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: sax-linux-amd64
           path: dist
+      # rootless: the runner (Ubuntu) restricts unprivileged user namespaces
+      - if: matrix.rootless
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: CLI suite on ${{ matrix.distro }} (${{ matrix.package }})
+        env:
+          ROOTLESS: ${{ matrix.rootless }}
         run: packaging/linux/test-distro.sh ${{ matrix.distro }} dist/${{ matrix.package }}

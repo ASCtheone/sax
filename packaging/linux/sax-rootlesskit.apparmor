@@ -1,0 +1,11 @@
+# Lets sax's rootlesskit create the user namespace of the rootless engine,
+# on hosts that restrict unprivileged user namespaces (Ubuntu 24.04 and
+# later: kernel.apparmor_restrict_unprivileged_userns=1).
+abi <abi/4.0>,
+include <tunables/global>
+
+profile sax-rootlesskit @LIBEXEC@/rootlesskit flags=(unconfined) {
+  userns,
+
+  include if exists <local/sax-rootlesskit>
+}

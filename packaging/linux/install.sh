@@ -58,10 +58,27 @@ purge_state() {
 	echo "removed sax's containers, images and /var/lib/sax"
 }
 
+# The rootless engine's AppArmor profile, where AppArmor restricts
+# unprivileged user namespaces (its parser then knows the userns rule).
+load_apparmor() { # load_apparmor PROFILE_FILE
+	[ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ] &&
+		command -v apparmor_parser >/dev/null || return 0
+	install -m 0644 "$1" /etc/apparmor.d/sax-rootlesskit
+	if ! apparmor_parser -r /etc/apparmor.d/sax-rootlesskit; then
+		# an AppArmor without the userns rule would fail on it at every boot
+		rm -f /etc/apparmor.d/sax-rootlesskit
+		echo "could not load the AppArmor profile for rootlesskit: rootless mode may not start" >&2
+	fi
+}
+
 uninstall() {
 	systemctl disable --now sax-engine.service sax-buildkitd.service 2>/dev/null || true
-	rm -f "$units/sax-engine.service" "$units/sax-buildkitd.service"
+	rm -f "$units/sax-engine.service" "$units/sax-buildkitd.service" /etc/systemd/user/sax-rootless.service
 	systemctl daemon-reload
+	if [ -e /etc/apparmor.d/sax-rootlesskit ]; then
+		apparmor_parser -R /etc/apparmor.d/sax-rootlesskit 2>/dev/null || true
+		rm -f /etc/apparmor.d/sax-rootlesskit
+	fi
 	rm -rf "$libexec"
 	rm -f "$prefix/bin/sax-build"
 	echo "removed the sax engine; $prefix/bin/sax is left in place"
@@ -78,12 +95,19 @@ install_all() {
 	getent group sax >/dev/null || groupadd --system sax
 	install -d "$prefix/bin" "$libexec/cni"
 	install -m 0755 "$here/bin/sax" "$here/bin/sax-build" "$prefix/bin/"
-	install -m 0755 "$here/libexec/sax-engine" "$here/libexec/buildkitd" "$libexec/"
+	install -m 0755 "$here/libexec/sax-engine" "$here/libexec/buildkitd" \
+		"$here/libexec/rootlesskit" "$here/libexec/sax-rootless.sh" "$libexec/"
 	install -m 0755 "$here"/libexec/cni/* "$libexec/cni/"
 	for u in sax-engine.service sax-buildkitd.service; do
 		sed "s#@LIBEXEC@#$libexec#g" "$here/$u" >"$units/$u"
 		chmod 0644 "$units/$u"
 	done
+	install -d /etc/systemd/user
+	sed "s#@LIBEXEC@#$libexec#g" "$here/sax-rootless.service" >/etc/systemd/user/sax-rootless.service
+	chmod 0644 /etc/systemd/user/sax-rootless.service
+	sed "s#@LIBEXEC@#$libexec#g" "$here/sax-rootlesskit.apparmor" >"$here/.sax-rootlesskit"
+	load_apparmor "$here/.sax-rootlesskit"
+	rm -f "$here/.sax-rootlesskit"
 	install -d -m 0711 /var/lib/sax
 	systemctl daemon-reload
 	# containerd may be shared (Docker uses it too): start it, never restart it
@@ -96,6 +120,7 @@ install_all() {
 	[ -S /run/sax/engine.sock ] || die "sax-engine did not start: journalctl -u sax-engine"
 	echo "sax engine running: unix:///run/sax/engine.sock"
 	echo "members of the sax group can use it; that group is equivalent to root on this host."
+	echo "without root, per user: systemctl --user enable --now sax-rootless (unix://\$XDG_RUNTIME_DIR/sax/engine.sock)"
 	user=${SUDO_USER:-}
 	if [ -n "$user" ] && ! id -nG "$user" | tr ' ' '\n' | grep -qx sax; then
 		echo "to use it as $user: sudo usermod -aG sax $user (then log in again)"
