@@ -105,6 +105,21 @@ inside 'mkdir -p /var/lib/registry && printf "version: 0.1\nstorage:\n  filesyst
 echo "== $distro ($(basename "$pkg")): $(inside '. /etc/os-release; echo $PRETTY_NAME'), containerd $(inside 'containerd --version | cut -d" " -f3')"
 if inside 'DOCKER_HOST=unix:///run/sax/engine.sock BUILDKIT_ADDR=unix:///run/sax/buildkit/buildkitd.sock SAX_BUILD=$(command -v sax-build) bash -x /usr/local/bin/cli-suite.sh > /tmp/suite.log 2>&1'; then
 	echo "== $distro: suite passed"
+	# sax cmm systemd: the project comes up with its unit and stops with it
+	if inside 'export DOCKER_HOST=unix:///run/sax/engine.sock; mkdir -p "/srv/unit test" && cd "/srv/unit test" &&
+		printf "services:\n  web:\n    image: alpine:3.22\n    command: sleep 600\n" > compose.yaml &&
+		sax cmm -p unittest systemd -o /etc/systemd/system && systemd-analyze verify /etc/systemd/system/sax-cmm-unittest.service &&
+		systemctl daemon-reload && systemctl enable --now sax-cmm-unittest && cd / &&
+		test "$(docker inspect -f {{.State.Running}} unittest-web-1)" = true &&
+		systemctl stop sax-cmm-unittest && test "$(docker inspect -f {{.State.Running}} unittest-web-1)" = false' >/tmp/unit-$$.log 2>&1; then
+		echo "== $distro: sax cmm systemd unit works"
+	else
+		echo "== $distro: sax cmm systemd unit FAILED"
+		cat /tmp/unit-$$.log
+		rm -f /tmp/unit-$$.log
+		exit 1
+	fi
+	rm -f /tmp/unit-$$.log
 else
 	echo "== $distro: suite FAILED; last lines:"
 	inside 'tail -25 /tmp/suite.log; journalctl -u sax-engine -n 20 --no-pager'
