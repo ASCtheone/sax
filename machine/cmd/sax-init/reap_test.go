@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -49,4 +50,18 @@ func TestZombieChildren(t *testing.T) {
 	if !reflect.DeepEqual(got, []int{10, 13}) {
 		t.Fatalf("zombies = %v", got)
 	}
+}
+
+func TestUntrackKeepsReusedPID(t *testing.T) {
+	older, newer := &exec.Cmd{Process: &os.Process{Pid: 4242}}, &exec.Cmd{Process: &os.Process{Pid: 4242}}
+	procMu.Lock()
+	tracked[4242] = newer // the pid came back for a newer child
+	procMu.Unlock()
+	untrack(older)
+	procMu.Lock()
+	defer procMu.Unlock()
+	if tracked[4242] != newer {
+		t.Fatal("untrack of an old command dropped the newer child")
+	}
+	delete(tracked, 4242)
 }

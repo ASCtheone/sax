@@ -28,22 +28,30 @@ func (m *Manager) validateNamespaces(hc container.HostConfig) error {
 }
 
 // joinPID points a container:<ref> PID mode at the target's namespace
-// before a start, as dockerd resolves it at each start: the target must
-// be running.
-func (m *Manager) joinPID(ctx context.Context, r Record) error {
+// (its pid now) before each start. The target's process stays pinned by a
+// pidfd: if it is still alive once the container started, the path named
+// it throughout and no later process took its number. The caller checks
+// alive after the start and calls release.
+func (m *Manager) joinPID(ctx context.Context, r Record) (alive func() bool, release func(), err error) {
+	alive, release = func() bool { return true }, func() {}
 	if !r.HostConfig.PidMode.IsContainer() {
-		return nil
+		return alive, release, nil
 	}
 	target, err := m.store.Get(r.HostConfig.PidMode.Container())
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	task := m.liveTask(target.ID)
 	if task == nil {
-		return errs.Conflict("cannot join PID of a non running container: " + target.ID)
+		return nil, nil, errs.Conflict("cannot join PID of a non running container: " + target.ID)
+	}
+	alive, release, err = m.pinPID(task.Pid())
+	if err != nil {
+		return nil, nil, errs.Conflict("cannot join PID of a non running container: " + target.ID)
 	}
 	if err := m.rt.SetPIDNamespace(ctx, r.ID, "/proc/"+strconv.Itoa(task.Pid())+"/ns/pid"); err != nil {
-		return fmt.Errorf("join PID namespace: %w", err)
+		release()
+		return nil, nil, fmt.Errorf("join PID namespace: %w", err)
 	}
-	return nil
+	return alive, release, nil
 }

@@ -19,8 +19,11 @@ const (
 )
 
 // ListContainers implements api.ContainerBackend (docker ps).
-func (m *Manager) ListContainers(_ context.Context, o api.ContainerListOptions) ([]container.Summary, error) {
-	match, err := newFilter(o.Filters, m.store.Get)
+func (m *Manager) ListContainers(ctx context.Context, o api.ContainerListOptions) ([]container.Summary, error) {
+	match, err := newFilter(o.Filters, m.store.Get, func(ref string) (string, error) {
+		img, err := m.rt.ResolveImage(ctx, ref, "")
+		return img.ID, err
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -242,12 +242,21 @@ func (m *Manager) writeNetFiles(r Record) error {
 	f := m.filesOf(r.ID)
 	var primary *networks.Network
 	var ip netip.Addr
-	if names := netOrder(r); len(names) > 0 {
+	names := netOrder(r)
+	if len(names) > 0 {
 		e := r.Networks[names[0]]
 		if n, err := m.nets.Get(e.NetworkID); err == nil {
 			primary = &n
 		}
 		ip = e.IP.Addr()
+	}
+	// like dockerd, any user-defined network brings the embedded DNS, even
+	// when the default bridge comes first (testcontainers connects later)
+	for _, name := range names {
+		if n, err := m.nets.Get(r.Networks[name].NetworkID); err == nil && n.DNS() {
+			primary = &n
+			break
+		}
 	}
 	files := map[string][]byte{
 		f.Hosts:    hostsFile(ip, r.Config.Hostname, r.Config.Domainname),

@@ -229,6 +229,9 @@ func (f *fakeRuntime) ResolveImage(_ context.Context, ref, platform string) (Ima
 		cfg.Volumes = map[string]struct{}{"/var/lib/db": {}}
 	}
 	info := ImageInfo{ID: "sha256:img", Name: "docker.io/library/" + ref, Platform: "linux/arm64", Config: cfg}
+	if ref == "web" || ref == "db" {
+		info.ID = "sha256:img-" + ref // distinct images for the ancestor filter
+	}
 	if ref == "checked" {
 		info.Healthcheck = &container.HealthConfig{Test: []string{"CMD-SHELL", "check"}, Interval: time.Hour, Retries: 5}
 		info.Shell = []string{"/bin/bash", "-c"}
@@ -315,6 +318,7 @@ func newTestManager(t *testing.T, rt *fakeRuntime) (*Manager, *Store) {
 		t.Fatal(err)
 	}
 	m := NewManager(context.Background(), Deps{Store: s, Runtime: rt, Networks: testNets(t), Ports: ports.NewWithListen(ports.Loopback), Volumes: testVols(t), Events: events.New()})
+	m.pinPID = func(int) (func() bool, func(), error) { return func() bool { return true }, func() {}, nil } // fake pids
 	t.Cleanup(func() { settle(m) })
 	return m, s
 }
