@@ -84,9 +84,9 @@ until inside 'systemctl is-system-running 2>/dev/null | grep -Eq "running|degrad
 	i=$((i + 1))
 done
 
-docker cp "$tarball" "$name:/tmp/sax.tgz"
+docker cp "$tarball" "$name:/root/sax.tgz" # docker cp can't write into a tmpfs
 docker cp "$root/engine/compat/cli-suite.sh" "$name:/usr/local/bin/cli-suite.sh"
-inside 'mkdir -p /opt/sax && tar -xzf /tmp/sax.tgz -C /opt/sax --strip-components=1 && /opt/sax/install.sh'
+inside 'mkdir -p /opt/sax && tar -xzf /root/sax.tgz -C /opt/sax --strip-components=1 && /opt/sax/install.sh'
 inside 'sax cm machine status'
 inside 'mkdir -p /var/lib/registry && printf "version: 0.1\nstorage:\n  filesystem:\n    rootdirectory: /var/lib/registry\nhttp:\n  addr: 127.0.0.1:5000\n" > /etc/registry.yml && systemd-run --unit sax-test-registry /usr/local/bin/registry serve /etc/registry.yml >/dev/null'
 
