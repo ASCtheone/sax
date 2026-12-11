@@ -49,6 +49,7 @@ func specOpts(s containers.CreateSpec) []oci.SpecOpts {
 	if s.Privileged {
 		opts = append(opts, oci.WithPrivileged, oci.WithAllDevicesAllowed, oci.WithHostDevices)
 	}
+	opts = append(opts, withResources(s.Resources))
 	return append(opts, capOpts(s.CapAdd, s.CapDrop)...)
 }
 

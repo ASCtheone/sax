@@ -320,6 +320,7 @@ func (w *task) watch(ctx context.Context, statusC <-chan client.ExitStatus) {
 // report deletes the stopped task (which waits for its output to be
 // copied) and sends the exit.
 func (w *task) report(ctx context.Context, st client.ExitStatus) {
+	oom := w.oomKilled(ctx) // its cgroup goes with the task
 	if _, err := w.t.Delete(ctx); err != nil && !errdefs.IsNotFound(err) {
 		time.Sleep(rewaitBackoff)
 		_, _ = w.t.Delete(ctx)
@@ -328,7 +329,7 @@ func (w *task) report(ctx context.Context, st client.ExitStatus) {
 	if at.IsZero() {
 		at = time.Now()
 	}
-	w.send(containers.Exit{Code: int(st.ExitCode()), At: at})
+	w.send(containers.Exit{Code: int(st.ExitCode()), At: at, OOMKilled: oom})
 }
 
 func (w *task) send(e containers.Exit) {

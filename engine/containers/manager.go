@@ -41,6 +41,7 @@ type Manager struct {
 	backoff  map[string]time.Duration
 	volMu    sync.Mutex // volume use changes: taken before mu, never under it
 	now      func() time.Time
+	cgroups  Cgroups
 
 	mu    sync.Mutex // guards tasks, notes, ops, hubs and execs
 	tasks map[string]*running
@@ -81,12 +82,13 @@ type Deps struct {
 	Ports    *ports.Proxy
 	Volumes  *volumes.Store
 	Events   *evbus.Bus // nil: no events
+	Cgroups  *Cgroups   // nil: every controller, all CPUs (tests)
 }
 
 // NewManager adopts what outlived the engine and serves containers.
 func NewManager(ctx context.Context, d Deps) *Manager {
 	store, rt, nets := d.Store, d.Runtime, d.Networks
-	m := &Manager{store: store, rt: rt, nets: nets, ports: d.Ports, vols: d.Volumes, events: d.Events, now: time.Now,
+	m := &Manager{store: store, rt: rt, nets: nets, ports: d.Ports, vols: d.Volumes, events: d.Events, now: time.Now, cgroups: cgroupsOr(d.Cgroups),
 		tasks: map[string]*running{}, notes: map[string]*notifier{}, ops: map[string]*sync.Mutex{},
 		hubs: map[string]*hub{}, execs: map[string]*execRec{}, netMu: map[string]*sync.Mutex{},
 		restarts: map[string]*pendingRestart{}, backoff: map[string]time.Duration{}}
@@ -201,6 +203,14 @@ func (m *Manager) CreateContainer(ctx context.Context, o api.CreateOptions) (con
 	if err := validateHealth(cfg.Healthcheck); err != nil {
 		return container.CreateResponse{}, err
 	}
+	res, resWarnings, err := checkResources(hc.Resources, m.cgroups, false)
+	if err != nil {
+		return container.CreateResponse{}, errs.Invalid(err.Error())
+	}
+	hc.Resources = defaultSwap(res)
+	if _, err := linuxResources(hc.Resources); err != nil { // devices must exist
+		return container.CreateResponse{}, errs.Invalid(err.Error())
+	}
 	eps, err := m.netConfig(&cfg, &hc, o.Req.NetworkingConfig)
 	if err != nil {
 		return container.CreateResponse{}, err
@@ -237,7 +247,7 @@ func (m *Manager) CreateContainer(ctx context.Context, o api.CreateOptions) (con
 		return container.CreateResponse{}, fmt.Errorf("create container: %w", err)
 	}
 	m.emit(r, events.ActionCreate, nil)
-	return container.CreateResponse{ID: r.ID, Warnings: append([]string{}, warnings...)}, nil
+	return container.CreateResponse{ID: r.ID, Warnings: append(append([]string{}, resWarnings...), warnings...)}, nil
 }
 
 // newRecord fills Docker's defaults from the image.
@@ -290,6 +300,7 @@ func (m *Manager) createSpec(r Record) CreateSpec {
 	}
 	m.netSpec(r, &s)
 	s.Mounts = m.mountSpecs(r)
+	s.Resources, _ = linuxResources(r.HostConfig.Resources) // checked at create
 	return s
 }
 
@@ -434,12 +445,16 @@ func (m *Manager) watch(id string, rn *running) {
 	delete(m.tasks, id)
 	r, err := m.store.Update(id, func(r Record) Record {
 		r.State.Status, r.State.Pid, r.State.ExitCode, r.State.FinishedAt = container.StateExited, 0, ex.Code, ex.At.UTC()
+		r.State.OOMKilled = ex.OOMKilled
 		r.State.Health = stoppedHealth(r.State.Health)
 		if shouldRestart(r, ex.Code) { // set before die: compose inspects on it
 			r.State.Status = container.StateRestarting
 		}
 		return r
 	})
+	if err == nil && ex.OOMKilled {
+		m.emit(r, events.ActionOOM, nil)
+	}
 	if err == nil { // before the exit event: dockerd's order is kill, die, stop
 		m.emit(r, events.ActionDie, map[string]string{"exitCode": strconv.Itoa(ex.Code)})
 		m.emitMounts(r, events.ActionUnmount)

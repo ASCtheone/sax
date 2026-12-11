@@ -27,6 +27,7 @@ type State struct {
 	Pid        int
 	ExitCode   int
 	Error      string
+	OOMKilled  bool
 	StartedAt  time.Time
 	FinishedAt time.Time
 	Health     *container.Health // with a health check, once started

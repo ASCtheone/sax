@@ -94,7 +94,7 @@ func run(o options) error {
 	if err != nil {
 		return err
 	}
-	mgr := containers.NewManager(context.Background(), containers.Deps{Store: store, Runtime: b.Runtime(), Networks: nets, Ports: ports.New(), Volumes: vols, Events: bus})
+	mgr := containers.NewManager(context.Background(), containers.Deps{Store: store, Runtime: b.Runtime(), Networks: nets, Ports: ports.New(), Volumes: vols, Events: bus, Cgroups: cgroupsOf()})
 	ln, err := listenUnix(o.listen)
 	if err != nil {
 		return err
@@ -207,4 +207,11 @@ func engineID(root string) (string, error) {
 		return "", fmt.Errorf("write engine id: %w", err)
 	}
 	return id, nil
+}
+
+// cgroupsOf is what the machine's cgroup tree offers, for resource limits.
+func cgroupsOf() *containers.Cgroups {
+	cg := containers.ProbeCgroups("/sys/fs/cgroup", "/proc/self/cgroup")
+	log.Printf("cgroups: memory=%t cpu=%t cpuset=%s pids=%t io=%t io.weight=%t", cg.Memory, cg.CPU, cg.Cpus, cg.Pids, cg.IO, cg.IOWeight)
+	return &cg
 }

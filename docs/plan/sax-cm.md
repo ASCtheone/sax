@@ -341,6 +341,25 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - Found and fixed on the way: without a TTY, `attach` scanned piped stdin for the detach keys, so a binary holding ctrl-p ctrl-q cut stdin off and `docker run -i … < file` hung. dockerd scans only with a TTY.
 - Also found: `--pid host` is not supported yet.
 
+**3.1d, part 1 (2026-12-11): resource limits and `docker update` done.**
+- Before this, `HostConfig.Resources` was ignored. Now `--memory`, `--memory-swap`, `--memory-reservation`, `--cpus`, `--cpu-shares`, `--cpu-period/--cpu-quota`, `--cpuset-cpus/--cpuset-mems`, `--pids-limit` and device I/O throttles go into the OCI spec, mapped as dockerd maps them. As with dockerd, swap defaults to twice the memory.
+- Validation is dockerd's, with the same messages.
+  - The engine reads what the machine's cgroup v2 tree offers, as dockerd's sysinfo does.
+  - What the kernel cannot do is discarded with dockerd's warnings: swappiness, OOM-killer disable and I/O weight (the sax kernel has no `io.weight`).
+  - Real-time CPU settings are refused.
+- `docker update`:
+  - It merges into the container's limits and restart policy with dockerd's conflict checks.
+  - It updates the running task, then the stored containerd spec, because sax creates the containerd container at `create`, not per start. So a stopped container gets the new limits at its next start.
+  - A failure leaves the container as it was.
+- OOM kills are now recorded: `State.OOMKilled`, and an `oom` event before `die`. They are read from the stopped task's `memory.events` before its cgroup goes.
+- Review fixes: swap accounting is probed (from the root group via a short-lived child group), so without it memory is limited without swap and a warning, as dockerd does. Update conflicts are 409. A refused update restores the old spec. A failed save undoes the task update, explicitly lifting limits the container did not have.
+- Checked in the kernel's cgroup files and with the CLI:
+  - a busy loop at `--cpus 0.5` runs at about 50%;
+  - `--pids-limit` stops forks;
+  - an OOM-killed container shows exit 137 and `OOMKilled=true`;
+  - compose `mem_limit`/`cpus` and `deploy.resources` work.
+- Also found: containers get no `/sys/fs/cgroup` mount (dockerd mounts it read-only).
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |

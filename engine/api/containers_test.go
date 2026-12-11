@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -316,5 +317,31 @@ func TestContainerLogsFollow(t *testing.T) {
 	rec := do(t, s, http.MethodGet, "/containers/web/logs?stdout=1&follow=1")
 	if rec.Body.String() != "hello\noops\nlater\n" || len(fc.calls) != 1 || fc.calls[0] != "logs stopped" {
 		t.Fatalf("follow = %q %v", rec.Body, fc.calls)
+	}
+}
+
+func (f *fakeContainers) UpdateContainer(_ context.Context, ref string, upd container.UpdateConfig) (container.UpdateResponse, error) {
+	if ref == "missing" {
+		return container.UpdateResponse{}, errs.NotFound("No such container: missing")
+	}
+	f.record(fmt.Sprintf("update %s mem=%d restart=%s", ref, upd.Memory, upd.RestartPolicy.Name))
+	return container.UpdateResponse{}, nil
+}
+
+func TestUpdateRoute(t *testing.T) {
+	fc := &fakeContainers{}
+	s := containersServer(fc)
+	rec := doBody(t, s, http.MethodPost, "/containers/web/update", `{"Memory":67108864,"RestartPolicy":{"Name":"always"}}`, nil)
+	if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != `{"Warnings":[]}` {
+		t.Fatalf("update = %d %s", rec.Code, rec.Body)
+	}
+	if rec := doBody(t, s, http.MethodPost, "/containers/web/update", `{`, nil); rec.Code != 400 {
+		t.Fatalf("bad json = %d", rec.Code)
+	}
+	if rec := doBody(t, s, http.MethodPost, "/containers/missing/update", `{}`, nil); rec.Code != 404 {
+		t.Fatalf("missing = %d", rec.Code)
+	}
+	if got := strings.Join(fc.calls, "|"); got != "update web mem=67108864 restart=always" {
+		t.Fatalf("calls = %s", got)
 	}
 }
