@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
@@ -26,6 +28,7 @@ type fakeEngine struct {
 	images        map[string]bool
 	imageIDs      map[string]string // overrides sha256:<ref>
 	netInUse      map[string]bool
+	logOpts       []client.ContainerLogsOptions
 	pulled        []string
 	pullErr       error
 	pullStreamErr string                            // reported inside the pull's progress stream
@@ -38,6 +41,7 @@ type fakeCtr struct {
 	id, name string
 	opts     client.ContainerCreateOptions
 	state    container.ContainerState
+	started  string // RFC3339Nano of the last start
 }
 
 func newFakeEngine() *fakeEngine {
@@ -72,6 +76,13 @@ func (f *fakeEngine) ContainerList(_ context.Context, o client.ContainerListOpti
 		sum := container.Summary{ID: c.id, Names: []string{"/" + c.name}, Labels: c.opts.Config.Labels,
 			State: c.state, Image: c.opts.Config.Image, Status: string(c.state)}
 		sum.HostConfig.NetworkMode = string(c.opts.HostConfig.NetworkMode)
+		for port, bs := range c.opts.HostConfig.PortBindings {
+			for _, b := range bs {
+				if hp, err := strconv.Atoi(b.HostPort); err == nil && c.state == container.StateRunning {
+					sum.Ports = append(sum.Ports, container.PortSummary{PrivatePort: port.Num(), PublicPort: uint16(hp), Type: string(port.Proto())})
+				}
+			}
+		}
 		out = append(out, sum)
 	}
 	return client.ContainerListResult{Items: out}, nil
@@ -100,6 +111,7 @@ func (f *fakeEngine) ContainerStart(_ context.Context, id string, _ client.Conta
 		return client.ContainerStartResult{}, cerrdefs.ErrNotFound
 	}
 	c.state = container.StateRunning
+	c.started = time.Now().Format(time.RFC3339Nano)
 	if _, exits := f.exitCode[c.name]; exits {
 		c.state = container.StateExited
 	}
@@ -136,7 +148,7 @@ func (f *fakeEngine) ContainerInspect(_ context.Context, id string, _ client.Con
 	if !ok {
 		return client.ContainerInspectResult{}, cerrdefs.ErrNotFound
 	}
-	st := &container.State{Status: c.state, Running: c.state == container.StateRunning, ExitCode: f.exitCode[c.name]}
+	st := &container.State{Status: c.state, Running: c.state == container.StateRunning, ExitCode: f.exitCode[c.name], StartedAt: c.started}
 	if h, ok := f.health[c.name]; ok {
 		st.Health = &container.Health{Status: h}
 	}

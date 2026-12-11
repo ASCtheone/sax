@@ -428,6 +428,15 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - **`up --wait [--wait-timeout S]`:** implies `-d`, then waits until each container is running, healthy where it has a healthcheck. A one-shot another service waits on with `service_completed_successfully` must instead exit 0.
 - Checked on the machine: a Dockerfile build with build args, `up --build --wait` (healthy), an inline Dockerfile, `run --rm` of a profile service (its dependency comes up healthy first), and a `run` exit code of 5.
 
+**4.1 check (2026-12-11): awesome-compose.** All 39 samples in Docker's awesome-compose load with `sax cmm config`. `wordpress-mysql`, `prometheus-grafana` and `flask-redis` come up with `up --wait` and answer over HTTP. They found one engine bug, fixed in #44: containerd's default spec mounts a tmpfs on `/run`, which hid MariaDB's `/run/mysqld`. Open: the machine shares only `$HOME` with the VM, so a bind source elsewhere (`/tmp`, `/Volumes`) arrives empty. Docker Desktop also shares `/tmp`, `/private` and `/Volumes`.
+
+**4.2a (2026-12-11): project view.** `sax cmm view [-a|-d]` and `sax cmm up --view` open a sax session `cmm-<project>`, one tab per service, as `sax net up` does for apps.
+- Each tab is a shell running `sax cmm … _tab SERVICE`: the service's published ports as `http://localhost:PORT` lines (the status bar shows them as the tab's ports), then its logs.
+- Each container has its own log stream, so replicas restart independently. A restarted container is picked up from its new start (the engine's clock), a recreated one from its first line, and a stopped service shows a waiting line. A stopped machine is waited out.
+- A second `view` adds tabs for new services and leaves open tabs alone. `sax cmm down` closes the view.
+- sax records the views it opens (`~/.sax/cmm-views`), so it never adds tabs to, or closes, a session someone else named `cmm-…`. A machine other than `default` is part of the name (`cmm-<machine>-<project>`).
+- Plain `up` keeps compose's attached logs.
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |

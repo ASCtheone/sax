@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"io"
 	"os"
@@ -13,6 +14,8 @@ import (
 // no test may reach a real machine: every socket lookup misses
 func init() {
 	cmmSocket = func(string) (string, error) { return "/nonexistent/sax-test/docker.sock", nil }
+	cmmSessions = newFakeRunner()
+	cmmViewDir = func() (string, error) { return "", errors.New("tests set their own view dir") }
 }
 
 func TestParseCMMGlobal(t *testing.T) {
