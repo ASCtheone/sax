@@ -203,6 +203,9 @@ func (m *Manager) CreateContainer(ctx context.Context, o api.CreateOptions) (con
 	if err := validateHealth(cfg.Healthcheck); err != nil {
 		return container.CreateResponse{}, err
 	}
+	if err := m.validateNamespaces(hc); err != nil {
+		return container.CreateResponse{}, err
+	}
 	res, resWarnings, err := checkResources(hc.Resources, m.cgroups, false)
 	if err != nil {
 		return container.CreateResponse{}, errs.Invalid(err.Error())
@@ -297,6 +300,7 @@ func (m *Manager) createSpec(r Record) CreateSpec {
 		TTY: r.Config.Tty, OpenStdin: r.Config.OpenStdin, Privileged: r.HostConfig.Privileged,
 		ReadOnly: r.HostConfig.ReadonlyRootfs,
 		CapAdd:   r.HostConfig.CapAdd, CapDrop: r.HostConfig.CapDrop, Labels: r.Config.Labels,
+		HostPID: r.HostConfig.PidMode.IsHost(), HostCgroupns: r.HostConfig.CgroupnsMode.IsHost(),
 	}
 	m.netSpec(r, &s)
 	s.Mounts = m.mountSpecs(r)
@@ -339,6 +343,9 @@ func (m *Manager) startLocked(ctx context.Context, r Record) error {
 	}
 	if r.State.Status == container.StateRemoving || r.State.Status == container.StateDead {
 		return errs.Conflict(fmt.Sprintf("cannot start container %s: it is %s", r.ID[:12], r.State.Status))
+	}
+	if err := m.joinPID(ctx, r); err != nil {
+		return m.startFailed(r.ID, err)
 	}
 	r, err := m.setupNetwork(ctx, r)
 	if err != nil { // wakes docker run's waiter and honours --rm

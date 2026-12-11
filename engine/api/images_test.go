@@ -22,6 +22,8 @@ import (
 )
 
 type fakeImages struct {
+	searched []string
+	attested []string
 	pulled   []PullOptions
 	pullErr  error
 	early    bool // fail before sending progress
