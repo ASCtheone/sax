@@ -285,3 +285,21 @@ func TestRingBufferWrapping(t *testing.T) {
 		t.Errorf("OldestSerial = %d, want 7", b.OldestSerial())
 	}
 }
+
+func TestClearKeepsSerials(t *testing.T) {
+	b := NewBuffer(4)
+	for _, l := range []string{"a", "b", "c"} {
+		b.AppendLine(l)
+	}
+	b.Clear()
+	if b.LineCount() != 0 || b.TotalWritten() != 3 || b.OldestSerial() != 3 {
+		t.Fatalf("after clear: count %d total %d oldest %d", b.LineCount(), b.TotalWritten(), b.OldestSerial())
+	}
+	b.AppendLine("d")
+	if got := b.AllLines(); len(got) != 1 || got[0] != "d" {
+		t.Fatalf("lines = %q", got)
+	}
+	if l, ok := b.LineAtSerial(3); !ok || l != "d" {
+		t.Fatalf("serial 3 = %q %v", l, ok)
+	}
+}

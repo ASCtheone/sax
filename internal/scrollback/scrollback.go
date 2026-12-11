@@ -367,6 +367,17 @@ func serializeCells(cells []styledRune) string {
 	return b.String()
 }
 
+// Clear drops every committed line, as a terminal's ESC[3J clears its
+// scrollback. Serials stay monotonic: TotalWritten is kept, so anchors and
+// log cursors see the dropped lines as evicted.
+func (b *Buffer) Clear() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	clear(b.lines)
+	b.head = 0
+	b.count = 0
+}
+
 // LineCount returns the number of committed lines currently in the buffer.
 func (b *Buffer) LineCount() int {
 	b.mu.RLock()

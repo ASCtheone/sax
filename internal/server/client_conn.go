@@ -31,8 +31,8 @@ type ClientConn struct {
 	height int
 	sizeMu sync.RWMutex
 
-	dirty    atomic.Bool
-	done     chan struct{}
+	dirty     atomic.Bool
+	done      chan struct{}
 	closeOnce sync.Once
 
 	// Client-specific state
@@ -51,9 +51,11 @@ type ClientConn struct {
 	// Copy mode navigator (set when in copy mode)
 	copyNav *scrollback.Navigator
 
-	// Mouse wheel scrollback
-	scrollOffset int  // 0 = live (bottom), >0 = scrolled up N lines
-	scrollMode   bool // true when showing scrollback overlay
+	// Mouse wheel scrollback (client_scroll.go)
+	scrollOffset int    // 0 = live (bottom), >0 = scrolled up N lines
+	scrollMode   bool   // true when showing scrollback overlay
+	scrollAnchor int64  // History.TotalWritten when the offset was last set
+	scrollPane   string // the pane the scroll belongs to
 
 	// pendingClipboardOSC holds an OSC 52 sequence to prepend to the next
 	// frame so the user's outer terminal copies the yanked text to the
@@ -204,8 +206,10 @@ func (cc *ClientConn) buildFrame() (string, int, int) {
 	}
 
 	// Scrollback overlay mode — show scrollback lines instead of live terminal
-	if cc.scrollMode && cc.scrollOffset > 0 {
-		return cc.drainClipboardOSC() + cc.renderScrollback(w, h), w, h
+	if cc.scrollMode {
+		if frame := cc.renderScrollback(w, h); frame != "" {
+			return cc.drainClipboardOSC() + frame, w, h
+		}
 	}
 
 	var mode statusbar.Mode
@@ -431,40 +435,6 @@ func (cc *ClientConn) handleCopyModeInput(data []byte) {
 	}
 }
 
-// handleMouseWheel scrolls the scrollback buffer.
-func (cc *ClientConn) handleMouseWheel(msg MouseWheelMsg) {
-	pane := cc.pane()
-	if pane == nil {
-		return
-	}
-
-	lines := msg.Lines
-	if lines <= 0 {
-		lines = 3
-	}
-
-	totalLines := pane.Term.Scrollback.LineCount()
-	if totalLines == 0 {
-		return
-	}
-
-	if msg.Up {
-		cc.scrollOffset += lines
-		if cc.scrollOffset > totalLines {
-			cc.scrollOffset = totalLines
-		}
-		cc.scrollMode = true
-	} else {
-		cc.scrollOffset -= lines
-		if cc.scrollOffset <= 0 {
-			cc.scrollOffset = 0
-			cc.scrollMode = false
-		}
-	}
-
-	cc.MarkDirty()
-}
-
 // handleResize processes a terminal resize from the client.
 func (cc *ClientConn) handleResize(msg ResizeMsg) {
 	cc.SetSize(msg.W, msg.H)
@@ -651,7 +621,7 @@ func (cc *ClientConn) handleCommand(msg CommandMsg) {
 			return
 		}
 		w, h := cc.Size()
-		cc.copyNav = scrollback.NewNavigator(pane.Term.Scrollback, w, h-2)
+		cc.copyNav = scrollback.NewNavigator(viewSnapshot(pane.Term), w, h-2)
 		cc.copyMode = true
 		cc.MarkDirty()
 
@@ -767,59 +737,6 @@ func (cc *ClientConn) handleLockInput(data []byte) {
 			}
 		}
 	}
-}
-
-// renderScrollback renders the scrollback view for mouse-wheel scroll
-// mode. Lines are ANSI-aware: scrollback stores SGR styling now, so we
-// use visible-column truncation/padding instead of byte length.
-func (cc *ClientConn) renderScrollback(w, h int) string {
-	pane := cc.pane()
-	if pane == nil {
-		return ""
-	}
-
-	allLines := pane.Term.Scrollback.AllLines()
-	total := len(allLines)
-	if total == 0 {
-		return ""
-	}
-
-	// Reserve 1 line for the scrollback indicator bar.
-	viewH := h - 1
-
-	// Calculate the window of lines to show.
-	endIdx := total - cc.scrollOffset
-	if endIdx < 0 {
-		endIdx = 0
-	}
-	startIdx := endIdx - viewH
-	if startIdx < 0 {
-		startIdx = 0
-	}
-
-	rows := make([]string, 0, viewH+1)
-	for i := startIdx; i < endIdx && i < total; i++ {
-		rows = append(rows, padLineToVisibleWidth(allLines[i], w))
-	}
-
-	// Pad remaining view lines.
-	for len(rows) < viewH {
-		rows = append(rows, strings.Repeat(" ", w))
-	}
-
-	// Scrollback indicator bar.
-	pct := 0
-	if total > 0 {
-		pct = (total - cc.scrollOffset) * 100 / total
-	}
-	indicator := fmt.Sprintf(" [SCROLLBACK: line %d/%d (%d%%)] ↑↓ scroll | any key to exit ", total-cc.scrollOffset, total, pct)
-	indicator = padLineToVisibleWidth(indicator, w)
-	// Yellow background for indicator.
-	indicator = "\x1b[30;43m" + indicator + "\x1b[0m"
-
-	rows = append(rows, indicator)
-
-	return strings.Join(rows, "\n")
 }
 
 // padLineToVisibleWidth truncates or space-pads a (possibly SGR-styled)
