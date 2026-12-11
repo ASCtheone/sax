@@ -14,7 +14,7 @@ func (m *Manager) reconcile(ctx context.Context) []string {
 	var boot []string
 	for _, r := range m.store.List() {
 		switch r.State.Status {
-		case container.StateRunning:
+		case container.StateRunning, container.StatePaused:
 			if !m.readopt(ctx, r) && shouldRestart(r, lostExitCode) {
 				boot = append(boot, r.ID)
 			}

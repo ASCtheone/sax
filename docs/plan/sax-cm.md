@@ -295,6 +295,21 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - The kernel checks the newest binfmt entry first. So `docker run --privileged tonistiigi/binfmt --install amd64` in the machine adds a QEMU x86-64 entry that wins over Rosetta until the next boot.
   - Found along the way: `docker export`, and `docker cp` from a container that is not running, are not implemented (1.3 gaps).
 
+**3.1 coverage (2026-12-11).** Each of the 108 operations in the Engine API 1.57 spec (moby `api/swagger.yaml`) was probed against the engine.
+- Swarm, services, nodes, tasks, secrets, configs and plugins are out of scope: 41 operations.
+- Not served yet: container `stats`, `changes`, `export`, `update` and `archive` (GET and PUT, which `docker cp` uses), `commit`, image `search` and `attestations`, `distribution/{name}/json`, and volume update.
+- The order: 3.1a top and pause (done), 3.1b stats, 3.1c cp and export, 3.1d commit, diff and update.
+
+**3.1a result (2026-12-11): `docker top`, `pause` and `unpause` done.**
+- `top` runs `ps` in the machine, as dockerd runs it on its host: `-ef` by default, or the client's ps options, with the rows filtered to the container's processes. The guest image now has procps-ng (+1 MB), because BusyBox `ps` ignores options.
+- `pause` and `unpause` use the cgroup freezer.
+  - A paused container shows `Up … (Paused)`, `State.Paused`, and the `status=paused` filter, and it is listed by `docker ps`.
+  - Exec and attach are refused while paused, and so is `rm` without `-f`. Pausing again, unpausing a running container, or pausing one that is not running gives dockerd's 409s. Pause and unpause emit their events.
+  - Like dockerd, `stop` and `kill` with the stop signal thaw the container right after the signal, so it exits gracefully. SIGKILL thaws it too. Health checks are skipped while paused.
+  - A paused container stays paused across an engine restart.
+- Checked with the docker CLI and `docker compose top/pause/unpause`.
+- Not yet: if the engine dies between freezing a container and recording it, the record says running; `stop`, `kill` or `rm -f` still recover it.
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |

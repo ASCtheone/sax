@@ -364,3 +364,48 @@ func (w *task) Signal(ctx context.Context, sig syscall.Signal) error {
 	}
 	return err
 }
+
+// whole is the container's task; an exec process has no pause or pids.
+func (w *task) whole() (client.Task, error) {
+	t, ok := w.t.(client.Task)
+	if !ok {
+		return nil, fmt.Errorf("%w: not a container task", errdefs.ErrNotImplemented)
+	}
+	return t, nil
+}
+
+func (w *task) ctx(ctx context.Context) context.Context {
+	return namespaces.WithNamespace(context.WithoutCancel(ctx), w.namespace)
+}
+
+func (w *task) Pause(ctx context.Context) error {
+	t, err := w.whole()
+	if err != nil {
+		return err
+	}
+	return t.Pause(w.ctx(ctx))
+}
+
+func (w *task) Resume(ctx context.Context) error {
+	t, err := w.whole()
+	if err != nil {
+		return err
+	}
+	return t.Resume(w.ctx(ctx))
+}
+
+func (w *task) Pids(ctx context.Context) ([]int, error) {
+	t, err := w.whole()
+	if err != nil {
+		return nil, err
+	}
+	ps, err := t.Pids(w.ctx(ctx))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]int, len(ps))
+	for i, p := range ps {
+		out[i] = int(p.Pid)
+	}
+	return out, nil
+}

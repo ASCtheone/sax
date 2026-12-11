@@ -53,7 +53,7 @@ func (m *Manager) stopLocked(ctx context.Context, r Record, o api.StopOptions) e
 		return err
 	}
 	m.emit(r, events.ActionKill, map[string]string{"signal": strconv.Itoa(int(sig))})
-	if err := stopTask(ctx, task, ev, sig, timeout); err != nil {
+	if err := stopTask(ctx, task, ev, sig, timeout, func() { m.thaw(ctx, r, task) }); err != nil {
 		return err
 	}
 	m.settleStopped(r.ID)
@@ -61,12 +61,13 @@ func (m *Manager) stopLocked(ctx context.Context, r Record, o api.StopOptions) e
 	return nil
 }
 
-// stopTask sends sig, waits up to timeout seconds (forever if negative),
-// then kills.
-func stopTask(ctx context.Context, task Task, ev *event, sig syscall.Signal, timeout int) error {
+// stopTask sends sig, thaws the task so it can act on it (as dockerd
+// does), waits up to timeout seconds (forever if negative), then kills.
+func stopTask(ctx context.Context, task Task, ev *event, sig syscall.Signal, timeout int, thaw func()) error {
 	if err := task.Signal(ctx, sig); err != nil {
 		return killTask(ctx, task, ev)
 	}
+	thaw()
 	var expire <-chan time.Time
 	if timeout >= 0 {
 		t := time.NewTimer(time.Duration(timeout) * time.Second)
@@ -91,6 +92,7 @@ func killTask(ctx context.Context, task Task, ev *event) error {
 		default:
 		}
 	}
+	_ = task.Resume(ctx) // a paused task dies only once thawed; else a no-op
 	select {
 	case <-ev.done:
 		return nil
@@ -156,6 +158,11 @@ func (m *Manager) KillContainer(ctx context.Context, ref, signal string) error {
 	}
 	if err := task.Signal(ctx, sig); err != nil {
 		return fmt.Errorf("signal container: %w", err)
+	}
+	// dockerd thaws for the stop signal (any signal without one set): the
+	// container is meant to exit
+	if stop, _ := parseSignal(r.Config.StopSignal, syscall.SIGTERM); r.Config.StopSignal == "" || stop == sig {
+		m.thaw(ctx, r, task)
 	}
 	return nil
 }

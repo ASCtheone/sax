@@ -29,7 +29,7 @@ func (m *Manager) ContainerDiskUsage(ctx context.Context, items, sizes bool) (du
 		}
 		c.SizeRw = size
 		du.TotalSize += size
-		if c.State == container.StateRunning || c.State == container.StateRestarting {
+		if isUp(c.State) {
 			du.ActiveCount++
 		} else {
 			du.Reclaimable += size

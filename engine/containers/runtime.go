@@ -81,6 +81,11 @@ type Task interface {
 	Resize(ctx context.Context, width, height uint32) error
 	CloseStdin(ctx context.Context) error
 	Exited() <-chan Exit
+	// Pause freezes every process of the container; Resume thaws them.
+	Pause(ctx context.Context) error
+	Resume(ctx context.Context) error
+	// Pids lists the container's processes, as the machine numbers them.
+	Pids(ctx context.Context) ([]int, error)
 }
 
 // Runtime runs containers (containerd in production).

@@ -72,6 +72,27 @@ func (f *fakeContainers) RemoveContainer(_ context.Context, ref string, o Remove
 	return nil
 }
 
+func (f *fakeContainers) PauseContainer(_ context.Context, ref string) error {
+	f.record("pause " + ref)
+	return nil
+}
+
+func (f *fakeContainers) UnpauseContainer(_ context.Context, ref string) error {
+	if ref == "web" {
+		return errs.Conflict("container web is not paused")
+	}
+	f.record("unpause " + ref)
+	return nil
+}
+
+func (f *fakeContainers) ContainerTop(_ context.Context, ref, psArgs string) (container.TopResponse, error) {
+	if ref == "stopped" {
+		return container.TopResponse{}, errs.Conflict("container stopped is not running")
+	}
+	f.record("top " + ref + " " + psArgs)
+	return container.TopResponse{Titles: []string{"PID", "CMD"}, Processes: [][]string{{"1", "sleep 9"}}}, nil
+}
+
 func (f *fakeContainers) RenameContainer(_ context.Context, ref, name string) error {
 	f.record("rename " + ref + " " + name)
 	return nil
@@ -173,6 +194,11 @@ func TestContainerActions(t *testing.T) {
 		{http.MethodPost, "/containers/web/kill?signal=HUP", http.StatusNoContent},
 		{http.MethodPost, "/containers/stopped/kill", http.StatusConflict},
 		{http.MethodPost, "/containers/web/rename?name=front", http.StatusNoContent},
+		{http.MethodPost, "/containers/db/pause", http.StatusNoContent},
+		{http.MethodPost, "/containers/db/unpause", http.StatusNoContent},
+		{http.MethodPost, "/containers/web/unpause", http.StatusConflict},
+		{http.MethodGet, "/containers/web/top?ps_args=aux", http.StatusOK},
+		{http.MethodGet, "/containers/stopped/top", http.StatusConflict},
 		{http.MethodPost, "/containers/web/rename", http.StatusBadRequest},
 		{http.MethodDelete, "/containers/web?force=1", http.StatusNoContent},
 		{http.MethodDelete, "/containers/missing", http.StatusNotFound},
@@ -183,7 +209,7 @@ func TestContainerActions(t *testing.T) {
 			t.Fatalf("%s %s = %d (%s), want %d", st.method, st.path, rec.Code, rec.Body, st.code)
 		}
 	}
-	want := "start web|stop web t=3 s=SIGINT|stop web t=5 s=|stop web t=nil s=|restart web|kill web HUP|rename web front|rm web force"
+	want := "start web|stop web t=3 s=SIGINT|stop web t=5 s=|stop web t=nil s=|restart web|kill web HUP|rename web front|pause db|unpause db|top web aux|rm web force"
 	if got := strings.Join(fc.calls, "|"); got != want {
 		t.Fatalf("calls = %s\nwant    %s", got, want)
 	}
