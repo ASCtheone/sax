@@ -1,0 +1,62 @@
+name: Linux
+
+# sax on Linux hosts (roadmap phase 5): the release tarball, installed with
+# install.sh under systemd on each distribution's own containerd, passes
+# the Docker CLI compatibility suite.
+on:
+  pull_request:
+    paths:
+      - "packaging/linux/**"
+      - "engine/**"
+      - "internal/machine/**"
+      - "cmd_cm*.go"
+      - "go.mod"
+      - ".github/workflows/linux.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packaging/linux/**"
+      - "engine/**"
+      - "internal/machine/**"
+      - "cmd_cm*.go"
+      - "go.mod"
+
+permissions:
+  contents: read
+
+jobs:
+  tarball:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # git describe names the version
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            engine/go.sum
+      - name: Build
+        run: packaging/linux/build-tarball.sh amd64 dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sax-linux-amd64
+          path: dist/*.tar.gz
+          retention-days: 7
+
+  distro:
+    needs: tarball
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [ubuntu, fedora, arch]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: sax-linux-amd64
+          path: dist
+      - name: CLI suite on ${{ matrix.distro }}
+        run: packaging/linux/test-distro.sh ${{ matrix.distro }} dist/*.tar.gz
