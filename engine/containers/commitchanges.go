@@ -89,10 +89,10 @@ func (d *changeState) apply(c instructions.Command) error {
 	case *instructions.WorkdirCommand:
 		return d.workdir(c.Path)
 	case *instructions.CmdCommand:
-		d.cfg.Cmd = d.cmdLine(c.ShellDependantCmdLine)
+		d.cfg.Cmd, d.cfg.ArgsEscaped = d.cmdLine(c.ShellDependantCmdLine), false //nolint:staticcheck // Windows-only field; dockerd clears it on Linux
 		d.cmdSet = d.cmdSet || len(c.CmdLine) != 0
 	case *instructions.EntrypointCommand:
-		d.cfg.Entrypoint = d.cmdLine(c.ShellDependantCmdLine)
+		d.cfg.Entrypoint, d.cfg.ArgsEscaped = d.cmdLine(c.ShellDependantCmdLine), false //nolint:staticcheck // as for CMD
 		if !d.cmdSet {
 			d.cfg.Cmd = nil
 		}

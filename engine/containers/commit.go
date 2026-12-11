@@ -15,12 +15,12 @@ import (
 )
 
 // ContainerChanges implements api.ContainerBackend (docker diff).
+// The walk can take long, so stop and rm are not held up behind it.
 func (m *Manager) ContainerChanges(ctx context.Context, ref string) ([]container.FilesystemChange, error) {
-	r, unlock, err := m.locked(ref)
+	r, err := m.store.Get(ref)
 	if err != nil {
 		return nil, err
 	}
-	defer unlock()
 	cs, err := m.rt.Changes(ctx, r.ID)
 	if err != nil {
 		return nil, fmt.Errorf("changes of container %s: %w", r.ID, err)
@@ -32,6 +32,8 @@ func (m *Manager) ContainerChanges(ctx context.Context, ref string) ([]container
 // dockerd's CreateImageFromContainer: --change instructions apply to the
 // given config (else the container's), the container's config fills in
 // the rest, and a running container is frozen meanwhile unless asked not.
+// The op lock covers the checks and the freeze only: as with dockerd, a
+// long commit does not hold up stop, kill or rm (which then fail it).
 func (m *Manager) CommitContainer(ctx context.Context, o api.CommitOptions) (string, error) {
 	name, shown, err := commitRef(o.Repo, o.Tag)
 	if err != nil {
@@ -41,13 +43,17 @@ func (m *Manager) CommitContainer(ctx context.Context, o api.CommitOptions) (str
 	if err != nil {
 		return "", err
 	}
-	defer unlock()
 	switch r.State.Status {
 	case container.StateDead:
+		unlock()
 		return "", errs.Conflict(fmt.Sprintf("You cannot commit container %s which is Dead", r.ID))
 	case container.StateRemoving:
+		unlock()
 		return "", errs.Conflict(fmt.Sprintf("You cannot commit container %s which is being removed", r.ID))
 	}
+	resume := m.freezeForCommit(ctx, r, o.Pause)
+	unlock()
+	defer resume()
 	ctrCfg := m.commitBase(ctx, r)
 	user := ctrCfg
 	if o.Config != nil {
@@ -57,15 +63,8 @@ func (m *Manager) CommitContainer(ctx context.Context, o api.CommitOptions) (str
 	if err != nil {
 		return "", errs.Invalid(err.Error())
 	}
-	if o.Pause && r.State.Status == container.StateRunning {
-		if task := m.liveTask(r.ID); task != nil {
-			if err := task.Pause(ctx); err == nil {
-				defer func() { _ = task.Resume(context.WithoutCancel(ctx)) }()
-			}
-		}
-	}
 	id, err := m.rt.Commit(ctx, CommitSpec{
-		ID: r.ID, ImageName: r.ImageName, Platform: r.Platform, Ref: name,
+		ID: r.ID, ImageID: r.ImageID, ImageName: r.ImageName, Platform: r.Platform, Ref: name,
 		Author: o.Author, Comment: o.Comment, CreatedBy: strings.Join(r.Config.Cmd, " "),
 		Config: mergeCommitConfig(applied, ctrCfg),
 	})
@@ -77,6 +76,19 @@ func (m *Manager) CommitContainer(ctx context.Context, o api.CommitOptions) (str
 	}
 	m.emit(r, events.ActionCommit, map[string]string{"comment": o.Comment, "imageID": id, "imageRef": shown})
 	return id, nil
+}
+
+// freezeForCommit pauses a running container that is not paused yet;
+// the returned func thaws it.
+func (m *Manager) freezeForCommit(ctx context.Context, r Record, pause bool) func() {
+	if !pause || r.State.Status != container.StateRunning {
+		return func() {}
+	}
+	task := m.liveTask(r.ID)
+	if task == nil || task.Pause(ctx) != nil {
+		return func() {}
+	}
+	return func() { _ = task.Resume(context.WithoutCancel(ctx)) }
 }
 
 // commitBase is the container's config as dockerd keeps it: with the

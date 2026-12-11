@@ -360,6 +360,17 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - compose `mem_limit`/`cpus` and `deploy.resources` work.
 - Also found: containers get no `/sys/fs/cgroup` mount (dockerd mounts it read-only).
 
+**3.1d, part 2 (2026-12-11): `docker diff` and `docker commit` done.**
+- `diff` compares the container's rootfs with its image, with go-archive's `ChangesDirs` as dockerd uses. A running container's own rootfs mount is read; if the task exits mid-walk (its teardown unmounts it), the walk runs again on the snapshot.
+- Containers now get dockerd's init layer: an `<id>-init` snapshot between the image and the container, holding `/.dockerenv`, the `/etc` hosts, hostname and resolv.conf mount points, `/dev/pts`, `/dev/shm`, `/proc`, `/sys`, `/dev/console` and `/etc/mtab`. So `diff` and `commit` leave those out, as with dockerd. The paths resolve inside the rootfs, so an image's symlinks cannot place them outside it. `rm` removes the init snapshot.
+- `commit`:
+  - writes the diff as a gzip layer, then a config (dockerd's `generateCommitImageConfig`) and an OCI manifest, names the image or leaves it dangling, and unpacks it;
+  - builds on the image the container was created from (by ID), and checks that its layers are the ones under the container's snapshot, so a tag moved or removed since changes nothing;
+  - takes `--change` with dockerd's commit instructions (CMD, ENTRYPOINT, ENV, EXPOSE, LABEL, ONBUILD, STOPSIGNAL, USER, VOLUME, WORKDIR, HEALTHCHECK) through BuildKit's Dockerfile parser, then merges with the container's config as dockerd's `merge` does;
+  - pauses a running container by default (`--no-pause` to skip). The op lock covers only the checks and the pause, so a long commit does not hold up `stop` or `rm`.
+- `image inspect` shows `Comment` from the last history entry (`commit -m`).
+- Checked with the CLI: diff of running and stopped containers, commit with changes, author and message, untagged commits, empty commits, a commit after its base tag moved or was removed, a container that exits during `--no-pause`, and dockerd's errors for bad changes, signals and names.
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |

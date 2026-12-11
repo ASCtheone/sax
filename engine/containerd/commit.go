@@ -9,6 +9,7 @@ import (
 	"io"
 	"maps"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/containerd/containerd/v2/client"
@@ -19,10 +20,12 @@ import (
 	"github.com/containerd/platforms"
 	dockerspec "github.com/moby/docker-image-spec/specs-go/v1"
 	"github.com/opencontainers/go-digest"
+	"github.com/opencontainers/image-spec/identity"
 	"github.com/opencontainers/image-spec/specs-go"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
 	"github.com/asc/sax/engine/containers"
+	"github.com/asc/sax/engine/errs"
 )
 
 // emptyTarSize is a tar archive without entries: its two zero blocks.
@@ -42,8 +45,11 @@ func (r runtime) Commit(ctx context.Context, s containers.CommitSpec) (string, e
 	if err != nil {
 		return "", fmt.Errorf("platform %q: %w", s.Platform, err)
 	}
-	parentMan, parentCfg, err := r.parentImage(ctx, s.ImageName, p)
+	parentMan, parentCfg, err := r.parentImage(ctx, s, p)
 	if err != nil {
+		return "", err
+	}
+	if err := r.checkChain(ctx, s.ID, parentCfg); err != nil {
 		return "", err
 	}
 	var layer *ocispec.Descriptor
@@ -78,27 +84,76 @@ func (r runtime) Commit(ctx context.Context, s containers.CommitSpec) (string, e
 	return man.Digest.String(), nil
 }
 
-// parentImage reads the manifest and config the container was made from.
-// A removed image is an error, as dockerd reports for a missing parent.
-func (r runtime) parentImage(ctx context.Context, name string, p ocispec.Platform) (ocispec.Manifest, dockerspec.DockerOCIImage, error) {
+// parentImage reads the manifest and config the container was made from:
+// by the image ID it was created with (as dockerd keeps ImageManifest), so
+// a tag moved or removed since does not change the commit's base.
+func (r runtime) parentImage(ctx context.Context, s containers.CommitSpec, p ocispec.Platform) (ocispec.Manifest, dockerspec.DockerOCIImage, error) {
 	var cfg dockerspec.DockerOCIImage
-	rec, err := r.b.client.ImageService().Get(ctx, name)
-	if err != nil {
-		return ocispec.Manifest{}, cfg, fmt.Errorf("image %s: %w", familiar(name), err)
-	}
 	cs := r.b.client.ContentStore()
-	man, err := images.Manifest(ctx, cs, rec.Target, platforms.Only(p))
+	target, err := targetDescriptor(ctx, cs, digest.Digest(s.ImageID))
 	if err != nil {
-		return ocispec.Manifest{}, cfg, fmt.Errorf("image %s manifest: %w", familiar(name), err)
+		return ocispec.Manifest{}, cfg, fmt.Errorf("image %s of the container: %w", shortID(s.ImageID), err)
 	}
-	blob, err := content.ReadBlob(ctx, cs, man.Config)
+	man, err := images.Manifest(ctx, cs, target, platforms.Only(p))
 	if err != nil {
-		return ocispec.Manifest{}, cfg, fmt.Errorf("image %s config: %w", familiar(name), err)
+		return ocispec.Manifest{}, cfg, fmt.Errorf("image %s manifest: %w", shortID(s.ImageID), err)
 	}
-	if err := json.Unmarshal(blob, &cfg); err != nil {
-		return ocispec.Manifest{}, cfg, fmt.Errorf("image %s config: %w", familiar(name), err)
+	if err := readJSONBlob(ctx, cs, man.Config, &cfg); err != nil {
+		return ocispec.Manifest{}, cfg, fmt.Errorf("image %s config: %w", shortID(s.ImageID), err)
 	}
 	return man, cfg, nil
+}
+
+// targetDescriptor rebuilds an image target's descriptor from the content
+// store: its media type is in the blob itself.
+func targetDescriptor(ctx context.Context, cs content.Store, dgst digest.Digest) (ocispec.Descriptor, error) {
+	if err := dgst.Validate(); err != nil {
+		return ocispec.Descriptor{}, err
+	}
+	info, err := cs.Info(ctx, dgst)
+	if err != nil {
+		return ocispec.Descriptor{}, err
+	}
+	desc := ocispec.Descriptor{Digest: dgst, Size: info.Size}
+	var probe struct {
+		MediaType string            `json:"mediaType"`
+		Manifests []json.RawMessage `json:"manifests"`
+	}
+	if err := readJSONBlob(ctx, cs, desc, &probe); err != nil {
+		return ocispec.Descriptor{}, err
+	}
+	switch {
+	case probe.MediaType != "":
+		desc.MediaType = probe.MediaType
+	case probe.Manifests != nil:
+		desc.MediaType = ocispec.MediaTypeImageIndex
+	default:
+		desc.MediaType = ocispec.MediaTypeImageManifest
+	}
+	return desc, nil
+}
+
+// checkChain makes sure the image's layers are the ones under the
+// container's snapshot (below its init layer), so the diff is stacked on
+// what it was taken against.
+func (r runtime) checkChain(ctx context.Context, id string, cfg dockerspec.DockerOCIImage) error {
+	sn := r.b.client.SnapshotService(snapshotter)
+	info, err := sn.Stat(ctx, id)
+	if err != nil {
+		return fmt.Errorf("snapshot %s: %w", id, err)
+	}
+	parent := info.Parent
+	if strings.HasSuffix(parent, initSuffix) {
+		pi, err := sn.Stat(ctx, parent)
+		if err != nil {
+			return fmt.Errorf("snapshot %s: %w", parent, err)
+		}
+		parent = pi.Parent
+	}
+	if want := identity.ChainID(cfg.RootFS.DiffIDs).String(); parent != want {
+		return fmt.Errorf("the container's snapshot is not based on its image's layers (%s, want %s)", parent, want)
+	}
+	return nil
 }
 
 // writeLayer stores the diff from lower to upper as a gzip layer; nil
@@ -244,4 +299,18 @@ func (c *countWriter) Write(p []byte) (int, error) {
 	n, err := c.w.Write(p)
 	c.n += int64(n)
 	return n, err
+}
+
+func readJSONBlob(ctx context.Context, cs content.Provider, desc ocispec.Descriptor, v any) error {
+	b, err := content.ReadBlob(ctx, cs, desc)
+	if err != nil {
+		if errdefs.IsNotFound(err) {
+			return errs.NotFound(fmt.Sprintf("content %s is not available locally", desc.Digest))
+		}
+		return fmt.Errorf("read %s: %w", desc.Digest, err)
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		return fmt.Errorf("decode %s: %w", desc.Digest, err)
+	}
+	return nil
 }

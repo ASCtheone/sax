@@ -10,6 +10,7 @@ import (
 
 	"github.com/containerd/containerd/v2/client"
 	ctrs "github.com/containerd/containerd/v2/core/containers"
+	cfs "github.com/containerd/continuity/fs"
 	"github.com/containerd/errdefs"
 	"github.com/opencontainers/image-spec/identity"
 )
@@ -29,20 +30,25 @@ var initPaths = []string{
 }
 
 // setupInitLayer creates initPaths under root, leaving existing entries.
-// Parent directories it has to create get mode 0755.
+// Paths resolve as inside the container, so an image's symlinks (/dev ->
+// /run) cannot make them land outside root. Parent directories it has to
+// create get mode 0755.
 func setupInitLayer(root string) error {
 	for _, p := range initPaths {
 		p, link, isLink := strings.Cut(p, "->")
-		dst := filepath.Join(root, p)
+		dir, err := cfs.RootPath(root, filepath.Dir(strings.TrimSuffix(p, "/")))
+		if err != nil {
+			return fmt.Errorf("init layer %s: %w", p, err)
+		}
+		dst := filepath.Join(dir, filepath.Base(p))
 		if _, err := os.Lstat(dst); err == nil {
 			continue
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("init layer %s: %w", p, err)
 		}
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return fmt.Errorf("init layer %s: %w", p, err)
 		}
-		var err error
 		switch {
 		case isLink:
 			err = os.Symlink(link, dst)

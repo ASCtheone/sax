@@ -138,7 +138,8 @@ type Runtime interface {
 // CommitSpec is a docker commit, resolved.
 type CommitSpec struct {
 	ID                  string // the container
-	ImageName, Platform string // the image it was made from
+	ImageID             string // the image it was made from (target digest)
+	ImageName, Platform string // its name then, and the platform it runs
 	Ref                 string // normalized name for the image; "" leaves it dangling
 	Author, Comment     string
 	CreatedBy           string           // the history entry's command

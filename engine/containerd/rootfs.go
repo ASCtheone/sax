@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/containerd/containerd/v2/core/leases"
 	"github.com/containerd/containerd/v2/core/mount"
@@ -19,7 +20,10 @@ import (
 // withRoots calls fn with the container's image rootfs (lower: its
 // snapshot's parent, read-only) and its own rootfs (upper), both mounted.
 // A running container's upper is its live mount: mounting a live overlay
-// upper a second time is undefined behaviour. ctx must hold a lease.
+// upper a second time is undefined behaviour. If the task exits during
+// fn, its teardown unmounts that mount and fn saw part of an empty tree:
+// fn runs again on the snapshot, so it must be safe to repeat. ctx must
+// hold a lease.
 func (r runtime) withRoots(ctx context.Context, id string, fn func(lower, upper string) error) error {
 	sn := r.b.client.SnapshotService(snapshotter)
 	info, err := sn.Stat(ctx, id)
@@ -29,7 +33,10 @@ func (r runtime) withRoots(ctx context.Context, id string, fn func(lower, upper 
 	return r.withParent(ctx, info.Parent, func(lower string) error {
 		live := filepath.Join(taskStateDir, r.b.namespace, id, "rootfs")
 		if ok, _ := mountinfo.Mounted(live); ok {
-			return fn(lower, live)
+			err := fn(lower, live)
+			if still, _ := mountinfo.Mounted(live); still {
+				return err
+			}
 		}
 		ms, err := sn.Mounts(ctx, id)
 		if err != nil {
@@ -126,11 +133,15 @@ func overlayReadonly(opts []string) []string {
 	return append(out, "lowerdir="+upper)
 }
 
+// leaseLimit outlives any commit of a large rootfs; done releases the
+// lease earlier, and the limit only frees what a crashed engine held.
+const leaseLimit = 24 * time.Hour
+
 // leased returns a namespaced context holding a fresh lease, so that
 // views and new content survive garbage collection until done.
 func (r runtime) leased(ctx context.Context) (context.Context, func(), error) {
 	ctx = namespaces.WithNamespace(ctx, r.b.namespace)
-	ctx, done, err := r.b.client.WithLease(ctx, leases.WithRandomID(), leases.WithExpiration(cleanupLimit*20))
+	ctx, done, err := r.b.client.WithLease(ctx, leases.WithRandomID(), leases.WithExpiration(leaseLimit))
 	if err != nil {
 		return nil, nil, fmt.Errorf("lease: %w", err)
 	}

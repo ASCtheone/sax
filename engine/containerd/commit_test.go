@@ -111,3 +111,24 @@ func TestToFilesystemChanges(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+// An image's symlinked /dev or /etc must not make the init layer write
+// outside the rootfs.
+func TestSetupInitLayerSymlinks(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(root, "dev")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/"+filepath.Base(outside)+"-etc", filepath.Join(root, "etc")); err != nil {
+		t.Fatal(err)
+	}
+	if err := setupInitLayer(root); err != nil {
+		t.Fatal(err)
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Fatalf("wrote outside the rootfs: %v", entries)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.Base(outside)+"-etc", "hosts")); err != nil {
+		t.Fatalf("absolute symlink not resolved inside root: %v", err)
+	}
+}
