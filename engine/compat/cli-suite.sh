@@ -6,6 +6,8 @@
 # Needs the docker CLI with its compose and buildx plugins, curl, a registry
 # on localhost:5000 and the engine's BuildKit at BUILDKIT_ADDR.
 set -e
+# bash's set -e ignores "! cmd": each negative check below ends with
+# || exit, so a command that should fail and succeeds stops the suite.
 : "${DOCKER_HOST:?DOCKER_HOST must name the sax engine}"
 : "${BUILDKIT_ADDR:?BUILDKIT_ADDR must name the engine BuildKit}"
 SAX_BUILD=${SAX_BUILD:-sax-build}
@@ -21,8 +23,8 @@ docker images --tree
 docker tag alpine:3.22 sax/ci:v1
 docker image inspect sax/ci:v1 --format '{{.Os}} {{.RepoTags}}' | grep -q 'linux .*sax/ci:v1'
 docker rmi sax/ci:v1 alpine:3.22
-! docker image inspect alpine:3.22 >/dev/null 2>&1
-! docker pull alpine:no-such-tag-sax
+! docker image inspect alpine:3.22 >/dev/null 2>&1 || { echo "line $LINENO: expected to fail" >&2; exit 1; }
+! docker pull alpine:no-such-tag-sax || { echo "line $LINENO: expected to fail" >&2; exit 1; }
 docker pull alpine:3.22
 docker history alpine:3.22
 docker tag alpine:3.22 localhost:5000/sax/ci:v1
@@ -35,7 +37,7 @@ docker load -i /tmp/alpine.tar | grep -q 'Loaded image: alpine:3.22'
 docker pull localhost:5000/sax/ci:v1
 docker image prune -a -f | grep -q 'Total reclaimed space'
 test -z "$(docker images -q)"
-! docker login -u sax-ci-nobody -p wrong-pass
+! docker login -u sax-ci-nobody -p wrong-pass || { echo "line $LINENO: expected to fail" >&2; exit 1; }
 # containers
 docker run -d --name web alpine:3.22 sh -c 'echo hello-sax; sleep 300'
 sleep 1
@@ -51,7 +53,7 @@ test -z "$(docker ps -aq)"
 docker run -d --name iso --network none alpine:3.22 sh -c 'ip -o link | wc -l'
 docker wait iso | grep -q 0
 docker logs iso | grep -q '^1$'
-! docker run -d -p 8080:80 alpine:3.22 true
+! docker run -d -p 8080:80 alpine:3.22 true || { echo "line $LINENO: expected to fail" >&2; exit 1; }
 docker container prune -f
 # I/O: foreground run, piped stdin, exec, logs -f
 test "$(docker run --rm alpine:3.22 sh -c 'echo out; echo err >&2' 2>/dev/null)" = out
@@ -71,7 +73,7 @@ docker network create ci-app
 docker network ls --filter type=custom --format '{{.Name}}' | grep -qx ci-app
 docker run -d --name ci-web --network ci-app --network-alias www alpine:3.22 sleep 300
 docker run --rm --network ci-app alpine:3.22 sh -c 'nslookup ci-web && ping -c1 -W3 www'
-! docker run --rm alpine:3.22 nslookup ci-web
+! docker run --rm alpine:3.22 nslookup ci-web || { echo "line $LINENO: expected to fail" >&2; exit 1; }
 docker run --rm alpine:3.22 wget -q -T 10 -O /dev/null http://example.com
 docker run -d --name ci-other alpine:3.22 sleep 300
 docker network connect --alias db ci-app ci-other
@@ -79,11 +81,11 @@ docker exec ci-web nslookup db
 docker network disconnect ci-app ci-other
 test "$(docker run --rm --network container:ci-web alpine:3.22 cat /etc/hostname)" = "$(docker inspect -f '{{.Config.Hostname}}' ci-web)"
 docker network inspect ci-app --format '{{len .Containers}}' | grep -qx 1
-! docker network rm ci-app
-! docker run --rm --network ci-nope alpine:3.22 true
+! docker network rm ci-app || { echo "line $LINENO: expected to fail" >&2; exit 1; }
+! docker run --rm --network ci-nope alpine:3.22 true || { echo "line $LINENO: expected to fail" >&2; exit 1; }
 docker rm -f ci-web ci-other
 docker network rm ci-app
-! docker network rm bridge
+! docker network rm bridge || { echo "line $LINENO: expected to fail" >&2; exit 1; }
 mkdir -p /tmp/cnet && printf 'services:\n  db:\n    image: alpine:3.22\n    command: sleep 300\n  app:\n    image: alpine:3.22\n    command: sh -c "nslookup db && sleep 300"\n    depends_on: [db]\n' > /tmp/cnet/compose.yaml
 (cd /tmp/cnet && docker compose -p cnet up -d)
 sleep 3
@@ -97,10 +99,10 @@ curl -s --http0.9 -m5 http://127.0.0.1:18080/ | grep -q "$(docker inspect -f '{{
 docker port ci-p 80/tcp | grep -q '0.0.0.0:18080'
 docker port ci-p 81/tcp | grep -Eq '0.0.0.0:(3[2-9]|[45][0-9]|60)[0-9]{3}'
 docker ps --filter name=ci-p --format '{{.Ports}}' | grep -q '0.0.0.0:18080->80/tcp'
-! docker run -d --name ci-p2 -p 18080:80 alpine:3.22 sh -c 'while true; do hostname | nc -l -p 80; done' 2>/tmp/p2.err
+! docker run -d --name ci-p2 -p 18080:80 alpine:3.22 sh -c 'while true; do hostname | nc -l -p 80; done' 2>/tmp/p2.err || { echo "line $LINENO: expected to fail" >&2; exit 1; }
 grep -q 'port is already allocated' /tmp/p2.err
 docker stop -t 1 ci-p
-! curl -sf --http0.9 -m3 http://127.0.0.1:18080/
+! curl -sf --http0.9 -m3 http://127.0.0.1:18080/ || { echo "line $LINENO: expected to fail" >&2; exit 1; }
 docker start ci-p2
 sleep 1
 curl -s --http0.9 -m5 http://127.0.0.1:18080/ | grep -q "$(docker inspect -f '{{.Config.Hostname}}' ci-p2)"
@@ -115,10 +117,10 @@ docker run --rm -v ci-etc:/etc alpine:3.22 test -f /etc/os-release
 docker run --rm -v ci-etc:/x alpine:3.22 test -f /x/os-release
 mkdir -p /tmp/ci-bind && echo host > /tmp/ci-bind/h
 test "$(docker run --rm -v /tmp/ci-bind:/b:ro alpine:3.22 cat /b/h)" = host
-! docker run --rm -v /tmp/ci-bind:/b:ro alpine:3.22 touch /b/x
+! docker run --rm -v /tmp/ci-bind:/b:ro alpine:3.22 touch /b/x || { echo "line $LINENO: expected to fail" >&2; exit 1; }
 docker run --rm --tmpfs /scratch:size=1m alpine:3.22 sh -c 'mount | grep -q "/scratch type tmpfs"'
 docker run -d --name ci-v -v ci-data:/d --mount type=volume,target=/anon alpine:3.22 sleep 300
-! docker volume rm ci-data
+! docker volume rm ci-data || { echo "line $LINENO: expected to fail" >&2; exit 1; }
 test "$(docker inspect -f '{{len .Mounts}}' ci-v)" = 2
 test "$(docker volume ls -q | wc -l)" -eq 3
 docker rm -f -v ci-v
@@ -142,7 +144,7 @@ sleep 2
 test "$(docker inspect -f '{{.State.Status}}' ci-ru)" = exited
 test "$(docker inspect -f '{{.State.Status}}' ci-ra)" = exited
 docker rm ci-rf ci-ra ci-ru
-! docker run --rm --restart always alpine:3.22 true
+! docker run --rm --restart always alpine:3.22 true || { echo "line $LINENO: expected to fail" >&2; exit 1; }
 # health checks
 docker run -d --name ci-hok --health-cmd 'test -f /tmp/ready' --health-interval 1s --health-retries 2 alpine:3.22 sh -c 'sleep 2; touch /tmp/ready; sleep 300'
 docker run -d --name ci-hbad --health-cmd 'exit 1' --health-interval 1s --health-retries 2 alpine:3.22 sleep 300
@@ -161,7 +163,7 @@ docker system df -v | grep -q ci-df
 DOCKER_API_VERSION=1.47 docker system df | grep -q '^Images'
 docker system prune -f --filter 'label!=keep' | tee /tmp/prune.log
 grep -q 'Total reclaimed space: [1-9]' /tmp/prune.log
-! docker inspect ci-df >/dev/null 2>&1
+! docker inspect ci-df >/dev/null 2>&1 || { echo "line $LINENO: expected to fail" >&2; exit 1; }
 docker inspect ci-keep >/dev/null
 docker rm ci-keep
 # sax cm build: BuildKit's containerd worker in the engine's namespace
@@ -175,7 +177,7 @@ id=$("$SAX_BUILD" --addr "$BUILDKIT_ADDR" -q --target base --build-arg MSG=base 
 test -n "$id"
 docker images -q -f dangling=true | grep -q "$(echo ${id#sha256:} | cut -c1-12)"
 test "$(docker images -f reference=sax/built --format '{{.Tag}}')" = ci
-! "$SAX_BUILD" --addr "$BUILDKIT_ADDR" --target nope /tmp/bctx
+! "$SAX_BUILD" --addr "$BUILDKIT_ADDR" --target nope /tmp/bctx || { echo "line $LINENO: expected to fail" >&2; exit 1; }
 docker rmi sax/built:ci "$id"
 # docker build itself: buildx's docker driver on the engine's /grpc and /session
 docker buildx ls | grep -q ' docker '
