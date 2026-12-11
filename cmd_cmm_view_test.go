@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/asc/sax/internal/cmm"
+	"github.com/asc/sax/internal/vnet"
 )
 
 func TestCMMView(t *testing.T) {
@@ -99,4 +101,105 @@ func mustGetwd(t *testing.T) string {
 		t.Fatal(err)
 	}
 	return wd
+}
+
+func TestVnetPortRegistrar(t *testing.T) {
+	t.Setenv(vnet.EnvDir, "")
+	if vnetPortRegistrar(io.Discard) != nil {
+		t.Fatal("registrar outside a router")
+	}
+	dir := t.TempDir() // a router dir, which has ports/
+	if err := os.Mkdir(filepath.Join(dir, "ports"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(vnet.EnvDir, dir)
+	t.Setenv(vnet.EnvIP, "10.77.0.3")
+	reg := vnetPortRegistrar(io.Discard)
+	reg(map[uint16]uint16{80: 32771, 443: 32772})
+	if p, ok := vnet.LookupPort(dir, "10.77.0.3", 80); !ok || p != 32771 {
+		t.Fatalf("80 -> %d %v", p, ok)
+	}
+	reg(map[uint16]uint16{80: 32780})
+	if p, _ := vnet.LookupPort(dir, "10.77.0.3", 80); p != 32780 {
+		t.Fatalf("moved port = %d", p)
+	}
+	if _, ok := vnet.LookupPort(dir, "10.77.0.3", 443); ok {
+		t.Fatal("443 kept after it went away")
+	}
+	reg(map[uint16]uint16{})
+	if _, ok := vnet.LookupPort(dir, "10.77.0.3", 80); ok {
+		t.Fatal("80 kept with nothing running")
+	}
+}
+
+func TestCMMNetProject(t *testing.T) {
+	dir := t.TempDir()
+	yaml := "services:\n  web: {image: x, ports: ['8080:80', '9000/udp']}\n  api_v2: {image: x, ports: [{target: 3000, protocol: TCP}]}\n  worker.v1: {image: x}\n"
+	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p, err := cmm.Load(context.Background(), cmm.LoadOptions{WorkingDir: dir, Name: "my_shop"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("COMPOSE_PROFILES", "dev")
+	proj, notes, err := cmmNetProject(cmmGlobal{machine: "default"}, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proj.Name != "my-shop" || proj.Router != "my-shop" || len(proj.Sessions) != 3 {
+		t.Fatalf("project = %s %s %v", proj.Name, proj.Router, proj.Sessions)
+	}
+	if !slices.Equal(proj.Routes, []string{"api-v2.my-shop/* -> api-v2:3000", "web.my-shop/* -> web:80"}) {
+		t.Fatalf("routes = %v", proj.Routes)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "worker.v1") || proj.Sessions["worker-v1"].Cmd == "" {
+		t.Fatalf("notes = %v sessions %v", notes, proj.Sessions)
+	}
+	api := proj.Sessions["api-v2"]
+	if strings.Contains(api.Cmd, " up ") || !strings.HasSuffix(api.Cmd, " _tab api_v2") || !strings.Contains(api.Cmd, "-p my_shop") || api.Env["COMPOSE_PROFILES"] != "dev" {
+		t.Fatalf("app = %+v", api)
+	}
+	if other, _, _ := cmmNetProject(cmmGlobal{machine: "m2"}, p); other.Name != "m2-my-shop" {
+		t.Fatalf("machine m2 router = %q", other.Name)
+	}
+	if _, _, err := proj.Plan(); err != nil { // a valid sax net project
+		t.Fatalf("plan: %v", err)
+	}
+	// a router of that name sax cmm did not make is refused
+	views := t.TempDir()
+	oldDir, oldStore := cmmViewDir, cmmStore
+	t.Cleanup(func() { cmmViewDir, cmmStore = oldDir, oldStore })
+	cmmViewDir = func() (string, error) { return views, nil }
+	store := vnet.NewStore(t.TempDir())
+	cmmStore = func() vnet.Store { return store }
+	r, _, err := proj.Plan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(r); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := cmmNetUp(&out, cmmGlobal{machine: "default"}, p, false); err == nil || !strings.Contains(err.Error(), "not made by sax cmm") {
+		t.Fatalf("foreign router: %v", err)
+	}
+	// marked as my_shop's: project my-shop (same router name) still may not use it
+	if err := cmmNetMark("my-shop", cmmNetOwner("default", "my_shop")); err != nil {
+		t.Fatal(err)
+	}
+	p.Name = "my-shop"
+	if err := cmmNetUp(&out, cmmGlobal{machine: "default"}, p, false); err == nil || !strings.Contains(err.Error(), "not made by sax cmm") {
+		t.Fatalf("colliding project: %v", err)
+	}
+	cmmNetDown(&out, "default", "my-shop") // not its router: left alone
+	if _, err := store.Get("my-shop"); err != nil {
+		t.Fatalf("router taken down by another project: %v", err)
+	}
+	if !cmmNetOwnedBy("my-shop", cmmNetOwner("default", "my_shop")) || cmmNetOwnedBy("my-shop", cmmNetOwner("m2", "my_shop")) {
+		t.Fatal("owner check")
+	}
+	if dnsLabel("_A_b_") != "a-b" {
+		t.Fatal(dnsLabel("_A_b_"))
+	}
 }

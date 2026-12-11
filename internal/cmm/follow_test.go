@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/netip"
 	"strings"
 	"sync"
 	"testing"
@@ -65,11 +66,23 @@ func TestFollowService(t *testing.T) {
 	var out syncBuf
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- r.FollowService(ctx, &out, "web") }()
+	var portsMu sync.Mutex
+	var portMaps []map[uint16]uint16
+	onPorts := func(m map[uint16]uint16) {
+		portsMu.Lock()
+		portMaps = append(portMaps, m)
+		portsMu.Unlock()
+	}
+	go func() { done <- r.FollowService(ctx, &out, "web", onPorts) }()
 	eventually(t, "both replicas' logs", func() bool {
 		return strings.Contains(out.String(), "demo-web-1 | hello 1") && strings.Contains(out.String(), "demo-web-2 | hello 2")
 	})
 	time.Sleep(20 * time.Millisecond) // many polls: the same runs are not streamed again
+	portsMu.Lock()
+	if len(portMaps) != 1 || len(portMaps[0]) != 1 || portMaps[0][80] != 8080 {
+		t.Fatalf("port maps = %v (want one report, 80->8080, no udp)", portMaps)
+	}
+	portsMu.Unlock()
 	if got := out.String(); strings.Count(got, "hello 1") != 1 || strings.Count(got, "http://localhost:8080") != 1 || strings.Contains(got, "9090") {
 		t.Fatalf("out = %q", got)
 	}
@@ -118,11 +131,34 @@ func TestFollowService(t *testing.T) {
 	eng.broken = false
 	eng.mu.Unlock()
 	eventually(t, "waiting line", func() bool { return strings.Contains(out.String(), "waiting for it") })
+	eventually(t, "ports withdrawn", func() bool {
+		portsMu.Lock()
+		defer portsMu.Unlock()
+		return len(portMaps) >= 2 && len(portMaps[len(portMaps)-1]) == 0
+	})
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	if err := r.FollowService(context.Background(), &out, "nope"); err == nil {
+	if err := r.FollowService(context.Background(), &out, "nope", nil); err == nil {
 		t.Fatal("unknown service")
+	}
+}
+
+func TestReportPortsFilters(t *testing.T) {
+	var got []map[uint16]uint16
+	f := &follower{onPorts: func(m map[uint16]uint16) { got = append(got, m) }}
+	f.reportPorts(nil) // nothing yet, nothing to withdraw
+	cs := []container.Summary{{State: container.StateRunning, Ports: []container.PortSummary{
+		{PrivatePort: 80, PublicPort: 8080, Type: "TCP", IP: netip.MustParseAddr("0.0.0.0")},
+		{PrivatePort: 81, PublicPort: 8081, Type: "tcp", IP: netip.MustParseAddr("192.168.1.5")}, // not on loopback
+		{PrivatePort: 82, PublicPort: 8082, Type: "tcp", IP: netip.MustParseAddr("127.0.0.1")},
+		{PrivatePort: 53, PublicPort: 5353, Type: "udp"},
+	}}}
+	f.reportPorts(cs)
+	f.reportPorts(cs) // unchanged: not reported again
+	f.reportPorts(nil)
+	if len(got) != 2 || len(got[0]) != 2 || got[0][80] != 8080 || got[0][82] != 8082 || len(got[1]) != 0 {
+		t.Fatalf("reports = %v", got)
 	}
 }

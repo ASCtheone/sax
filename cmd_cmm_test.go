@@ -9,12 +9,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/asc/sax/internal/vnet"
 )
 
 // no test may reach a real machine: every socket lookup misses
 func init() {
 	cmmSocket = func(string) (string, error) { return "/nonexistent/sax-test/docker.sock", nil }
 	cmmSessions = newFakeRunner()
+	cmmStore = func() vnet.Store { return vnet.NewStore("/nonexistent/sax-test/vnet") }
 	cmmViewDir = func() (string, error) { return "", errors.New("tests set their own view dir") }
 }
 

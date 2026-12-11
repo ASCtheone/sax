@@ -13,6 +13,7 @@ import (
 
 	"github.com/asc/sax/internal/cmm"
 	"github.com/asc/sax/internal/server"
+	"github.com/asc/sax/internal/vnet"
 	"github.com/compose-spec/compose-go/v2/types"
 )
 
@@ -132,6 +133,18 @@ func openView(run sessionRunner, name string, tabs []server.TabSpec) (map[string
 // cmmTab is a service's tab: a shell that runs sax cmm _tab SERVICE (its
 // URLs, then its logs), so Ctrl-C leaves a shell in the project folder.
 func cmmTab(g cmmGlobal, p *types.Project, svc string) server.TabSpec {
+	argv := append(cmmArgv(g, p), "_tab", svc)
+	env := []string{"DISABLE_AUTO_UPDATE=true"}
+	for _, kv := range os.Environ() { // COMPOSE_PROFILES, COMPOSE_FILE, ... as this shell has them
+		if strings.HasPrefix(kv, "COMPOSE_") {
+			env = append(env, kv)
+		}
+	}
+	return server.TabSpec{Name: svc, Cmd: []string{userShell()}, Dir: p.WorkingDir, Env: env, Input: shellJoin(argv)}
+}
+
+// cmmArgv is `sax cmm` with the flags that select project p from anywhere.
+func cmmArgv(g cmmGlobal, p *types.Project) []string {
 	exe, err := os.Executable()
 	if err != nil {
 		exe = "sax"
@@ -149,14 +162,7 @@ func cmmTab(g cmmGlobal, p *types.Project, svc string) server.TabSpec {
 		}
 		argv = append(argv, "--env-file", e)
 	}
-	argv = append(argv, "_tab", svc)
-	env := []string{"DISABLE_AUTO_UPDATE=true"}
-	for _, kv := range os.Environ() { // COMPOSE_PROFILES, COMPOSE_FILE, ... as this shell has them
-		if strings.HasPrefix(kv, "COMPOSE_") {
-			env = append(env, kv)
-		}
-	}
-	return server.TabSpec{Name: svc, Cmd: []string{userShell()}, Dir: p.WorkingDir, Env: env, Input: shellJoin(argv)}
+	return argv
 }
 
 // cmmCloseView closes a project's view session, if sax cmm opened it.
@@ -206,7 +212,7 @@ func cmmTabCommand(ctx context.Context, g cmmGlobal, args []string, out io.Write
 	for reported := false; ; {
 		r, err := cmmRunner(ctx, g, out)
 		if err == nil {
-			return r.FollowService(ctx, out, args[0])
+			return r.FollowService(ctx, out, args[0], vnetPortRegistrar(out))
 		}
 		if !errors.Is(err, errMachineDown) {
 			return err
@@ -219,6 +225,36 @@ func cmmTabCommand(ctx context.Context, g cmmGlobal, args []string, out io.Write
 		case <-ctx.Done():
 			return nil
 		case <-time.After(2 * time.Second):
+		}
+	}
+}
+
+// vnetPortRegistrar makes a service's published ports reachable inside the
+// sax net router the tab runs in (sax net up with cm: apps): each
+// <app ip>:<container port> is registered as served on
+// 127.0.0.1:<host port> by this process, the way the shim registers an
+// app's listeners. The gateway routes and the router's other apps then
+// reach the service by name. Outside a router it does nothing; entries
+// lapse when this process exits.
+func vnetPortRegistrar(out io.Writer) func(map[uint16]uint16) {
+	dir, ip := os.Getenv(vnet.EnvDir), os.Getenv(vnet.EnvIP)
+	if dir == "" || ip == "" {
+		return nil
+	}
+	registered := map[uint16]bool{}
+	return func(ports map[uint16]uint16) {
+		for cport := range registered {
+			if _, ok := ports[cport]; !ok {
+				vnet.UnregisterPort(dir, ip, int(cport))
+				delete(registered, cport)
+			}
+		}
+		for cport, hport := range ports {
+			if err := vnet.RegisterPort(dir, ip, int(cport), int(hport), os.Getpid()); err != nil {
+				fmt.Fprintf(out, "vnet: register %s:%d: %v\n", ip, cport, err)
+				continue
+			}
+			registered[cport] = true
 		}
 	}
 }

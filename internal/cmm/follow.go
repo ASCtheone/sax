@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"sort"
 	"strings"
 	"sync"
@@ -22,11 +23,13 @@ var followPoll = time.Second
 // replicas restart independently: a restarted container is picked up from
 // its new start (the engine's clock, not this host's), a new container from
 // its first line. It runs until ctx is done, waiting out a stopped machine.
-func (r *Runner) FollowService(ctx context.Context, w io.Writer, service string) error {
+// onPorts, if set, gets the service's published TCP ports (container port
+// to host port) whenever they change, and an empty map once none runs.
+func (r *Runner) FollowService(ctx context.Context, w io.Writer, service string, onPorts func(map[uint16]uint16)) error {
 	if _, err := r.Project.GetService(service); err != nil {
 		return err
 	}
-	f := &follower{r: r, service: service, out: &lockedWriter{w: w}, streams: map[string]string{}, reported: map[string]bool{}}
+	f := &follower{r: r, service: service, out: &lockedWriter{w: w}, streams: map[string]string{}, reported: map[string]bool{}, onPorts: onPorts}
 	first := true
 	for {
 		f.poll(ctx, first)
@@ -34,6 +37,7 @@ func (r *Runner) FollowService(ctx context.Context, w io.Writer, service string)
 		select {
 		case <-ctx.Done():
 			f.wg.Wait()
+			f.reportPorts(nil) // withdraw what was reported
 			return nil
 		case <-time.After(followPoll):
 		}
@@ -51,6 +55,8 @@ type follower struct {
 	reported map[string]bool   // messages already shown once
 	urls     string
 	waiting  bool
+	onPorts  func(map[uint16]uint16)
+	ports    map[uint16]uint16 // last reported
 }
 
 // poll looks at the containers once and starts a stream for each one
@@ -61,6 +67,7 @@ func (f *follower) poll(ctx context.Context, first bool) {
 		if ctx.Err() == nil {
 			f.once("machine", fmt.Sprintf("%s: %v (retrying)\n", f.service, err))
 		}
+		f.reportPorts(nil) // unknown: nothing to route to
 		return
 	}
 	delete(f.reported, "machine")
@@ -68,6 +75,7 @@ func (f *follower) poll(ctx context.Context, first bool) {
 		f.out.writeLine([]byte(urls))
 		f.urls = urls
 	}
+	f.reportPorts(cs)
 	if !anyRunning(cs) {
 		if !f.waiting {
 			f.out.writeLine([]byte(fmt.Sprintf("%s: not running; waiting for it (sax cmm up -d %s)\n", f.service, f.service)))
@@ -174,4 +182,30 @@ func serviceURLs(service string, cs []container.Summary) string {
 		fmt.Fprintf(&b, "%s ➜ http://localhost:%d\n", service, port)
 	}
 	return b.String()
+}
+
+// reportPorts passes the running containers' published TCP ports to
+// onPorts when they differ from the last report (the first replica wins a
+// container port).
+func (f *follower) reportPorts(cs []container.Summary) {
+	if f.onPorts == nil {
+		return
+	}
+	ports := map[uint16]uint16{}
+	for _, c := range cs {
+		if c.State != container.StateRunning {
+			continue
+		}
+		for _, p := range c.Ports {
+			onLoopback := !p.IP.IsValid() || p.IP.IsUnspecified() || p.IP.IsLoopback()
+			if _, ok := ports[p.PrivatePort]; !ok && onLoopback && p.PublicPort != 0 && strings.EqualFold(p.Type, "tcp") {
+				ports[p.PrivatePort] = p.PublicPort
+			}
+		}
+	}
+	if maps.Equal(ports, f.ports) && (f.ports != nil || len(ports) == 0) {
+		return // unchanged, or nothing reported yet and nothing to report
+	}
+	f.ports = ports
+	f.onPorts(maps.Clone(ports))
 }
