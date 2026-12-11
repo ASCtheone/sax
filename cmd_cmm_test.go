@@ -118,3 +118,39 @@ func TestParseExec(t *testing.T) {
 		t.Fatal("exit error text")
 	}
 }
+
+func TestParseRun(t *testing.T) {
+	o, err := parseRun([]string{"--rm", "--name", "x", "-e", "A=1", "--entrypoint", "", "--service-ports", "--no-deps", "web", "sh", "-c", "ls"}, true)
+	if err != nil || !o.Rm || o.Name != "x" || o.Env[0] != "A=1" || o.Entrypoint == nil || len(o.Entrypoint) != 0 ||
+		!o.ServicePorts || !o.NoDeps || o.Service != "web" || strings.Join(o.Cmd, " ") != "sh -c ls" || !o.TTY || !o.Interactive {
+		t.Fatalf("run = %+v %v", o, err)
+	}
+	if o, _ := parseRun([]string{"--entrypoint", "/bin/sh", "web"}, false); len(o.Entrypoint) != 1 || o.TTY {
+		t.Fatalf("entrypoint/tty = %+v", o)
+	}
+	if o, _ := parseRun([]string{"web"}, true); o.Entrypoint != nil {
+		t.Fatal("entrypoint set without the flag")
+	}
+	if o, _ := parseRun([]string{"-d", "web"}, true); o.TTY || o.Interactive {
+		t.Fatal("detached run attached")
+	}
+	if _, err := parseRun(nil, true); err == nil {
+		t.Fatal("run without a service")
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  web: {image: nginx}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := runCMM([]string{"--project-directory", dir, "up", "--build", "--no-build"}, &out, &errOut); code != 2 {
+		t.Fatalf("--build --no-build: %d", code)
+	}
+}
+
+func TestResolveEnv(t *testing.T) {
+	host := map[string]string{"HOME_X": "/h"}
+	got := resolveEnv([]string{"A=1", "HOME_X", "UNSET"}, func(k string) (string, bool) { v, ok := host[k]; return v, ok })
+	if strings.Join(got, ",") != "A=1,HOME_X=/h" {
+		t.Fatalf("resolveEnv = %v", got)
+	}
+}

@@ -66,8 +66,11 @@ func (r *Runner) waitCondition(ctx context.Context, id, name, cond string) error
 }
 
 func conditionWord(cond string) string {
-	if cond == types.ServiceConditionHealthy {
+	switch cond {
+	case types.ServiceConditionHealthy:
 		return "Healthy"
+	case "ready":
+		return "Ready"
 	}
 	return "Exited"
 }
@@ -92,6 +95,17 @@ func conditionMet(name, cond string, st *container.State) (bool, error) {
 			return false, fmt.Errorf("container %s exited (%d)", name, st.ExitCode)
 		}
 		return false, nil
+	case "ready": // --wait: running, and healthy if it has a healthcheck
+		if st.Health != nil {
+			return conditionMet(name, types.ServiceConditionHealthy, st)
+		}
+		if st.Running {
+			return true, nil
+		}
+		if st.Restarting || st.Status == container.StateCreated {
+			return false, nil
+		}
+		return false, fmt.Errorf("container %s exited (%d)", name, st.ExitCode)
 	case types.ServiceConditionCompletedSuccessfully:
 		if st.Running || st.Restarting || st.Status == container.StateCreated {
 			return false, nil

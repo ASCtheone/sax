@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/asc/sax/internal/cmm"
 	"github.com/asc/sax/internal/machine"
@@ -21,7 +22,11 @@ const cmmUsage = `usage: sax cmm [-f FILE]... [-p NAME] [--profile P]... [--env-
 Compose on a sax machine (compose.yaml, as docker compose reads it).
 
 commands:
-  up [-d] [--force-recreate] [--no-recreate] [--remove-orphans] [--pull always|missing|never] [SERVICE...]
+  up [-d] [--build|--no-build] [--wait [--wait-timeout S]] [--force-recreate] [--no-recreate]
+     [--remove-orphans] [--pull always|missing|never] [SERVICE...]
+  build [--no-cache] [--pull] [-q] [SERVICE...]
+  run [--rm] [-d] [-T] [--no-deps] [--service-ports] [--name N] [--entrypoint E]
+      [-e K=V] [-u USER] [-w DIR] SERVICE [COMMAND [ARGS...]]
   down [-v] [--remove-orphans]
   ps [-a] [-q] [SERVICE...]
   logs [-f] [-t] [-n N] [--no-log-prefix] [SERVICE...]
@@ -120,12 +125,23 @@ func cmmCommand(ctx context.Context, g cmmGlobal, cmd string, args []string, out
 		fs.BoolVar(&o.NoRecreate, "no-recreate", false, "")
 		fs.BoolVar(&o.RemoveOrphans, "remove-orphans", false, "")
 		fs.StringVar(&o.Pull, "pull", "", "")
+		fs.BoolVar(&o.Build, "build", false, "")
+		fs.BoolVar(&o.NoBuild, "no-build", false, "")
+		fs.BoolVar(&o.Wait, "wait", false, "")
+		waitTimeout := fs.Int("wait-timeout", 0, "")
 		services, err := parseInterspersed(fs, args)
 		if err != nil {
 			return err
 		}
 		if o.ForceRecreate && o.NoRecreate {
 			return usageError{errors.New("--force-recreate and --no-recreate are incompatible")}
+		}
+		if o.Build && o.NoBuild {
+			return usageError{errors.New("--build and --no-build are incompatible")}
+		}
+		if o.Wait {
+			*detach = true // --wait implies -d, as in compose
+			o.WaitTimeout = time.Duration(*waitTimeout) * time.Second
 		}
 		if !cmm.ValidPull(o.Pull) {
 			return usageError{fmt.Errorf("invalid --pull %q", o.Pull)}
@@ -249,5 +265,5 @@ func cmmRunner(ctx context.Context, g cmmGlobal, out io.Writer) (*cmm.Runner, er
 	if err != nil {
 		return nil, fmt.Errorf("connect to machine %s: %w", g.machine, err)
 	}
-	return &cmm.Runner{Engine: c, Project: p, Out: out}, nil
+	return &cmm.Runner{Engine: c, Project: p, Out: out, Builder: cmmBuilder(g.machine)}, nil
 }

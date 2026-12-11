@@ -419,7 +419,14 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - Volumes: named volumes, binds (short syntax creates the host path, as compose does) and tmpfs. File secrets and configs are mounted read-only.
   - Networks: with aliases, priority and `ipv4_address`. `service:` references in `network_mode`, `pid`, `ipc`, `uts` and `volumes_from` are resolved, and `platform` is honoured.
 - **Unsupported keys** give an error naming each one: swarm `deploy.mode`, non-bridge networks, environment and external secrets and configs, link aliases, `external_links`, `ipv6_address`/`mac_address`, `container_name` with replicas, models, gpus, providers.
-- **Not yet:** `build` (and `up --build`), `run`, `--wait`, `top`/`events`/`cp`. The config hash is sax's own, so switching between `docker compose up` and `sax cmm up` recreates the containers once.
+- **Not yet:** `top`/`events`/`cp`. The config hash is sax's own, so switching between `docker compose up` and `sax cmm up` recreates the containers once.
+
+**4.1b (2026-12-11): build, run, --wait.**
+- **`build [--no-cache] [--pull] [-q] [SERVICE...]`:** each `build:` runs through the same sax-build helper as `sax cm build`, on the machine's BuildKit, tagged `<project>-<service>` (or `image:`) and with `build.tags`. Supported: `context`, `dockerfile`, `dockerfile_inline`, `target`, `args`, `labels`, `no_cache`, `pull`. `secrets`, `ssh`, `additional_contexts`, `cache_to`, several platforms, entitlements and a build network fail with their names.
+- **`up`:** builds a missing image, or every one with `--build` or `pull_policy: build`. `--no-build` refuses to build.
+- **`run`:** brings up the service's dependencies (not with `--no-deps`), and attaches before starting, so no output is lost. It returns the command's exit code. Also: `--rm`, `-d`, `-T`, `--name`, `--entrypoint`, `-e`, `-u`, `-w`, `--service-ports`. A one-off never restarts, carries the oneoff label, and gets the service's profile enabled, as in compose.
+- **`up --wait [--wait-timeout S]`:** implies `-d`, then waits until each container is running, healthy where it has a healthcheck. A one-shot another service waits on with `service_completed_successfully` must instead exit 0.
+- Checked on the machine: a Dockerfile build with build args, `up --build --wait` (healthy), an inline Dockerfile, `run --rm` of a profile service (its dependency comes up healthy first), and a `run` exit code of 5.
 
 ### Phase 1: Core runtime
 

@@ -49,7 +49,7 @@ func (r *Runner) ensureImage(ctx context.Context, s types.ServiceConfig, flag st
 		return id, nil
 	}
 	if s.Build != nil {
-		return "", fmt.Errorf("service %q needs its image built: run sax cmm build %s first", s.Name, s.Name)
+		return "", fmt.Errorf("service %q needs its image built: sax cmm build %s (or up without --no-build)", s.Name, s.Name)
 	}
 	return r.pullID(ctx, s, ref)
 }

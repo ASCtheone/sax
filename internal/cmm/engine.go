@@ -31,6 +31,8 @@ type Engine interface {
 	ExecStart(ctx context.Context, id string, o client.ExecStartOptions) (client.ExecStartResult, error)
 	ExecAttach(ctx context.Context, id string, o client.ExecAttachOptions) (client.ExecAttachResult, error)
 	ExecInspect(ctx context.Context, id string, o client.ExecInspectOptions) (client.ExecInspectResult, error)
+	ContainerAttach(ctx context.Context, id string, o client.ContainerAttachOptions) (client.ContainerAttachResult, error)
+	ContainerWait(ctx context.Context, id string, o client.ContainerWaitOptions) client.ContainerWaitResult
 }
 
 var _ Engine = (*client.Client)(nil)

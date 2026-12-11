@@ -19,6 +19,7 @@ type Runner struct {
 	Engine  Engine
 	Project *types.Project
 	Out     io.Writer
+	Builder Builder // builds images for build: services; nil, none can be built
 }
 
 func (r *Runner) say(kind, name, what string) {
