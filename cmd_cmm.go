@@ -1,0 +1,253 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+
+	"github.com/asc/sax/internal/cmm"
+	"github.com/asc/sax/internal/machine"
+)
+
+const cmmUsage = `usage: sax cmm [-f FILE]... [-p NAME] [--profile P]... [--env-file F]...
+               [--project-directory DIR] [--machine NAME] COMMAND [ARGS]
+
+Compose on a sax machine (compose.yaml, as docker compose reads it).
+
+commands:
+  up [-d] [--force-recreate] [--no-recreate] [--remove-orphans] [--pull always|missing|never] [SERVICE...]
+  down [-v] [--remove-orphans]
+  ps [-a] [-q] [SERVICE...]
+  logs [-f] [-t] [-n N] [--no-log-prefix] [SERVICE...]
+  exec [-T] [-d] [-u USER] [-w DIR] [-e K=V] [--index N] SERVICE COMMAND [ARGS...]
+  restart | stop | start | pull [SERVICE...]
+  config [--services]
+
+Objects carry docker compose's labels, so docker compose (DOCKER_HOST set
+to the machine, or sax cm context) sees the same projects.`
+
+// cmmGlobal are the project flags before the command.
+type cmmGlobal struct {
+	load    cmm.LoadOptions
+	machine string
+}
+
+type multiFlag []string
+
+func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
+func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
+
+func parseCMMGlobal(args []string) (cmmGlobal, []string, error) {
+	var g cmmGlobal
+	fs := flag.NewFlagSet("cmm", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var files, profiles, envFiles multiFlag
+	fs.Var(&files, "f", "compose file")
+	fs.Var(&files, "file", "compose file")
+	fs.Var(&profiles, "profile", "profile")
+	fs.Var(&envFiles, "env-file", "env file")
+	fs.StringVar(&g.load.Name, "p", "", "project name")
+	fs.StringVar(&g.load.Name, "project-name", "", "project name")
+	fs.StringVar(&g.load.WorkingDir, "project-directory", "", "project directory")
+	fs.StringVar(&g.machine, "machine", machine.DefaultName, "sax machine")
+	if err := fs.Parse(args); err != nil {
+		return g, nil, err
+	}
+	g.load.Files, g.load.Profiles, g.load.EnvFiles = files, profiles, envFiles
+	return g, fs.Args(), nil
+}
+
+func doCMM(args []string) {
+	os.Exit(runCMM(args, os.Stdout, os.Stderr))
+}
+
+func runCMM(args []string, out, errOut io.Writer) int {
+	g, rest, err := parseCMMGlobal(args)
+	if errors.Is(err, flag.ErrHelp) {
+		fmt.Fprintln(out, cmmUsage)
+		return 0
+	}
+	if err != nil || len(rest) == 0 {
+		fmt.Fprintln(errOut, cmmUsage)
+		return 2
+	}
+	cmd, cmdArgs := rest[0], rest[1:]
+	if cmd == "help" || cmd == "-h" || cmd == "--help" {
+		fmt.Fprintln(out, cmmUsage)
+		return 0
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if err := cmmCommand(ctx, g, cmd, cmdArgs, out); err != nil {
+		var usage usageError
+		var exit exitCodeError
+		if errors.As(err, &exit) {
+			return exit.code
+		}
+		if errors.As(err, &usage) {
+			fmt.Fprintf(errOut, "sax cmm %s: %v\n%s\n", cmd, err, cmmUsage)
+			return 2
+		}
+		fmt.Fprintln(errOut, "sax cmm:", err)
+		return 1
+	}
+	return 0
+}
+
+type usageError struct{ error }
+
+func cmmCommand(ctx context.Context, g cmmGlobal, cmd string, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	switch cmd {
+	case "config":
+		services := fs.Bool("services", false, "")
+		if err := parseNoArgs(fs, args); err != nil {
+			return err
+		}
+		return cmmConfig(ctx, g, *services, out)
+	case "up":
+		var o cmm.UpOptions
+		detach := fs.Bool("d", false, "")
+		fs.BoolVar(detach, "detach", false, "")
+		fs.BoolVar(&o.ForceRecreate, "force-recreate", false, "")
+		fs.BoolVar(&o.NoRecreate, "no-recreate", false, "")
+		fs.BoolVar(&o.RemoveOrphans, "remove-orphans", false, "")
+		fs.StringVar(&o.Pull, "pull", "", "")
+		services, err := parseInterspersed(fs, args)
+		if err != nil {
+			return err
+		}
+		if o.ForceRecreate && o.NoRecreate {
+			return usageError{errors.New("--force-recreate and --no-recreate are incompatible")}
+		}
+		if !cmm.ValidPull(o.Pull) {
+			return usageError{fmt.Errorf("invalid --pull %q", o.Pull)}
+		}
+		g.load.Services = services
+		r, err := cmmRunner(ctx, g, out)
+		if err != nil {
+			return err
+		}
+		if *detach {
+			return r.Up(ctx, o)
+		}
+		return upAttached(ctx, r, o, services, out)
+	case "down":
+		var o cmm.DownOptions
+		fs.BoolVar(&o.Volumes, "v", false, "")
+		fs.BoolVar(&o.Volumes, "volumes", false, "")
+		fs.BoolVar(&o.RemoveOrphans, "remove-orphans", false, "")
+		if err := parseNoArgs(fs, args); err != nil {
+			return err
+		}
+		r, err := cmmRunner(ctx, g, out)
+		if err != nil {
+			return err
+		}
+		return r.Down(ctx, o)
+	case "ps":
+		var o cmm.PsOptions
+		fs.BoolVar(&o.All, "a", false, "")
+		fs.BoolVar(&o.All, "all", false, "")
+		fs.BoolVar(&o.Quiet, "q", false, "")
+		services, err := parseInterspersed(fs, args)
+		if err != nil {
+			return err
+		}
+		o.Services = services
+		r, err := cmmRunner(ctx, g, out)
+		if err != nil {
+			return err
+		}
+		return r.Ps(ctx, out, o)
+	}
+	return cmmOps(ctx, g, cmd, args, out)
+}
+
+// parseInterspersed parses flags anywhere among the positional args, as
+// docker compose (cobra) does: up web -d, up -d web --force-recreate.
+func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, usageError{err}
+		}
+		args = fs.Args()
+		if len(args) == 0 {
+			return pos, nil
+		}
+		if args[0] == "--" {
+			return append(pos, args[1:]...), nil
+		}
+		pos, args = append(pos, args[0]), args[1:]
+	}
+}
+
+// parseNoArgs parses flags and refuses positional args (down web would
+// otherwise take the whole project down).
+func parseNoArgs(fs *flag.FlagSet, args []string) error {
+	pos, err := parseInterspersed(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 0 {
+		return usageError{fmt.Errorf("%s takes no service names (got %s)", fs.Name(), strings.Join(pos, " "))}
+	}
+	return nil
+}
+
+func cmmConfig(ctx context.Context, g cmmGlobal, servicesOnly bool, out io.Writer) error {
+	p, err := cmm.Load(ctx, g.load)
+	if err != nil {
+		return err
+	}
+	if servicesOnly {
+		for _, s := range p.ServiceNames() {
+			fmt.Fprintln(out, s)
+		}
+		return nil
+	}
+	b, err := p.MarshalYAML()
+	if err != nil {
+		return fmt.Errorf("render project: %w", err)
+	}
+	_, err = out.Write(b)
+	return err
+}
+
+// cmmSocket is a machine's Docker API socket; tests point it elsewhere so
+// they never drive a real machine.
+var cmmSocket = func(name string) (string, error) {
+	m, err := machine.NewManager()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(m.Dir(name), "docker.sock"), nil
+}
+
+// cmmRunner loads the project and connects to the machine's Docker API.
+func cmmRunner(ctx context.Context, g cmmGlobal, out io.Writer) (*cmm.Runner, error) {
+	p, err := cmm.Load(ctx, g.load)
+	if err != nil {
+		return nil, err
+	}
+	sock, err := cmmSocket(g.machine)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat(sock); err != nil {
+		return nil, fmt.Errorf("machine %q is not running (sax cm machine start %s)", g.machine, g.machine)
+	}
+	c, err := cmm.Connect("unix://" + sock)
+	if err != nil {
+		return nil, fmt.Errorf("connect to machine %s: %w", g.machine, err)
+	}
+	return &cmm.Runner{Engine: c, Project: p, Out: out}, nil
+}

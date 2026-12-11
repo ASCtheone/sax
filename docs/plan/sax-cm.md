@@ -401,6 +401,26 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - `sax cm context link [machine]` links `/var/run/docker.sock` to the machine through sudo, only when asked. It needs `--force` to replace a link pointing elsewhere, and never touches a real socket (another engine).
 - Checked with the real docker CLI (`docker context ls`, `docker ps`, `docker version`) using a throwaway `DOCKER_CONFIG`.
 
+**4.1a (2026-12-11): `sax cmm`, first part.** `internal/cmm` loads compose files with compose-go (v2.16, which still builds with the Go 1.24 the release uses) and drives the machine's Docker API through the moby client.
+- **Loading:** `compose.yaml` and its overrides, `.env`, `COMPOSE_*`, profiles, extends and include, `-f`/`-p`/`--profile`/`--env-file`/`--project-directory`.
+- **Labels:** it writes docker compose's own labels (project, service, number, config hash, image ID, depends_on), so `docker compose ls/ps/down` see sax projects.
+- **Commands:**
+  - `up` (attached, or `-d`), `down [-v] [--remove-orphans]`, `ps`, `logs [-f]`, `exec` (TTY, `-T`, `-d`, `-u`, `-w`, `-e`, `--index`, the command's exit code), `restart`, `stop`, `start`, `pull`, `config [--services]`.
+  - Flags may follow service names, as with compose.
+- **`up`:**
+  - Networks and volumes are created; external ones must exist.
+  - Each service starts once its dependencies are `service_started`, `service_healthy` or `service_completed_successfully`.
+  - Replicas (scale, `deploy.replicas`), and scale-down removes the extras.
+  - A container is recreated when its config hash or image changes, or when the service it joins with `network_mode: service:` was recreated. `--force-recreate`/`--no-recreate` apply.
+  - Orphans are reported, or removed with `--remove-orphans`.
+  - Pull policies, including errors the registry reports in the pull stream.
+- **Conversion:**
+  - Ports and expose (with ranges), environment, healthcheck, restart and `deploy.restart_policy`, resources (top-level and `deploy.resources`), ulimits, devices, logging, init, tmpfs and DNS.
+  - Volumes: named volumes, binds (short syntax creates the host path, as compose does) and tmpfs. File secrets and configs are mounted read-only.
+  - Networks: with aliases, priority and `ipv4_address`. `service:` references in `network_mode`, `pid`, `ipc`, `uts` and `volumes_from` are resolved, and `platform` is honoured.
+- **Unsupported keys** give an error naming each one: swarm `deploy.mode`, non-bridge networks, environment and external secrets and configs, link aliases, `external_links`, `ipv6_address`/`mac_address`, `container_name` with replicas, models, gpus, providers.
+- **Not yet:** `build` (and `up --build`), `run`, `--wait`, `top`/`events`/`cp`. The config hash is sax's own, so switching between `docker compose up` and `sax cmm up` recreates the containers once.
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |
