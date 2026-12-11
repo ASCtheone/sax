@@ -39,6 +39,34 @@ bridge (`sax0`), networks that avoid the host's, and sockets under
 **Uninstall:** `sudo ./install.sh --uninstall` (add `--purge` to delete
 `/var/lib/sax`).
 
+## Without root (rootless)
+
+Each user can run their own engine, with no root and no `sax` group:
+containerd, BuildKit and the engine run in a user namespace made by
+rootlesskit (shipped in `libexec/sax`), with the user's subordinate IDs.
+
+```
+systemctl --user enable --now sax-rootless
+export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/sax/engine.sock
+export SAX_ENGINE_SOCK=$XDG_RUNTIME_DIR/sax/engine.sock         # sax cmm, sax cm
+export SAX_BUILDKIT_SOCK=$XDG_RUNTIME_DIR/sax/buildkit/buildkitd.sock
+sudo loginctl enable-linger $USER                               # optional: start at boot
+```
+
+- Needs `newuidmap`/`newgidmap` (`uidmap`, `shadow-utils` or `shadow`), the
+  user in `/etc/subuid` and `/etc/subgid` (`useradd` does it), and `ip`.
+- Networking: slirp4netns when installed (recommended), else pasta, else
+  rootlesskit's built-in gvisor-tap-vsock, under which containers can reach
+  services on the host's `127.0.0.1`. Published ports are opened on the host
+  as the user, so ports below 1024 need
+  `sysctl net.ipv4.ip_unprivileged_port_start`.
+- On hosts that restrict unprivileged user namespaces (Ubuntu 24.04 and
+  later), the installers load an AppArmor profile, `sax-rootlesskit`, that
+  lets sax's rootlesskit create one.
+- State lives in `~/.local/share/sax`; stopping the unit stops the user's
+  containers. Containers get no AppArmor profile (an unprivileged engine
+  can't load one); seccomp applies as usual.
+
 ## Build the tarball
 
 ```
