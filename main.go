@@ -152,6 +152,12 @@ func main() {
 		return
 	}
 
+	// Compose on a machine: sax cmm <command>
+	if len(args) > 0 && args[0] == "cmm" {
+		doCMM(args[1:])
+		return
+	}
+
 	// Container machines: sax cm machine <command>
 	if len(args) > 0 && args[0] == "cm" {
 		doCM(args[1:])
