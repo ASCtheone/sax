@@ -45,5 +45,6 @@ tar -xzf "$work/$cni" -C "$stage/libexec/cni" ./bridge ./host-local ./loopback .
 
 here=$root/packaging/linux
 cp "$here/install.sh" "$here/sax-engine.service" "$here/sax-buildkitd.service" "$here/README.md" "$stage/"
+chmod 0755 "$stage/install.sh"
 tar -czf "$out/$name.tar.gz" -C "$work" "$name"
 echo "$out/$name.tar.gz"
