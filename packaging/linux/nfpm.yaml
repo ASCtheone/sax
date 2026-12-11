@@ -22,14 +22,12 @@ overrides:
     depends:
       - containerd | containerd.io
       - iptables
-    recommends:
-      - uidmap # newuidmap/newgidmap: rootless containers with more than one user ID
+      - uidmap # newuidmap/newgidmap, for rootless mode
   rpm:
     depends:
       - containerd
       - iptables
-    recommends:
-      - shadow-utils # newuidmap/newgidmap
+      - shadow-utils # newuidmap/newgidmap, for rootless mode
 
 contents:
   - src: ${STAGE}/bin/sax

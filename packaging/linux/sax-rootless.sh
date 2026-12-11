@@ -92,16 +92,23 @@ if [ -z "$net" ]; then
 		fi
 	done
 fi
-if ! command -v newuidmap >/dev/null 2>&1; then
-	echo "sax-rootless: newuidmap/newgidmap not found (package uidmap or shadow-utils): containers get one user ID only" >&2
+if ! command -v newuidmap >/dev/null 2>&1 || ! command -v newgidmap >/dev/null 2>&1; then
+	echo "sax-rootless: newuidmap and newgidmap are required: apt install uidmap | dnf install shadow-utils | pacman -S shadow" >&2
+	exit 1
 fi
+if ! grep -q "^$(id -un):" /etc/subuid 2>/dev/null; then
+	echo "sax-rootless: $(id -un) has no subordinate user IDs in /etc/subuid: sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $(id -un)" >&2
+	exit 1
+fi
+loopback=--disable-host-loopback # containers can't reach the host's 127.0.0.1
+[ "$net" != gvisor-tap-vsock ] || loopback= # not supported there (rootlesskit 3.4)
 mkdir -p "$run"
 rm -rf "$run/rootlesskit"
 export _SAX_ROOTLESS_CHILD=1
 # --cgroupns with --evacuate-cgroup2: the unit's delegated cgroup is the
 # namespace's root, so the engine sets container limits under it
 exec "$rootlesskit" --state-dir="$run/rootlesskit" --net="$net" --mtu=1500 \
-	--disable-host-loopback --port-driver=builtin \
+	$loopback --port-driver=builtin \
 	--copy-up=/etc --copy-up=/run --propagation=rslave \
 	--pidns --cgroupns --evacuate-cgroup2=rootlesskit \
 	"$0" "$@"
