@@ -11,7 +11,7 @@
 #   DOCKER_HOST=unix://$XDG_RUNTIME_DIR/sax/engine.sock
 #
 # Run it as the sax-rootless.service user unit, or by hand. Environment:
-#   SAX_ROOTLESS_NET  rootlesskit network driver: pasta, slirp4netns, or
+#   SAX_ROOTLESS_NET  rootlesskit network driver: slirp4netns, pasta, or
 #                     gvisor-tap-vsock (built in; the default when neither
 #                     binary is installed)
 #   SAX_ROOTLESSKIT   the rootlesskit binary
@@ -85,7 +85,7 @@ rootlesskit=${SAX_ROOTLESSKIT:-$(find_bin rootlesskit)} || { echo "sax-rootless:
 net=${SAX_ROOTLESS_NET:-}
 if [ -z "$net" ]; then
 	net=gvisor-tap-vsock
-	for n in pasta slirp4netns; do
+	for n in slirp4netns pasta; do # pasta: rootlesskit needs a very recent one
 		if command -v $n >/dev/null 2>&1; then
 			net=$n
 			break
@@ -107,7 +107,7 @@ ports=builtin
 [ "$net" != pasta ] || ports=implicit
 if [ "$net" = gvisor-tap-vsock ]; then
 	loopback= # not supported there (rootlesskit 3.4)
-	echo "sax-rootless: neither pasta nor slirp4netns is installed: using gvisor-tap-vsock, where containers can reach services on this host's 127.0.0.1 (install passt to prevent that)" >&2
+	echo "sax-rootless: neither pasta nor slirp4netns is installed: using gvisor-tap-vsock, where containers can reach services on this host's 127.0.0.1 (install slirp4netns to prevent that)" >&2
 fi
 mkdir -p "$run"
 rm -rf "$run/rootlesskit"

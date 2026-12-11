@@ -24,14 +24,14 @@ overrides:
       - iptables
       - uidmap # newuidmap/newgidmap, for rootless mode
     recommends:
-      - passt # pasta: rootless networking that keeps containers off the host's loopback
+      - slirp4netns # rootless networking that keeps containers off the host's loopback
   rpm:
     depends:
       - containerd
       - iptables
       - shadow-utils # newuidmap/newgidmap, for rootless mode
     recommends:
-      - passt
+      - slirp4netns
 
 contents:
   - src: ${STAGE}/bin/sax
