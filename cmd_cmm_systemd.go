@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 
 	"github.com/asc/sax/internal/cmm"
 	"github.com/asc/sax/internal/machine"
@@ -33,9 +34,14 @@ func cmmSystemd(ctx context.Context, g cmmGlobal, fs *flag.FlagSet, args []strin
 	if exe, err = filepath.EvalSymlinks(exe); err != nil {
 		return fmt.Errorf("locate sax: %w", err)
 	}
-	flags, err := cmmProjectFlags(g, p.Name, p.ComposeFiles)
+	flags, err := cmmProjectFlags(g, p.Name, p.WorkingDir, p.ComposeFiles)
 	if err != nil {
 		return err
+	}
+	for _, w := range append([]string{exe, p.WorkingDir}, flags...) {
+		if strings.ContainsFunc(w, unicode.IsControl) {
+			return fmt.Errorf("%q has a control character, which a unit file can't hold", w)
+		}
 	}
 	unit := systemdUnit(systemdSpec{Project: p.Name, WorkingDir: p.WorkingDir, Sax: exe, Flags: flags, User: *user})
 	if *dir == "" {
@@ -52,17 +58,22 @@ func cmmSystemd(ctx context.Context, g cmmGlobal, fs *flag.FlagSet, args []strin
 	}
 	fmt.Fprintf(out, "wrote %s\n  %s daemon-reload && %s enable --now %s\n",
 		filepath.Join(*dir, name), ctl, ctl, strings.TrimSuffix(name, ".service"))
+	if *user {
+		fmt.Fprintln(out, "  to start it at boot, before you log in: sudo loginctl enable-linger $USER")
+	}
 	return nil
 }
 
 // cmmProjectFlags are the sax cmm flags that load this project again from
-// anywhere: absolute files, the project name, profiles, env files.
-func cmmProjectFlags(g cmmGlobal, name string, files []string) ([]string, error) {
+// anywhere: absolute files, the project directory (its .env, relative
+// paths), the project name, profiles, env files. The environment of the
+// shell is not captured: put variables in an env file.
+func cmmProjectFlags(g cmmGlobal, name, dir string, files []string) ([]string, error) {
 	var flags []string
 	for _, f := range files {
 		flags = append(flags, "-f", f)
 	}
-	flags = append(flags, "-p", name)
+	flags = append(flags, "--project-directory", dir, "-p", name)
 	for _, p := range g.load.Profiles {
 		flags = append(flags, "--profile", p)
 	}

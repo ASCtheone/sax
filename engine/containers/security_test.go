@@ -27,6 +27,10 @@ func TestParseSecurityOpt(t *testing.T) {
 		{[]string{"seccomp={not json"}, Security{}, "seccomp"},
 		{[]string{"frobnicate=1"}, Security{}, "invalid --security-opt"},
 		{[]string{"apparmor="}, Security{}, "apparmor"},
+		{[]string{"seccomp={}"}, Security{}, "seccomp=unconfined"},
+		{[]string{"seccomp=null"}, Security{}, "seccomp=unconfined"},
+		{[]string{"writable-cgroups"}, Security{WritableCgroups: true}, ""},
+		{[]string{"writable-cgroups=false"}, Security{}, ""},
 	} {
 		got, err := ParseSecurityOpt(c.opts)
 		if c.err != "" {
@@ -36,8 +40,27 @@ func TestParseSecurityOpt(t *testing.T) {
 			continue
 		}
 		if err != nil || got.Seccomp != c.want.Seccomp || got.AppArmor != c.want.AppArmor || got.NoNewPrivileges != c.want.NoNewPrivileges ||
-			got.UnmaskPaths != c.want.UnmaskPaths || strings.Join(got.Label, ",") != strings.Join(c.want.Label, ",") {
+			got.UnmaskPaths != c.want.UnmaskPaths || got.WritableCgroups != c.want.WritableCgroups || strings.Join(got.Label, ",") != strings.Join(c.want.Label, ",") {
 			t.Errorf("%q = %+v %v, want %+v", c.opts, got, err, c.want)
 		}
+	}
+}
+
+// The docker CLI sends systempaths=unconfined as empty MaskedPaths and
+// ReadonlyPaths; API clients may send their own lists.
+func TestSecurityPaths(t *testing.T) {
+	var s Security
+	s.SetPaths(nil, nil)
+	if s.UnmaskPaths || s.MaskedPaths != nil || s.ReadonlyPaths != nil {
+		t.Fatalf("no lists: %+v", s)
+	}
+	s.SetPaths([]string{}, []string{})
+	if !s.UnmaskPaths {
+		t.Fatalf("empty lists: %+v", s)
+	}
+	s = Security{}
+	s.SetPaths([]string{"/proc/kcore"}, nil)
+	if s.UnmaskPaths || s.MaskedPaths == nil || (*s.MaskedPaths)[0] != "/proc/kcore" || s.ReadonlyPaths != nil {
+		t.Fatalf("own masked list: %+v", s)
 	}
 }

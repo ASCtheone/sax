@@ -2,9 +2,8 @@ package containerd
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"log"
+	"os"
 	"strings"
 	"sync"
 
@@ -20,47 +19,54 @@ import (
 )
 
 // AppArmorProfile is the engine's AppArmor profile for containers, as
-// dockerd's docker-default: generated and loaded on the first container.
+// dockerd's docker-default (an alias of it here): generated and loaded
+// when a container needs it and it is not loaded.
 const AppArmorProfile = "sax-default"
 
 // The host's security modules; tests replace them.
 var (
 	apparmorSupported = apparmor.HostSupports
-	loadAppArmor      = loadAppArmorProfile // security_linux.go
+	apparmorLoaded    = apparmorProfileLoaded // security_linux.go
+	loadAppArmor      = loadAppArmorProfile   // security_linux.go
+	loadSeccomp       = loadSeccompProfile    // security_linux.go
 	selinuxEnabled    = selinux.GetEnabled
 	initLabels        = label.InitLabels
+	rootless          = func() bool { return os.Getenv("ROOTLESSKIT_STATE_DIR") != "" }
 )
 
-var (
-	apparmorOnce  sync.Once
-	apparmorReady bool
-)
+var apparmorMu sync.Mutex
 
-// defaultAppArmor loads the engine's profile once and reports whether
-// containers get it. A host whose profile can't be loaded (no
-// apparmor_parser) runs containers without one, as the log says.
-func defaultAppArmor() bool {
-	apparmorOnce.Do(func() {
-		if !apparmorSupported() {
-			return
-		}
-		if err := loadAppArmor(AppArmorProfile); err != nil {
-			log.Printf("AppArmor is enabled but profile %s could not be loaded, containers run without it: %v", AppArmorProfile, err)
-			return
-		}
-		apparmorReady = true
-	})
-	return apparmorReady
+// useAppArmor reports whether containers get AppArmor profiles: the host
+// has AppArmor and the engine may load profiles (a rootless engine may
+// not, so it uses none, as rootless dockerd).
+func useAppArmor() bool { return apparmorSupported() && !rootless() }
+
+// ensureAppArmor loads the engine's profile unless it is loaded: on each
+// create, so a profile unloaded since (apparmor_parser -R) comes back, and
+// a failed load fails the create rather than running it unconfined.
+func ensureAppArmor() error {
+	apparmorMu.Lock()
+	defer apparmorMu.Unlock()
+	if apparmorLoaded(AppArmorProfile) {
+		return nil
+	}
+	if err := loadAppArmor(AppArmorProfile); err != nil {
+		return fmt.Errorf("AppArmor is enabled but the profile %s could not be loaded (is apparmor_parser installed?): %w", AppArmorProfile, err)
+	}
+	return nil
 }
 
 // SecurityOptions lists the security features /info reports, as dockerd.
 func SecurityOptions() []string {
 	opts := []string{"name=seccomp,profile=builtin"}
-	if defaultAppArmor() {
+	if useAppArmor() {
 		opts = append(opts, "name=apparmor")
 	}
 	if selinuxEnabled() {
 		opts = append(opts, "name=selinux")
+	}
+	if rootless() {
+		opts = append(opts, "name=rootless")
 	}
 	return append(opts, "name=cgroupns")
 }
@@ -80,17 +86,12 @@ func securityOpts(s saxc.CreateSpec) ([]oci.SpecOpts, error) {
 			opts = append(opts, withSeccompJSON(sec.Seccomp))
 		}
 	}
-	switch sec.AppArmor {
-	case "":
-		if !s.Privileged && defaultAppArmor() {
-			opts = append(opts, withAppArmor(AppArmorProfile))
-		}
-	case "unconfined":
-	default:
-		if !apparmorSupported() {
-			return nil, fmt.Errorf("AppArmor profile %q: AppArmor is not enabled on this host", sec.AppArmor)
-		}
-		opts = append(opts, withAppArmor(sec.AppArmor))
+	aa, err := appArmorOpt(sec.AppArmor, s.Privileged)
+	if err != nil {
+		return nil, err
+	}
+	if aa != nil {
+		opts = append(opts, aa)
 	}
 	if sec.NoNewPrivileges {
 		opts = append(opts, oci.WithNoNewPrivileges)
@@ -99,6 +100,9 @@ func securityOpts(s saxc.CreateSpec) ([]oci.SpecOpts, error) {
 	}
 	if sec.UnmaskPaths {
 		opts = append(opts, withUnmaskedPaths)
+	}
+	if sec.MaskedPaths != nil || sec.ReadonlyPaths != nil {
+		opts = append(opts, withPaths(sec.MaskedPaths, sec.ReadonlyPaths))
 	}
 	if len(sec.Label) > 0 && selinuxEnabled() {
 		process, mount, err := initLabels(sec.Label)
@@ -110,19 +114,45 @@ func securityOpts(s saxc.CreateSpec) ([]oci.SpecOpts, error) {
 	return opts, nil
 }
 
-// withSeccompJSON applies a seccomp profile given as JSON. Docker's format
-// reads as the OCI one: defaultAction and syscalls (names, action, args,
-// errnoRet); its archMap and includes/excludes are not applied.
+// appArmorOpt is the container's AppArmor profile: the engine's by
+// default (none for privileged containers), none when unconfined, or one
+// loaded on the host by name; docker-default is the engine's.
+func appArmorOpt(profile string, privileged bool) (oci.SpecOpts, error) {
+	switch profile {
+	case "unconfined":
+		return nil, nil
+	case "":
+		if privileged || !useAppArmor() {
+			return nil, nil
+		}
+		profile = AppArmorProfile
+	case "docker-default":
+		profile = AppArmorProfile
+	}
+	if !useAppArmor() {
+		return nil, fmt.Errorf("AppArmor profile %q: AppArmor is not available to this engine (not enabled on the host, or a rootless engine)", profile)
+	}
+	if profile == AppArmorProfile {
+		if err := ensureAppArmor(); err != nil {
+			return nil, err
+		}
+	}
+	return withAppArmor(profile), nil
+}
+
+// withSeccompJSON applies a seccomp profile in Docker's format, read as
+// dockerd reads it (architectures, includes and excludes by capability
+// and kernel, the old "name" field).
 func withSeccompJSON(profile string) oci.SpecOpts {
 	return func(_ context.Context, _ oci.Client, _ *containers.Container, s *specs.Spec) error {
-		var sc specs.LinuxSeccomp
-		if err := json.Unmarshal([]byte(profile), &sc); err != nil {
+		sc, err := loadSeccomp(profile, s)
+		if err != nil {
 			return fmt.Errorf("seccomp profile: %w", err)
 		}
 		if s.Linux == nil {
 			s.Linux = &specs.Linux{}
 		}
-		s.Linux.Seccomp = &sc
+		s.Linux.Seccomp = sc
 		return nil
 	}
 }
@@ -152,6 +182,22 @@ func withAppArmor(profile string) oci.SpecOpts {
 			s.Process = &specs.Process{}
 		}
 		s.Process.ApparmorProfile = profile
+		return nil
+	}
+}
+
+// withPaths sets the masked and read-only paths an API client gave.
+func withPaths(masked, readonly *[]string) oci.SpecOpts {
+	return func(_ context.Context, _ oci.Client, _ *containers.Container, s *specs.Spec) error {
+		if s.Linux == nil {
+			s.Linux = &specs.Linux{}
+		}
+		if masked != nil {
+			s.Linux.MaskedPaths = *masked
+		}
+		if readonly != nil {
+			s.Linux.ReadonlyPaths = *readonly
+		}
 		return nil
 	}
 }

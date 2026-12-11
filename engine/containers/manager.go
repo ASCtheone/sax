@@ -310,6 +310,7 @@ func (m *Manager) createSpec(r Record) CreateSpec {
 	s.Mounts = m.mountSpecs(r)
 	s.Resources, _ = linuxResources(r.HostConfig.Resources) // checked at create
 	s.Security, _ = ParseSecurityOpt(r.HostConfig.SecurityOpt)
+	s.Security.SetPaths(r.HostConfig.MaskedPaths, r.HostConfig.ReadonlyPaths)
 	return s
 }
 

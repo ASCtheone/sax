@@ -94,7 +94,7 @@ func etcMounts(s saxc.CreateSpec) []specs.Mount {
 // (its namespace's root), read-only unless privileged.
 func cgroupMount(s saxc.CreateSpec) specs.Mount {
 	mode := "ro"
-	if s.Privileged {
+	if s.Privileged || s.Security.WritableCgroups {
 		mode = "rw"
 	}
 	return specs.Mount{Destination: "/sys/fs/cgroup", Type: "cgroup", Source: "cgroup", Options: []string{mode, "nosuid", "noexec", "nodev"}}

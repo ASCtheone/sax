@@ -43,8 +43,8 @@ func TestCMMSystemd(t *testing.T) {
 		"After=sax-engine.service",
 		"Type=oneshot", "RemainAfterExit=yes",
 		"WorkingDirectory=" + dir + "\n", // a path setting: never quoted
-		` cmm -f "` + filepath.Join(dir, "compose.yaml") + `" -p shop up -d --remove-orphans`,
-		` cmm -f "` + filepath.Join(dir, "compose.yaml") + `" -p shop stop`,
+		` cmm -f "` + filepath.Join(dir, "compose.yaml") + `" --project-directory "` + dir + `" -p shop up -d --remove-orphans`,
+		` cmm -f "` + filepath.Join(dir, "compose.yaml") + `" --project-directory "` + dir + `" -p shop stop`,
 		"WantedBy=multi-user.target",
 	} {
 		if !strings.Contains(unit, want) {
@@ -84,6 +84,25 @@ func TestCMMSystemd(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "systemctl enable --now sax-cmm-shop") {
 		t.Errorf("no hint after writing: %s", out.String())
+	}
+
+	out.Reset()
+	if code := runCMM([]string{"-p", "shop", "systemd", "--user", "-o", o}, &out, &errOut); code != 0 || !strings.Contains(out.String(), "loginctl enable-linger") {
+		t.Errorf("--user -o: exit %d, no linger hint: %s", code, out.String())
+	}
+
+	// a newline in a path would add a directive to the unit
+	bad := filepath.Join(t.TempDir(), "x\nExecStartPre=evil")
+	if err := os.MkdirAll(bad, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bad, "compose.yaml"), []byte("services:\n  web:\n    image: nginx\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	errOut.Reset()
+	if code := runCMM([]string{"-p", "shop", "--project-directory", bad, "-f", filepath.Join(bad, "compose.yaml"), "systemd"}, &out, &errOut); code != 1 ||
+		!strings.Contains(errOut.String(), "control character") {
+		t.Errorf("newline in path: exit %d: %s", code, errOut.String())
 	}
 
 	if code := runCMM([]string{"-p", "shop", "systemd", "web"}, &out, &errOut); code != 2 {
