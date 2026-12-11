@@ -178,6 +178,14 @@ func TestReattachAfterRestart(t *testing.T) {
 	if code := waitCode(t, ch); code != 5 {
 		t.Fatalf("exit after reattach = %d", code)
 	}
+	// the first manager still watches the task too: let it finish its own
+	// exit bookkeeping (state, log) before the directory goes
+	for i := 0; i < 100; i++ {
+		if fi, err := first.InspectContainer(ctx, id); err != nil || !fi.State.Running {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	if err := second.RemoveContainer(ctx, id, api.RemoveOptions{}); err != nil {
 		t.Fatal(err)
 	}
