@@ -1,15 +1,16 @@
 #!/bin/sh
 # Runs the Docker CLI compatibility suite (engine/compat/cli-suite.sh) on a
 # Linux distribution, with no VM: the distribution boots with systemd in a
-# privileged container, sax is installed from the tarball with install.sh
-# on the distribution's own containerd, and the suite runs against it.
-#   packaging/linux/test-distro.sh ubuntu|fedora|arch TARBALL
+# privileged container, sax is installed on the distribution's own
+# containerd, and the suite runs against it. PACKAGE is the tarball
+# (installed with install.sh), a .deb or an .rpm (the package manager).
+#   packaging/linux/test-distro.sh ubuntu|fedora|arch PACKAGE
 # Needs docker (the host's engine runs the test container). KEEP=1 keeps
 # the container afterwards (sax-distro-<name>).
 set -eu
 
-distro=${1:?usage: test-distro.sh ubuntu|fedora|arch TARBALL}
-tarball=${2:?usage: test-distro.sh ubuntu|fedora|arch TARBALL}
+distro=${1:?usage: test-distro.sh ubuntu|fedora|arch PACKAGE}
+pkg=${2:?usage: test-distro.sh ubuntu|fedora|arch PACKAGE}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 name=sax-distro-$distro
 image=sax-distro-test:$distro
@@ -84,13 +85,21 @@ until inside 'systemctl is-system-running 2>/dev/null | grep -Eq "running|degrad
 	i=$((i + 1))
 done
 
-docker cp "$tarball" "$name:/root/sax.tgz" # docker cp can't write into a tmpfs
+case $pkg in
+*.deb) installer='apt-get install -y /root/sax.deb' ;;
+*.rpm) installer='dnf install -y /root/sax.rpm' ;;
+*.tar.gz) installer='mkdir -p /opt/sax && tar -xzf /root/sax.tar.gz -C /opt/sax --strip-components=1 && /opt/sax/install.sh' ;;
+*) echo "test-distro.sh: $pkg is not a .tar.gz, .deb or .rpm" >&2; exit 2 ;;
+esac
+dest=/root/sax.${pkg##*.}
+[ "${pkg%.tar.gz}" = "$pkg" ] || dest=/root/sax.tar.gz
+docker cp "$pkg" "$name:$dest" # docker cp can't write into a tmpfs
 docker cp "$root/engine/compat/cli-suite.sh" "$name:/usr/local/bin/cli-suite.sh"
-inside 'mkdir -p /opt/sax && tar -xzf /root/sax.tgz -C /opt/sax --strip-components=1 && /opt/sax/install.sh'
+inside "$installer"
 inside 'sax cm machine status'
 inside 'mkdir -p /var/lib/registry && printf "version: 0.1\nstorage:\n  filesystem:\n    rootdirectory: /var/lib/registry\nhttp:\n  addr: 127.0.0.1:5000\n" > /etc/registry.yml && systemd-run --unit sax-test-registry /usr/local/bin/registry serve /etc/registry.yml >/dev/null'
 
-echo "== $distro: $(inside '. /etc/os-release; echo $PRETTY_NAME'), containerd $(inside 'containerd --version | cut -d" " -f3')"
+echo "== $distro ($(basename "$pkg")): $(inside '. /etc/os-release; echo $PRETTY_NAME'), containerd $(inside 'containerd --version | cut -d" " -f3')"
 if inside 'DOCKER_HOST=unix:///run/sax/engine.sock BUILDKIT_ADDR=unix:///run/sax/buildkit/buildkitd.sock SAX_BUILD=/usr/local/bin/sax-build bash -x /usr/local/bin/cli-suite.sh > /tmp/suite.log 2>&1'; then
 	echo "== $distro: suite passed"
 else
