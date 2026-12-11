@@ -109,8 +109,9 @@ inside 'mkdir -p /var/lib/registry && printf "version: 0.1\nstorage:\n  filesyst
 # rootless_up starts saxuser's rootless engine, and the suite's registry in
 # its network namespace (where the engine reaches localhost:5000)
 rootless_up() {
-	inside 'loginctl enable-linger saxuser && i=0; until [ -d /run/user/$(id -u saxuser) ] || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done'
-	inside 'systemctl --user -M saxuser@ enable --now sax-rootless.service' >/dev/null
+	# the user's systemd (linger), then the unit through its private socket
+	inside 'loginctl enable-linger saxuser && u=$(id -u saxuser) && i=0; until systemctl is-active -q user@$u.service || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done'
+	inside 'runuser -u saxuser -- env XDG_RUNTIME_DIR=/run/user/$(id -u saxuser) systemctl --user enable --now sax-rootless.service' >/dev/null
 	inside 'r=/run/user/$(id -u saxuser)/sax; i=0; until [ -S $r/engine.sock ] || [ $i -ge 60 ]; do sleep 1; i=$((i+1)); done; [ -S $r/engine.sock ]' ||
 		{ echo "== $distro: the rootless engine did not start"; inside 'journalctl _UID=$(id -u saxuser) -n 40 --no-pager'; exit 1; }
 	inside 'sed "s#/var/lib/registry#/tmp/registry#" /etc/registry.yml >/tmp/registry-rootless.yml'
