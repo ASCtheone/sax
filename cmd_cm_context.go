@@ -69,12 +69,32 @@ func runCMContext(machinesRoot, cfgDir string, args []string, out io.Writer) int
 	return cmContextUse(machinesRoot, cfgDir, name, out)
 }
 
-func cmContextUse(machinesRoot, cfgDir, name string, out io.Writer) int {
-	if _, err := os.Stat(filepath.Join(machinesRoot, name)); err != nil {
-		return cmContextFail(fmt.Errorf("no machine %q (sax cm machine start %s)", name, name))
+// machineDockerSock is machine name's Docker API socket: the host engine's
+// on Linux, else in the machine's directory.
+func machineDockerSock(machinesRoot, name string) (string, error) {
+	if machine.Native(name) {
+		sock, _ := machine.NativeSockets()
+		return sock, nil
 	}
-	sock := filepath.Join(machinesRoot, name, "docker.sock")
-	ctx := machine.DockerContext{Name: machine.ContextName(name), Description: "sax machine " + name, Host: "unix://" + sock}
+	if machine.NativeOnly() {
+		return "", errNoMachines(name)
+	}
+	if _, err := os.Stat(filepath.Join(machinesRoot, name)); err != nil {
+		return "", fmt.Errorf("no machine %q (sax cm machine start %s)", name, name)
+	}
+	return filepath.Join(machinesRoot, name, "docker.sock"), nil
+}
+
+func cmContextUse(machinesRoot, cfgDir, name string, out io.Writer) int {
+	sock, err := machineDockerSock(machinesRoot, name)
+	if err != nil {
+		return cmContextFail(err)
+	}
+	desc := "sax machine " + name
+	if machine.Native(name) {
+		desc = "sax engine on this host"
+	}
+	ctx := machine.DockerContext{Name: machine.ContextName(name), Description: desc, Host: "unix://" + sock}
 	if err := machine.WriteDockerContext(cfgDir, ctx); err != nil {
 		return cmContextFail(err)
 	}
@@ -113,10 +133,10 @@ func cmContextLink(machinesRoot string, args []string, out io.Writer, link func(
 		fmt.Fprintln(os.Stderr, cmContextUsage)
 		return 2
 	}
-	if _, err := os.Stat(filepath.Join(machinesRoot, name)); err != nil {
-		return cmContextFail(fmt.Errorf("no machine %q (sax cm machine start %s)", name, name))
+	sock, err := machineDockerSock(machinesRoot, name)
+	if err != nil {
+		return cmContextFail(err)
 	}
-	sock := filepath.Join(machinesRoot, name, "docker.sock")
 	cur, err := os.Readlink(systemDockerSock)
 	switch {
 	case err == nil && cur == sock:
