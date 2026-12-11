@@ -42,6 +42,34 @@ func TestSpecOpts(t *testing.T) {
 	}
 }
 
+// dockerd mounts nothing on /run: images ship files there (mariadb's
+// /run/mysqld); containerd's default spec has a tmpfs on it.
+func TestSpecNoRunTmpfs(t *testing.T) {
+	withDefaultRun := func(opts []oci.SpecOpts) []oci.SpecOpts { // as oci.WithDefaultSpec makes it
+		seed := func(_ context.Context, _ oci.Client, _ *containers.Container, s *oci.Spec) error {
+			s.Mounts = []specs.Mount{{Destination: "/proc", Type: "proc"}, {Destination: "/run", Type: "tmpfs", Source: "tmpfs"}}
+			return nil
+		}
+		return append([]oci.SpecOpts{seed}, opts...)
+	}
+	s := applySpec(t, withDefaultRun(specOpts(saxc.CreateSpec{Path: "/bin/true"})))
+	for _, m := range s.Mounts {
+		if m.Destination == "/run" {
+			t.Fatalf("default /run mount kept: %+v", m)
+		}
+	}
+	s = applySpec(t, withDefaultRun(specOpts(saxc.CreateSpec{Path: "/bin/true", Mounts: []saxc.MountSpec{{Type: "tmpfs", Source: "tmpfs", Destination: "/run"}}})))
+	n := 0
+	for _, m := range s.Mounts {
+		if m.Destination == "/run" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("--tmpfs /run mounted %d times", n)
+	}
+}
+
 func TestSpecHostNetwork(t *testing.T) {
 	s := applySpec(t, specOpts(saxc.CreateSpec{Path: "/x", HostNetwork: true, WorkingDir: "/srv"}))
 	for _, ns := range s.Linux.Namespaces {
