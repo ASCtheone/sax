@@ -91,3 +91,23 @@ func (r *Rootlesskit) Expose(hostIP string, p uint16) (func() error, error) {
 		return r.c.PortManager().RemovePort(ctx, st.ID)
 	}, nil
 }
+
+// Exposes reports whether ports must be exposed through rootlesskit's API:
+// with its builtin (or slirp4netns) port driver; pasta's implicit driver,
+// or none, forwards them without the engine.
+func (r *Rootlesskit) Exposes() (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	info, err := r.c.Info(ctx)
+	if err != nil {
+		return false, fmt.Errorf("rootlesskit info: %w", err)
+	}
+	if info.PortDriver == nil {
+		return false, nil
+	}
+	switch info.PortDriver.Driver {
+	case "", "none", "implicit":
+		return false, nil
+	}
+	return true, nil
+}

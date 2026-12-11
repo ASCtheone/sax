@@ -2,7 +2,12 @@ package ports
 
 import (
 	"errors"
+	"fmt"
 	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"net/netip"
 	"strconv"
 	"sync"
@@ -64,4 +69,44 @@ func TestExposeFails(t *testing.T) {
 		t.Fatalf("listener left open: %v", err)
 	}
 	ln.Close()
+}
+
+// fakeRootlesskit serves rootlesskit's /info with the given port driver.
+func fakeRootlesskit(t *testing.T, driver string) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "rk") // short: unix socket paths are limited
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock := filepath.Join(dir, "api.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/info") {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprintf(w, `{"apiVersion":"1.1.1","portDriver":{"driver":%q,"protos":["tcp"]}}`, driver)
+	})}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	return sock
+}
+
+// With the builtin port driver the engine exposes each port itself; with
+// pasta's implicit one the network driver forwards them.
+func TestRootlesskitExposes(t *testing.T) {
+	for driver, want := range map[string]bool{"builtin": true, "slirp4netns": true, "implicit": false, "none": false} {
+		rk, err := NewRootlesskit(fakeRootlesskit(t, driver))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := rk.Exposes()
+		if err != nil || got != want {
+			t.Errorf("%s: Exposes() = %v, %v; want %v", driver, got, err, want)
+		}
+	}
 }

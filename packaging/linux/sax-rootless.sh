@@ -101,6 +101,10 @@ if ! grep -q "^$(id -un):" /etc/subuid 2>/dev/null; then
 	exit 1
 fi
 loopback=--disable-host-loopback # containers can't reach the host's 127.0.0.1
+# pasta forwards the ports bound in the namespace itself; with the others
+# the engine exposes each published port through rootlesskit's API
+ports=builtin
+[ "$net" != pasta ] || ports=implicit
 if [ "$net" = gvisor-tap-vsock ]; then
 	loopback= # not supported there (rootlesskit 3.4)
 	echo "sax-rootless: neither pasta nor slirp4netns is installed: using gvisor-tap-vsock, where containers can reach services on this host's 127.0.0.1 (install passt to prevent that)" >&2
@@ -111,7 +115,7 @@ export _SAX_ROOTLESS_CHILD=1
 # --cgroupns with --evacuate-cgroup2: the unit's delegated cgroup is the
 # namespace's root, so the engine sets container limits under it
 exec "$rootlesskit" --state-dir="$run/rootlesskit" --net="$net" --mtu=1500 \
-	$loopback --port-driver=builtin \
+	$loopback --port-driver=$ports \
 	--copy-up=/etc --copy-up=/run --propagation=rslave \
 	--pidns --cgroupns --evacuate-cgroup2=rootlesskit \
 	"$0" "$@"

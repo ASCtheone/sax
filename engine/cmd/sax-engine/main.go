@@ -254,6 +254,14 @@ func portProxy() (*ports.Proxy, error) {
 	if err != nil {
 		return nil, err
 	}
+	expose, err := rk.Exposes()
+	if err != nil {
+		return nil, err
+	}
+	if !expose {
+		log.Printf("rootless: rootlesskit's network driver forwards published ports (%s)", dir)
+		return ports.New(), nil
+	}
 	log.Printf("rootless: publishing ports through rootlesskit (%s)", dir)
 	return ports.NewWithListen(ports.WithExposer(net.Listen, rk)), nil
 }
