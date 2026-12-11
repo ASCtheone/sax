@@ -15,7 +15,7 @@ Served today: `GET|HEAD /_ping`, `GET /version`, `GET /info`.
   sax cm machine start
   DOCKER_HOST=unix://$HOME/.sax/machines/default/docker.sock docker version   # Server: sax engine
   ```
-- **Linux:** natively, which is phase 5. CI already runs it on the runner's containerd (`.github/workflows/engine.yml`), with the real docker CLI as the client.
+- **Linux:** natively, as the `sax-engine` and `sax-buildkitd` systemd services on the system containerd (`packaging/linux`: tarball with `install.sh`, deb and rpm). `sax cm machine status` shows it; `DOCKER_HOST=unix:///run/sax/engine.sock` for the docker CLI.
 
 **Tests:**
 - `go test -race ./...`
