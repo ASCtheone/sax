@@ -42,11 +42,14 @@ func (b *Backend) PruneImages(ctx context.Context, o api.PruneOptions) (image.Pr
 	return report, nil
 }
 
-// pruneCandidates: dangling (no tag) images, or all of them.
+// pruneCandidates: dangling images, or all of them. Dangling means no name
+// at all, as dockerd and the dangling list filter count it: an untagged
+// build, or an image whose tags were all removed. One pulled by digest is
+// not dangling.
 func pruneCandidates(groups []imageGroup, all bool) []imageGroup {
 	var out []imageGroup
 	for _, g := range groups {
-		if all || len(g.Tags) == 0 {
+		if all || len(g.Tags) == 0 && len(g.Digests) == 0 {
 			out = append(out, g)
 		}
 	}

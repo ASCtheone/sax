@@ -121,7 +121,7 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - `docker login` checks credentials against the registry's `/v2/` auth challenge. The engine stores nothing: the CLI sends credentials with each request.
 - `docker save` writes the best available platform manifest of each image, with a Docker `manifest.json`. Real dockerd loads these archives too (checked in CI). Trade-off: a loaded multi-platform image gets its platform manifest digest as its ID, not the index digest.
 - `docker load` reads Docker and OCI archives and unpacks the best platform present. `docker history` and `docker image prune [-a]` work.
-- Still open: running other architectures (needs Rosetta/binfmt, phase 6), and the `until`/`label` prune filters.
+- Still open: ~~running other architectures~~ (done with 2.2, 2026-12-10), and ~~the `until`/`label` prune filters~~ (1.5d).
 
 **1.2 result (2026-12-10): containers done for detached use.**
 - New `engine/containers` package: a container manager with no dependency on containerd. It holds the records under `/var/lib/sax/engine/containers`, random names, dockerd's entrypoint/cmd/env/label merging, stop timeouts and signals, wait conditions, auto-remove, and a json-file log. After an engine restart it re-adopts running tasks through their FIFOs.
@@ -278,6 +278,23 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - `docker system df` and `POST /build/prune` still report an empty build cache; `docker builder prune` and `docker buildx du` reach BuildKit's own;
   - multi-platform builds (2.2: QEMU or Rosetta in the guest).
 
+**2.2 result (2026-12-10): multi-platform builds and runs.** Secrets, `--ssh`, `--output`, cache export and build contexts came with 2.3, through `docker build`.
+- The arm64 guest runs other architectures' binaries through `binfmt_misc`. sax-init registers the emulators before containerd and buildkitd start.
+  - **x86-64 uses Rosetta** when the Mac has it installed. sax-machine shares it as a virtio-fs device (`-rosetta`, on by default) and the guest mounts it at `/run/rosetta`.
+  - **Without Rosetta, QEMU handles x86-64.** sax-machine says so and names the install command.
+  - **i386, arm (v6/v7), riscv64, ppc64le and s390x always use QEMU.** QEMU 10.2.3 comes from `tonistiigi/binfmt`, pinned by digest in the guest image (+27 MB).
+  - Entries use docker's flags: `CF`, plus `P` for QEMU, whose builds expect the program's own argv[0].
+- BuildKit finds the emulators on start, and `docker buildx ls` lists the platforms.
+  - `docker build --platform linux/amd64,linux/arm64 -t app .` stores one multi-platform image, and `docker run --platform` picks a variant.
+  - An emulated amd64 `go build` takes 7.8 s, against 1.5 s native.
+- `docker run --platform` works for amd64, arm/v7, 386, riscv64, ppc64le and s390x.
+- Fixed in the engine: `docker image prune` (without `-a`) removed images pulled by digest. Like dockerd, it now takes only images with no name at all.
+- Fixed in the engine: run, inspect, history, save and push take the best platform match, not the first. On arm64 the matcher also accepts arm/v7, which needs an emulator, and on amd64 it also accepts 386.
+- Not yet:
+  - `sax cm machine start` has no switch to turn Rosetta off; `sax-machine -rosetta=false` does it.
+  - The kernel checks the newest binfmt entry first. So `docker run --privileged tonistiigi/binfmt --install amd64` in the machine adds a QEMU x86-64 entry that wins over Rosetta until the next boot.
+  - Found along the way: `docker export`, and `docker cp` from a container that is not running, are not implemented (1.3 gaps).
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |
@@ -325,7 +342,7 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 | # | Milestone | Done when |
 |---|---|---|
 | 6.1 | A Windows host with the machine on WSL2 (the sax WSL code already exists) or Hyper-V, plus a named-pipe Docker socket. | The suite passes on Windows. |
-| 6.2 | x86 images on ARM: Rosetta in the VZ guest, binfmt and QEMU fallback, in both build and run. | `--platform linux/amd64` works on Apple silicon. |
+| 6.2 | x86 images on ARM: Rosetta in the VZ guest, binfmt and QEMU fallback, in both build and run. **Done early, with 2.2.** | `--platform linux/amd64` works on Apple silicon. |
 
 ### Phase 7: Differentiators
 

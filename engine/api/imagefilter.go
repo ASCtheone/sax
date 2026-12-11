@@ -119,8 +119,8 @@ func matchesReference(s image.Summary, patterns []string) bool {
 			if ok, _ := reference.FamiliarMatch(p, named); ok {
 				return true
 			}
-			// a bare repository pattern matches all its tags
-			if _, tagged := named.(reference.Tagged); tagged && !strings.ContainsAny(p, ":@") {
+			// a bare repository pattern matches all its tags and digests
+			if !strings.ContainsAny(p, ":@") {
 				if ok, _ := reference.FamiliarMatch(p, reference.TrimNamed(named)); ok {
 					return true
 				}

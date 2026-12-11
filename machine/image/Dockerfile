@@ -35,6 +35,11 @@ RUN set -eux; \
       if readelf -l "$f" | grep -q "Requesting program interpreter"; then echo "dynamic binary: $f"; exit 1; fi; \
     done
 
+# Static QEMU user-mode emulators for foreign-architecture containers and
+# builds (registered with binfmt_misc by sax-init; Rosetta takes x86-64
+# when the Mac has it). tonistiigi/binfmt, the image docker uses for this.
+FROM --platform=linux/arm64 tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 AS qemu
+
 FROM ${ALPINE} AS rootfs
 # iptables-legacy: the guest kernel has xtables but no nf_tables.
 RUN set -eux; \
@@ -45,6 +50,14 @@ RUN set -eux; \
     mkdir -p /var/lib/containerd /var/lib/buildkit /var/lib/sax /etc/containerd /etc/buildkit /etc/cni/net.d /run; \
     rm -rf /var/cache/apk/*
 COPY --from=fetch /out/ /
+COPY --from=qemu /usr/bin/qemu-x86_64 /usr/bin/qemu-i386 /usr/bin/qemu-arm /usr/bin/qemu-riscv64 \
+    /usr/bin/qemu-ppc64le /usr/bin/qemu-s390x /usr/local/bin/
+RUN set -eux; apk add --no-cache --virtual .chk binutils; \
+    for f in /usr/local/bin/qemu-*; do \
+      if readelf -l "$f" | grep -q "Requesting program interpreter"; then echo "dynamic binary: $f"; exit 1; fi; \
+      readelf -h "$f" | grep -q "Machine:.*AArch64" || { echo "not arm64: $f"; exit 1; }; \
+    done; \
+    apk del .chk; rm -rf /var/cache/apk/*
 
 FROM ${ALPINE} AS pack
 RUN apk add --no-cache erofs-utils

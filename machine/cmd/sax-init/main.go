@@ -55,6 +55,7 @@ func main() {
 		{"cgroups", mountCgroups},
 		{"data", mountData},
 		{"network", setupNetwork},
+		{"emulation", setupEmulation},
 		{"docker", startDocker},
 		{"cm", startCM},
 	}

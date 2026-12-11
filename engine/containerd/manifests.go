@@ -118,27 +118,38 @@ func manifestPlatform(m ocispec.Descriptor) ocispec.Platform {
 	return platforms.DefaultSpec()
 }
 
-// bestPlatform picks the platform to read the image config from: the
-// engine's own when available, else the first available image manifest.
+// bestPlatform picks the platform to read the image config from: the one
+// docker run would use when available, else the first available image
+// manifest.
 func bestPlatform(ms []image.ManifestSummary) (ocispec.Platform, bool) {
-	def := platforms.Default()
-	var first *ocispec.Platform
-	for _, m := range ms {
-		if !m.Available || m.ImageData == nil {
-			continue
-		}
-		p := m.ImageData.Platform
-		if def.Match(p) {
-			return p, true
-		}
-		if first == nil {
-			first = &p
-		}
+	if p, ok := bestMatch(ms, platforms.Default()); ok {
+		return p, true
 	}
-	if first != nil {
-		return *first, true
+	for _, m := range ms {
+		if m.Available && m.ImageData != nil {
+			return m.ImageData.Platform, true
+		}
 	}
 	return ocispec.Platform{}, false
+}
+
+// bestMatch is the available platform m ranks highest, not the first it
+// accepts: on arm64 it also accepts arm/v7 (and amd64 accepts 386), which
+// an index may list first.
+func bestMatch(ms []image.ManifestSummary, m platforms.MatchComparer) (ocispec.Platform, bool) {
+	var best *ocispec.Platform
+	for _, s := range ms {
+		if !s.Available || s.ImageData == nil || !m.Match(s.ImageData.Platform) {
+			continue
+		}
+		if p := s.ImageData.Platform; best == nil || m.Less(p, *best) {
+			best = &p
+		}
+	}
+	if best == nil {
+		return ocispec.Platform{}, false
+	}
+	return *best, true
 }
 
 // totalSize sums the available manifests (dockerd's "disk usage").
