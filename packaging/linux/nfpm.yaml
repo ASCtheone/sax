@@ -22,10 +22,14 @@ overrides:
     depends:
       - containerd | containerd.io
       - iptables
+    recommends:
+      - uidmap # newuidmap/newgidmap: rootless containers with more than one user ID
   rpm:
     depends:
       - containerd
       - iptables
+    recommends:
+      - shadow-utils # newuidmap/newgidmap
 
 contents:
   - src: ${STAGE}/bin/sax
@@ -36,6 +40,14 @@ contents:
     dst: /usr/libexec/sax/sax-engine
   - src: ${STAGE}/libexec/buildkitd
     dst: /usr/libexec/sax/buildkitd
+  - src: ${STAGE}/libexec/rootlesskit
+    dst: /usr/libexec/sax/rootlesskit
+  - src: ${STAGE}/libexec/sax-rootless.sh
+    dst: /usr/libexec/sax/sax-rootless.sh
+  - src: ${PKGDIR}/sax-rootless.service
+    dst: /usr/lib/systemd/user/sax-rootless.service
+  - src: ${PKGDIR}/sax-rootlesskit.apparmor
+    dst: /usr/share/sax/apparmor/sax-rootlesskit
   - src: ${STAGE}/libexec/cni/
     dst: /usr/libexec/sax/cni/
   - src: ${PKGDIR}/sax-engine.service
