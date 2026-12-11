@@ -133,6 +133,44 @@ fi
 echo "== $distro ($(basename "$pkg")$mode): $(inside '. /etc/os-release; echo $PRETTY_NAME'), containerd $(inside 'containerd --version | cut -d" " -f3')"
 if inside "$suite"; then
 	echo "== $distro: suite passed"
+	# sax cmm systemd: the project comes up with its unit and stops with it
+	# (rootless: a user unit on the user's engine)
+	if [ "${ROOTLESS:-}" = 1 ]; then
+		unit_check() {
+			docker exec -i "$name" sh -c 'runuser -u saxuser -- env XDG_RUNTIME_DIR=/run/user/$(id -u saxuser) HOME=/home/saxuser sh -s' <<'UNIT'
+set -e
+export DOCKER_HOST=unix://$XDG_RUNTIME_DIR/sax/engine.sock
+mkdir -p "$HOME/unit test" "$HOME/.config/systemd/user" && cd "$HOME/unit test"
+printf 'services:\n  web:\n    image: alpine:3.22\n    command: sleep 600\n' > compose.yaml
+sax cmm -p unittest systemd --user -o "$HOME/.config/systemd/user"
+# (the rootful check verifies the unit's syntax; verify --user needs a user bus)
+systemctl --user daemon-reload
+systemctl --user enable --now sax-cmm-unittest
+cd /
+test "$(docker inspect -f '{{.State.Running}}' unittest-web-1)" = true
+systemctl --user stop sax-cmm-unittest
+test "$(docker inspect -f '{{.State.Running}}' unittest-web-1)" = false
+UNIT
+		}
+	else
+		unit_check() {
+			inside 'export DOCKER_HOST=unix:///run/sax/engine.sock; mkdir -p "/srv/unit test" && cd "/srv/unit test" &&
+				printf "services:\n  web:\n    image: alpine:3.22\n    command: sleep 600\n" > compose.yaml &&
+				sax cmm -p unittest systemd -o /etc/systemd/system && systemd-analyze verify /etc/systemd/system/sax-cmm-unittest.service &&
+				systemctl daemon-reload && systemctl enable --now sax-cmm-unittest && cd / &&
+				test "$(docker inspect -f {{.State.Running}} unittest-web-1)" = true &&
+				systemctl stop sax-cmm-unittest && test "$(docker inspect -f {{.State.Running}} unittest-web-1)" = false'
+		}
+	fi
+	if unit_check >/tmp/unit-$$.log 2>&1; then
+		echo "== $distro: sax cmm systemd unit works"
+	else
+		echo "== $distro: sax cmm systemd unit FAILED"
+		cat /tmp/unit-$$.log
+		rm -f /tmp/unit-$$.log
+		exit 1
+	fi
+	rm -f /tmp/unit-$$.log
 else
 	echo "== $distro: suite FAILED; last lines:"
 	inside 'tail -25 /tmp/suite.log; journalctl -u sax-engine -n 20 --no-pager; journalctl _UID=$(id -u saxuser) -n 30 --no-pager'

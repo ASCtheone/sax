@@ -154,6 +154,28 @@ test "$(docker inspect -f '{{.State.Health.Status}}' ci-hbad)" = unhealthy
 test "$(docker ps -q --filter health=unhealthy | wc -l)" -eq 1
 docker events --since 30s --until 0s --filter event=health_status --format '{{.Action}}' | grep -q 'health_status: healthy'
 docker rm -f ci-hok ci-hbad
+# security: Docker's default seccomp profile, opt-outs, a profile file,
+# no-new-privileges; AppArmor's sax-default where the host has AppArmor
+docker info --format '{{json .SecurityOptions}}' | grep -q 'name=seccomp,profile=builtin'
+docker run --rm alpine:3.22 grep -q 'Seccomp:[[:space:]]*2' /proc/self/status
+docker run --rm --security-opt seccomp=unconfined alpine:3.22 grep -q 'Seccomp:[[:space:]]*0' /proc/self/status
+docker run --rm --privileged alpine:3.22 grep -q 'Seccomp:[[:space:]]*0' /proc/self/status
+docker run --rm --security-opt no-new-privileges alpine:3.22 grep -q 'NoNewPrivs:[[:space:]]*1' /proc/self/status
+docker run --rm alpine:3.22 grep -q 'NoNewPrivs:[[:space:]]*0' /proc/self/status
+printf '{"defaultAction":"SCMP_ACT_ALLOW","syscalls":[{"names":["mkdir","mkdirat"],"action":"SCMP_ACT_ERRNO"}]}' > /tmp/no-mkdir.json
+! docker run --rm --security-opt seccomp=/tmp/no-mkdir.json alpine:3.22 mkdir /x 2>/dev/null || { echo "line $LINENO: expected to fail" >&2; exit 1; }
+docker run --rm alpine:3.22 mkdir /x
+! docker run --rm --security-opt bogus=1 alpine:3.22 true 2>/tmp/sec.err || { echo "line $LINENO: expected to fail" >&2; exit 1; }
+grep -q 'invalid --security-opt' /tmp/sec.err
+# systempaths=unconfined (the CLI sends empty MaskedPaths/ReadonlyPaths): /proc/sys is not a read-only mount
+docker run --rm alpine:3.22 grep -q ' /proc/sys ' /proc/self/mountinfo
+! docker run --rm --security-opt systempaths=unconfined alpine:3.22 grep -q ' /proc/sys ' /proc/self/mountinfo || { echo "line $LINENO: expected to fail" >&2; exit 1; }
+docker run --rm alpine:3.22 awk '$5 == "/sys/fs/cgroup" { print $6 }' /proc/self/mountinfo | grep -q '^ro'
+docker run --rm --security-opt writable-cgroups=true alpine:3.22 awk '$5 == "/sys/fs/cgroup" { print $6 }' /proc/self/mountinfo | grep -q '^rw'
+if docker info --format '{{json .SecurityOptions}}' | grep -q 'name=apparmor'; then
+	docker run --rm alpine:3.22 cat /proc/self/attr/current | grep -q 'sax-default (enforce)'
+	docker run --rm --security-opt apparmor=unconfined alpine:3.22 cat /proc/self/attr/current | grep -q unconfined
+fi
 # system df and prune
 docker run --name ci-df alpine:3.22 sh -c 'dd if=/dev/zero of=/f bs=1k count=300 2>/dev/null'
 docker run --name ci-keep --label keep=1 alpine:3.22 true

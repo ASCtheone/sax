@@ -35,6 +35,8 @@ commands:
   exec [-T] [-d] [-u USER] [-w DIR] [-e K=V] [--index N] SERVICE COMMAND [ARGS...]
   restart | stop | start | pull [SERVICE...]
   config [--services]
+  systemd [--user] [-o DIR]  a systemd unit that brings the project up at boot
+                     (--user: a user unit, on the rootless engine)
 
 Objects carry docker compose's labels, so docker compose (DOCKER_HOST set
 to the machine, or sax cm context) sees the same projects.`
@@ -113,6 +115,8 @@ func cmmCommand(ctx context.Context, g cmmGlobal, cmd string, args []string, out
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	switch cmd {
+	case "systemd":
+		return cmmSystemd(ctx, g, fs, args, out)
 	case "config":
 		services := fs.Bool("services", false, "")
 		if err := parseNoArgs(fs, args); err != nil {

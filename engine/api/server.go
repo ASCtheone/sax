@@ -33,6 +33,7 @@ type SystemInfo struct {
 	Paused             int
 	Stopped            int
 	Images             int
+	SecurityOptions    []string // /info's: seccomp, apparmor, selinux, cgroupns
 }
 
 // Backend is the container runtime behind the API.
