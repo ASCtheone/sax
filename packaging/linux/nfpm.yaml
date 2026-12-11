@@ -23,6 +23,7 @@ overrides:
       - containerd | containerd.io
       - iptables
       - uidmap # newuidmap/newgidmap, for rootless mode
+      - iproute2 # ip, for rootlesskit
     recommends:
       - slirp4netns # rootless networking that keeps containers off the host's loopback
   rpm:
@@ -30,6 +31,7 @@ overrides:
       - containerd
       - iptables
       - shadow-utils # newuidmap/newgidmap, for rootless mode
+      - iproute
     recommends:
       - slirp4netns
 

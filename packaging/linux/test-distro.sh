@@ -32,15 +32,15 @@ registry_sha=e8bca42afb26203cab3c82dff2fafdc043d8d7e58e01171fa1726162a4f7d24e
 case $distro in
 ubuntu)
 	base=ubuntu:24.04
-	pkgs='apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv libpam-systemd dbus containerd iptables uidmap slirp4netns curl ca-certificates && apt-get clean'
+	pkgs='apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv libpam-systemd dbus containerd iptables iproute2 uidmap slirp4netns curl ca-certificates && apt-get clean'
 	;;
 fedora)
 	base=fedora:43
-	pkgs='dnf -y install systemd systemd-pam slirp4netns containerd iptables-nft curl tar gzip shadow-utils procps-ng && dnf clean all'
+	pkgs='dnf -y install systemd systemd-pam slirp4netns iproute containerd iptables-nft curl tar gzip shadow-utils procps-ng && dnf clean all'
 	;;
 arch)
 	base=archlinux:latest
-	pkgs='pacman -Syu --noconfirm --needed containerd iptables-nft slirp4netns curl tar gzip && pacman -Scc --noconfirm'
+	pkgs='pacman -Syu --noconfirm --needed containerd iptables-nft iproute2 slirp4netns curl tar gzip && pacman -Scc --noconfirm'
 	;;
 *) echo "test-distro.sh: unknown distribution $distro (ubuntu, fedora, arch)" >&2; exit 2 ;;
 esac
@@ -50,6 +50,9 @@ trap 'rm -rf "$ctx"' EXIT
 cat >"$ctx/Dockerfile" <<EOF
 FROM $base
 RUN $pkgs
+# newuidmap/newgidmap keep their file capabilities on a real install, not
+# in these image layers: make them setuid root, their classic packaging
+RUN chmod u+s /usr/bin/newuidmap /usr/bin/newgidmap
 RUN set -e; cd /tmp; \
   curl -fsSL --retry 5 --retry-all-errors -o d.tgz https://download.docker.com/linux/static/stable/x86_64/docker-$docker_version.tgz; \
   echo "$docker_sha  d.tgz" | sha256sum -c -; tar -xzf d.tgz docker/docker; mv docker/docker /usr/local/bin/; \
