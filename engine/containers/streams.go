@@ -155,6 +155,9 @@ type detachScanner struct {
 // mismatch it forwards the oldest held byte and re-matches the rest, so a
 // sequence like a,a,b is found in "aaab".
 func (d *detachScanner) scan(p []byte) ([]byte, bool) {
+	if len(d.keys) == 0 { // no sequence: everything passes
+		return p, false
+	}
 	var out bytes.Buffer
 	for _, c := range p {
 		d.pending = append(d.pending, c)
