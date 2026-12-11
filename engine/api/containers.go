@@ -61,6 +61,9 @@ type ContainerQuery interface {
 	InspectContainer(ctx context.Context, ref string) (container.InspectResponse, error)
 	ContainerLogs(ctx context.Context, ref string, o LogsOptions) (LogStream, error)
 	ContainerTop(ctx context.Context, ref, psArgs string) (container.TopResponse, error)
+	// ContainerStats calls emit with each sample until the stream ends, the
+	// container is removed, ctx is done or emit fails.
+	ContainerStats(ctx context.Context, ref string, o StatsOptions, emit func(container.StatsResponse) error) error
 }
 
 // ContainerBackend manages containers.
@@ -91,6 +94,8 @@ func (s *Server) containers(w http.ResponseWriter, r *http.Request) {
 		s.containerLogs(w, r, ref)
 	case action == "top" && r.Method == http.MethodGet:
 		s.containerTop(w, r, ref)
+	case action == "stats" && r.Method == http.MethodGet:
+		s.containerStats(w, r, ref)
 	case action == "attach" && r.Method == http.MethodPost:
 		s.attachContainer(w, r, ref)
 	case action == "resize" && r.Method == http.MethodPost:

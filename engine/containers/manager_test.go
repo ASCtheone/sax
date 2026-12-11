@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"sync"
 	"syscall"
@@ -32,6 +33,9 @@ type fakeTask struct {
 	paused      bool
 	resumes     int
 	pending     int // exit code a signal set while paused
+	samples     uint64
+	memLimit    uint64 // 0: unlimited
+	metricsErr  error
 	exited      chan Exit
 	once        sync.Once
 }
@@ -81,6 +85,25 @@ func (t *fakeTask) counts() (resumes int, last syscall.Signal) {
 }
 
 func (t *fakeTask) Pids(context.Context) ([]int, error) { return []int{t.pid, t.pid + 1}, nil }
+
+// Metrics reports more CPU time at every sample.
+func (t *fakeTask) Metrics(context.Context) (container.StatsResponse, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.metricsErr != nil {
+		return container.StatsResponse{}, t.metricsErr
+	}
+	t.samples++
+	limit := t.memLimit
+	if limit == 0 {
+		limit = math.MaxUint64
+	}
+	return container.StatsResponse{
+		CPUStats:    container.CPUStats{CPUUsage: container.CPUUsage{TotalUsage: t.samples * 1000}},
+		MemoryStats: container.MemoryStats{Usage: 10 << 20, Limit: limit},
+		PidsStats:   container.PidsStats{Current: 2},
+	}, nil
+}
 
 func (t *fakeTask) isPaused() bool {
 	t.mu.Lock()

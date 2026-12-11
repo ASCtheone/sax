@@ -86,6 +86,9 @@ type Task interface {
 	Resume(ctx context.Context) error
 	// Pids lists the container's processes, as the machine numbers them.
 	Pids(ctx context.Context) ([]int, error)
+	// Metrics is the container's cgroup figures: CPU, memory, pids and
+	// block I/O, in dockerd's units.
+	Metrics(ctx context.Context) (container.StatsResponse, error)
 }
 
 // Runtime runs containers (containerd in production).
