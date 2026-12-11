@@ -19,6 +19,7 @@ func specOpts(s containers.CreateSpec) []oci.SpecOpts {
 		cwd = "/"
 	}
 	opts := []oci.SpecOpts{
+		oci.WithoutRunMount, // dockerd mounts nothing on /run; images ship files there
 		oci.WithProcessArgs(append([]string{s.Path}, s.Args...)...),
 		oci.WithEnv(s.Env),
 		oci.WithProcessCwd(cwd),
