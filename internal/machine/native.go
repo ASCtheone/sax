@@ -23,6 +23,10 @@ var goos = runtime.GOOS
 // ErrNotRunning marks an engine socket that nothing is serving.
 var ErrNotRunning = errors.New("not running")
 
+// ErrNoAccess marks an engine socket the user may not use (not in the sax
+// group); waiting does not help.
+var ErrNoAccess = errors.New("no access")
+
 // Native reports whether machine name is the sax engine on this host
 // rather than a VM: the default machine, on Linux.
 func Native(name string) bool { return goos == "linux" && name == DefaultName }
@@ -50,19 +54,20 @@ func NativeSockets() (engine, buildkit string) {
 func CheckSocket(path, unit string) error {
 	notRunning := fmt.Errorf("%w: %s is not running on this host (no %s): sudo systemctl enable --now %s",
 		ErrNotRunning, unit, path, unit)
-	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
-		return notRunning
-	} else if err != nil {
-		return err
+	noAccess := fmt.Errorf("%w to %s: add yourself to the sax group (sudo usermod -aG sax $USER) and log in again",
+		ErrNoAccess, path)
+	_, err := os.Stat(path)
+	if err == nil {
+		var c net.Conn
+		if c, err = net.DialTimeout("unix", path, 2*time.Second); err == nil {
+			return c.Close()
+		}
 	}
-	c, err := net.DialTimeout("unix", path, 2*time.Second)
 	switch {
-	case err == nil:
-		return c.Close()
-	case errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM):
-		return fmt.Errorf("no access to %s: add yourself to the sax group (sudo usermod -aG sax $USER) and log in again", path)
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED):
 		return notRunning
+	case errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM):
+		return noAccess
 	}
 	return err
 }

@@ -2,7 +2,7 @@
 Description=BuildKit for the sax container engine (sax cm build, docker build)
 Documentation=https://github.com/ASCtheone/sax
 After=containerd.service
-Requires=containerd.service
+Wants=containerd.service
 
 [Service]
 Type=simple
@@ -14,8 +14,11 @@ ExecStart=@LIBEXEC@/buildkitd \
   --containerd-worker-namespace=sax \
   --containerd-worker-net=host \
   --allow-insecure-entitlement=network.host
-KillMode=process
-Delegate=yes
+# /run/sax: readable by all, so sax group members reach the sockets in it
+# (whichever daemon starts first would otherwise create it 0750 root)
+RuntimeDirectory=sax
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
 Restart=always
 RestartSec=2
 LimitNOFILE=1048576

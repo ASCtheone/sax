@@ -8,4 +8,6 @@ if [ -d /run/systemd/system ]; then
 	systemctl enable sax-buildkitd.service sax-engine.service >/dev/null 2>&1 || true
 	systemctl restart sax-buildkitd.service sax-engine.service || true
 fi
-echo "sax engine: unix:///run/sax/engine.sock; to use it: sudo usermod -aG sax $USER (then log in again)"
+echo "sax engine: unix:///run/sax/engine.sock"
+echo "to use it: sudo usermod -aG sax <user> (then log in again)."
+echo "The sax group is equivalent to root on this host, like Docker's docker group."

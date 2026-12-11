@@ -18,8 +18,12 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 cni_version=1.10.0
 buildkit_version=0.35.1
 case $arch in
-amd64) buildkit_sha=b248c2b91698aafef11818fe8b681dc5e341581f7d5676709ff45ca1f29b0408 ;;
-arm64) buildkit_sha=46c7d1799250bd8b31266ed718715ab9d3464bad0455d5bfbe48e2eeb92ca965 ;;
+amd64)
+	buildkit_sha=b248c2b91698aafef11818fe8b681dc5e341581f7d5676709ff45ca1f29b0408
+	cni_sha=ce8603d6a1bd448efba5bd6dc44f38dce349f821aa57e1bb354b52628ebf1853 ;;
+arm64)
+	buildkit_sha=46c7d1799250bd8b31266ed718715ab9d3464bad0455d5bfbe48e2eeb92ca965
+	cni_sha=4f25d7f136be368746185fba6557d799cf3e1890f7556d450744ea20d300d68c ;;
 *) echo "build-tarball.sh: unsupported arch $arch" >&2; exit 2 ;;
 esac
 
@@ -31,6 +35,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 stage=$work/$name
 mkdir -p "$stage/bin" "$stage/libexec/cni" "$out"
+out=$(cd "$out" && pwd) # nfpm runs from the repo root
 
 export GOOS=linux GOARCH=$arch CGO_ENABLED=0
 ldflags="-s -w -X main.version=$version -X main.commit=$commit -X main.date=$date"
@@ -47,8 +52,7 @@ mv "$work/bin/buildkitd" "$stage/libexec/"
 cni=cni-plugins-linux-$arch-v$cni_version.tgz
 base=https://github.com/containernetworking/plugins/releases/download/v$cni_version
 curl -fsSL --retry 5 --retry-all-errors -o "$work/$cni" "$base/$cni"
-curl -fsSL --retry 5 --retry-all-errors -o "$work/$cni.sha256" "$base/$cni.sha256"
-(cd "$work" && sha256sum -c "$cni.sha256" >/dev/null)
+echo "$cni_sha  $work/$cni" | sha256sum -c - >/dev/null
 tar -xzf "$work/$cni" -C "$stage/libexec/cni" ./bridge ./host-local ./loopback ./firewall
 
 here=$root/packaging/linux
@@ -58,6 +62,19 @@ tar -czf "$out/$name.tar.gz" -C "$work" "$name"
 echo "$out/$name.tar.gz"
 
 [ $packages = 1 ] || exit 0
+# pkg_version: a release tag as is; a build after one sorts after it (and
+# before the next): v1.13.1-97-gabc1234 -> 1.13.1+97.gabc1234
+pkg_version() {
+	v=${1#v}
+	dirty=
+	case $v in *-dirty) v=${v%-dirty}; dirty=.dirty ;; esac
+	case $v in
+	*-*-g*) base=${v%-*-g*}; rest=${v#"$base"-}; v="$base+${rest%%-*}.g${rest#*-g}$dirty" ;;
+	*.*.*) [ -z "$dirty" ] || v="$v+dirty" ;;
+	*) v="0.0.0+g$v$dirty" ;; # no tags: the commit
+	esac
+	echo "$v"
+}
 pkgdir=$work/pkg
 mkdir -p "$pkgdir"
 for u in sax-engine.service sax-buildkitd.service; do
@@ -66,7 +83,7 @@ done
 cp "$here/postinstall.sh" "$here/preremove.sh" "$here/postremove.sh" "$pkgdir/"
 # nfpm expands no variables in file paths: fill the template in
 sed -e "s#\${STAGE}#$stage#g" -e "s#\${PKGDIR}#$pkgdir#g" \
-	-e "s#\${ARCH}#$arch#g" -e "s#\${VERSION}#${version#v}#g" "$here/nfpm.yaml" >"$pkgdir/nfpm.yaml"
+	-e "s#\${ARCH}#$arch#g" -e "s#\${VERSION}#$(pkg_version "$version")#g" "$here/nfpm.yaml" >"$pkgdir/nfpm.yaml"
 for p in deb rpm; do
 	(cd "$root" && GOOS= GOARCH= go run "github.com/goreleaser/nfpm/v2/cmd/nfpm@v$nfpm_version" package \
 		-f "$pkgdir/nfpm.yaml" -p $p -t "$out/")

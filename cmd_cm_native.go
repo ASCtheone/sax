@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -46,6 +47,9 @@ func nativeState(name string) nativeStatus {
 		Sockets: map[string]string{"docker": engine, "buildkitd": buildkit}}
 	if err := machine.CheckSocket(engine, "sax-engine"); err != nil {
 		st.State, st.Error = "stopped", err.Error()
+		if !errors.Is(err, machine.ErrNotRunning) {
+			st.State = "unreachable"
+		}
 	} else if err := machine.CheckSocket(buildkit, "sax-buildkitd"); err != nil {
 		st.Error = err.Error() // the engine runs; only builds are unavailable
 	}
@@ -63,6 +67,9 @@ func cmNativeStatus(name string, asJSON bool, out io.Writer) int {
 	fmt.Fprintf(out, "  docker     unix://%s\n  buildkitd  unix://%s\n", st.Sockets["docker"], st.Sockets["buildkitd"])
 	if st.Error != "" {
 		fmt.Fprintln(os.Stderr, "note:", st.Error)
+	}
+	if st.State != "running" {
+		return 1
 	}
 	return 0
 }

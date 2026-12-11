@@ -64,6 +64,9 @@ func TestNativeMachine(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &st); err != nil || st.State != "stopped" || !st.Native || !strings.Contains(st.Error, "systemctl enable --now sax-engine") {
 		t.Fatalf("status = %+v (%v)", st, err)
 	}
+	if code := doCMMachine([]string{"status"}, &out); code != 1 {
+		t.Fatalf("status of a stopped engine exits %d", code)
+	}
 	for _, cmd := range []string{"start", "ssh", "rm"} {
 		if code := doCMMachine([]string{cmd}, &out); code != 1 {
 			t.Fatalf("%s: %d", cmd, code)

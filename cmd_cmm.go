@@ -306,8 +306,10 @@ func cmmRunner(ctx context.Context, g cmmGlobal, out io.Writer) (*cmm.Runner, er
 		return nil, err
 	}
 	if machine.Native(g.machine) {
-		if err := machine.CheckSocket(sock, "sax-engine"); err != nil {
-			return nil, fmt.Errorf("%w: %w", errMachineDown, err)
+		if err := machine.CheckSocket(sock, "sax-engine"); errors.Is(err, machine.ErrNotRunning) {
+			return nil, fmt.Errorf("%w: %w", errMachineDown, err) // view tabs wait for it
+		} else if err != nil {
+			return nil, err // no access: waiting does not help
 		}
 	} else if _, err := os.Stat(sock); err != nil {
 		return nil, fmt.Errorf("%w: %q is not running (sax cm machine start %s)", errMachineDown, g.machine, g.machine)

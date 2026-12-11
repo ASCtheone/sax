@@ -59,8 +59,17 @@ func TestCheckSocket(t *testing.T) {
 		if err := os.Chmod(sock, 0); err != nil {
 			t.Fatal(err)
 		}
-		if err := CheckSocket(sock, "sax-engine"); err == nil || !strings.Contains(err.Error(), "usermod -aG sax") {
+		if err := CheckSocket(sock, "sax-engine"); !errors.Is(err, ErrNoAccess) || !strings.Contains(err.Error(), "usermod -aG sax") {
 			t.Fatalf("no access: %v", err)
+		}
+		// a directory the user can't search (/run/sax 0750 root): stat fails
+		if err := os.Chmod(dir, 0); err != nil {
+			t.Fatal(err)
+		}
+		err := CheckSocket(sock, "sax-engine")
+		os.Chmod(dir, 0o700)
+		if !errors.Is(err, ErrNoAccess) || !strings.Contains(err.Error(), "usermod -aG sax") {
+			t.Fatalf("no access to the directory: %v", err)
 		}
 	}
 	ln.Close()

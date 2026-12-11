@@ -17,6 +17,10 @@ sudo ./install.sh                 # installs into /usr/local, starts the service
 sudo usermod -aG sax $USER        # then log in again
 ```
 
+The `sax` group is equivalent to root on this host, as Docker's `docker` group
+is: its members can start privileged containers and mount any host path. Add
+only users you would give sudo.
+
 - `sax cm machine status`: whether the engine and BuildKit are running.
 - `sax cm context`: make the docker CLI use the engine (or
   `DOCKER_HOST=unix:///run/sax/engine.sock`).
