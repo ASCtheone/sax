@@ -42,6 +42,9 @@ func (m *Manager) AttachContainer(ctx context.Context, ref string, o api.AttachO
 	if o.Stream && (r.State.Status == container.StateRemoving || r.State.Status == container.StateDead) {
 		return errs.Conflict(fmt.Sprintf("container %s is being removed", r.ID[:12]))
 	}
+	if r.State.Status == container.StatePaused {
+		return errs.Conflict(fmt.Sprintf("container %s is paused, unpause the container before attach", r.ID))
+	}
 	st, err := open(r.Config.Tty)
 	if err != nil {
 		return err

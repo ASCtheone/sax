@@ -91,7 +91,7 @@ func TestPublishPorts(t *testing.T) {
 	}
 	// stop unpublishes
 	rt.task(id).exit(0)
-	eventually(t, func() bool { return len(m.PublishedPorts()) == 0 })
+	eventually(t, func() bool { return len(m.PublishedPorts()) == 0 && !m.isRunning(id) })
 	insp, _ = m.InspectContainer(ctx, id)
 	if b := insp.NetworkSettings.Ports[network.MustParsePort("8080/tcp")]; b != nil {
 		t.Fatalf("stopped ports = %+v", b)

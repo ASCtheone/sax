@@ -42,6 +42,9 @@ func (m *Manager) CreateExec(_ context.Context, ref string, req container.ExecCr
 	if !m.isRunning(r.ID) {
 		return container.ExecCreateResponse{}, errs.Conflict(fmt.Sprintf("container %s is not running", r.ID))
 	}
+	if m.isPaused(r.ID) {
+		return container.ExecCreateResponse{}, pausedConflict(r.ID)
+	}
 	e := &execRec{id: newID(), containerID: r.ID, req: req}
 	m.mu.Lock()
 	m.execs[e.id] = e
@@ -75,6 +78,9 @@ func (m *Manager) StartExec(ctx context.Context, id string, o api.ExecStartOptio
 	e.mu.Unlock()
 	if !m.isRunning(e.containerID) {
 		return errs.Conflict(fmt.Sprintf("container %s is not running", e.containerID))
+	}
+	if m.isPaused(e.containerID) {
+		return pausedConflict(e.containerID)
 	}
 	tty := e.req.Tty || o.Tty
 	spec := ExecSpec{Args: e.req.Cmd, Env: e.req.Env, Cwd: e.req.WorkingDir, User: e.req.User, TTY: tty, Privileged: e.req.Privileged}

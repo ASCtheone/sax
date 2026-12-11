@@ -43,7 +43,7 @@ FROM --platform=linux/arm64 tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1
 FROM ${ALPINE} AS rootfs
 # iptables-legacy: the guest kernel has xtables but no nf_tables.
 RUN set -eux; \
-    apk add --no-cache ca-certificates e2fsprogs iptables iptables-legacy ip6tables; \
+    apk add --no-cache ca-certificates e2fsprogs iptables iptables-legacy ip6tables procps-ng; \
     legacy=$(command -v xtables-legacy-multi); dir=$(dirname "$legacy"); \
     for t in iptables ip6tables; do for s in "" -save -restore; do ln -sf xtables-legacy-multi "$dir/$t$s"; done; done; \
     iptables --version | grep -q legacy; \

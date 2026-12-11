@@ -74,6 +74,8 @@ func statusText(st State, now time.Time) string {
 	switch st.Status {
 	case container.StateRunning:
 		return "Up " + units.HumanDuration(now.Sub(st.StartedAt)) + healthSuffix(st.Health)
+	case container.StatePaused:
+		return "Up " + units.HumanDuration(now.Sub(st.StartedAt)) + " (Paused)"
 	case container.StateExited:
 		if st.FinishedAt.IsZero() {
 			return fmt.Sprintf("Exited (%d)", st.ExitCode)

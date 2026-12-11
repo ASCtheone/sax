@@ -149,9 +149,15 @@ func (m *Manager) monitorHealth(ctx context.Context, r Record, rn *running, cmd 
 			return
 		case <-t.C:
 		}
+		if m.isPaused(r.ID) { // an exec would hang; dockerd skips too
+			continue
+		}
 		res := m.probe(ctx, r, cmd, durOr(hc.Timeout, defaultProbeTimeout))
 		if ctx.Err() != nil {
 			return
+		}
+		if m.isPaused(r.ID) { // paused while it ran: the timeout says nothing
+			continue
 		}
 		m.recordHealth(r.ID, rn, hc, res, r.State.StartedAt)
 	}

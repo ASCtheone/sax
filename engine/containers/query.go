@@ -29,7 +29,7 @@ func (m *Manager) ListContainers(_ context.Context, o api.ContainerListOptions) 
 	now := m.now()
 	out := []container.Summary{}
 	for _, r := range m.store.List() {
-		running := r.State.Status == container.StateRunning || r.State.Status == container.StateRestarting
+		running := isUp(r.State.Status)
 		if !o.All && o.Limit <= 0 && !running && !match.wantsStopped() {
 			continue
 		}
@@ -49,7 +49,7 @@ func (m *Manager) ListContainers(_ context.Context, o api.ContainerListOptions) 
 func summary(r Record, now time.Time) container.Summary {
 	s := container.Summary{
 		ID: r.ID, Names: []string{"/" + r.Name}, Image: r.Config.Image, ImageID: r.ImageID,
-		Command: commandText(r.Path, r.Args), Created: r.Created.Unix(), Ports: portSummary(r, r.State.Status == container.StateRunning),
+		Command: commandText(r.Path, r.Args), Created: r.Created.Unix(), Ports: portSummary(r, r.State.Status == container.StateRunning || r.State.Status == container.StatePaused),
 		Labels: nonNilMap(r.Config.Labels), State: r.State.Status, Status: statusText(r.State, now),
 		Mounts:          []container.MountPoint{},
 		NetworkSettings: &container.NetworkSettingsSummary{Networks: endpointSettings(r)},
@@ -177,7 +177,7 @@ func (m *Manager) InspectContainer(_ context.Context, ref string) (container.Ins
 	return container.InspectResponse{
 		ID: r.ID, Created: r.Created.Format(time.RFC3339Nano), Path: r.Path, Args: nonNilSlice(r.Args),
 		State: &container.State{
-			Status: st.Status, Running: st.Status == container.StateRunning || st.Status == container.StateRestarting,
+			Status: st.Status, Running: isUp(st.Status), Paused: st.Status == container.StatePaused,
 			Restarting: st.Status == container.StateRestarting, Dead: st.Status == container.StateDead, Health: st.Health,
 			Pid: st.Pid, ExitCode: st.ExitCode, Error: st.Error,
 			StartedAt: timeText(st.StartedAt), FinishedAt: timeText(st.FinishedAt),

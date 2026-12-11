@@ -29,6 +29,9 @@ type fakeTask struct {
 	signals     []syscall.Signal
 	sizes       []string
 	stdinClosed bool
+	paused      bool
+	resumes     int
+	pending     int // exit code a signal set while paused
 	exited      chan Exit
 	once        sync.Once
 }
@@ -47,6 +50,44 @@ func (t *fakeTask) CloseStdin(context.Context) error {
 	return nil
 }
 
+func (t *fakeTask) Pause(context.Context) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.paused = true
+	return nil
+}
+
+func (t *fakeTask) Resume(context.Context) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.resumes++
+	if !t.paused {
+		return errors.New("container not paused")
+	}
+	t.paused = false
+	if t.pending != 0 {
+		go t.exit(t.pending)
+	}
+	return nil
+}
+
+func (t *fakeTask) counts() (resumes int, last syscall.Signal) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if len(t.signals) > 0 {
+		last = t.signals[len(t.signals)-1]
+	}
+	return t.resumes, last
+}
+
+func (t *fakeTask) Pids(context.Context) ([]int, error) { return []int{t.pid, t.pid + 1}, nil }
+
+func (t *fakeTask) isPaused() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.paused
+}
+
 func (t *fakeTask) Pid() int            { return t.pid }
 func (t *fakeTask) Exited() <-chan Exit { return t.exited }
 func (t *fakeTask) exit(code int) {
@@ -54,13 +95,19 @@ func (t *fakeTask) exit(code int) {
 }
 func (t *fakeTask) Signal(_ context.Context, sig syscall.Signal) error {
 	t.mu.Lock()
+	defer t.mu.Unlock()
 	t.signals = append(t.signals, sig)
-	t.mu.Unlock()
+	code := 0
 	switch {
 	case sig == syscall.SIGKILL:
-		go t.exit(137)
+		code = 137
 	case sig == syscall.SIGTERM && !t.ignoreTerm:
-		go t.exit(143)
+		code = 143
+	}
+	if code != 0 && t.paused {
+		t.pending = code
+	} else if code != 0 {
+		go t.exit(code)
 	}
 	return nil
 }

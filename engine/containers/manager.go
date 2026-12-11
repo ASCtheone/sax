@@ -535,6 +535,9 @@ func (m *Manager) RemoveContainer(ctx context.Context, ref string, o api.RemoveO
 	}
 	m.cancelRestart(r.ID)
 	if task, ev := m.runningTask(r.ID); task != nil {
+		if !o.Force && r.State.Status == container.StatePaused {
+			return errs.Conflict(fmt.Sprintf("cannot remove container \"/%s\": container is paused and must be unpaused first", r.Name))
+		}
 		if !o.Force {
 			return errs.Conflict(fmt.Sprintf("cannot remove container \"/%s\": container is running: stop the container before removing or force remove", r.Name))
 		}

@@ -49,6 +49,8 @@ type ContainerLifecycle interface {
 	KillContainer(ctx context.Context, ref, signal string) error
 	RemoveContainer(ctx context.Context, ref string, o RemoveOptions) error
 	RenameContainer(ctx context.Context, ref, name string) error
+	PauseContainer(ctx context.Context, ref string) error
+	UnpauseContainer(ctx context.Context, ref string) error
 	WaitContainer(ctx context.Context, ref string, cond container.WaitCondition) (<-chan container.WaitResponse, error)
 	PruneContainers(ctx context.Context, filters map[string][]string) (container.PruneReport, error)
 }
@@ -58,6 +60,7 @@ type ContainerQuery interface {
 	ListContainers(ctx context.Context, o ContainerListOptions) ([]container.Summary, error)
 	InspectContainer(ctx context.Context, ref string) (container.InspectResponse, error)
 	ContainerLogs(ctx context.Context, ref string, o LogsOptions) (LogStream, error)
+	ContainerTop(ctx context.Context, ref, psArgs string) (container.TopResponse, error)
 }
 
 // ContainerBackend manages containers.
@@ -86,6 +89,8 @@ func (s *Server) containers(w http.ResponseWriter, r *http.Request) {
 		s.inspectContainer(w, r, ref)
 	case action == "logs" && r.Method == http.MethodGet:
 		s.containerLogs(w, r, ref)
+	case action == "top" && r.Method == http.MethodGet:
+		s.containerTop(w, r, ref)
 	case action == "attach" && r.Method == http.MethodPost:
 		s.attachContainer(w, r, ref)
 	case action == "resize" && r.Method == http.MethodPost:
@@ -118,6 +123,10 @@ func (s *Server) containerAction(w http.ResponseWriter, r *http.Request, ref, ac
 		}
 	case "kill":
 		err = s.backend.KillContainer(ctx, ref, q.Get("signal"))
+	case "pause":
+		err = s.backend.PauseContainer(ctx, ref)
+	case "unpause":
+		err = s.backend.UnpauseContainer(ctx, ref)
 	case "rename":
 		if q.Get("name") == "" {
 			writeError(w, http.StatusBadRequest, "new name is required")
@@ -261,4 +270,13 @@ func (s *Server) waitContainer(w http.ResponseWriter, r *http.Request, ref strin
 		_ = json.NewEncoder(w).Encode(resp)
 	case <-ctx.Done():
 	}
+}
+
+func (s *Server) containerTop(w http.ResponseWriter, r *http.Request, ref string) {
+	resp, err := s.backend.ContainerTop(r.Context(), ref, r.URL.Query().Get("ps_args"))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
