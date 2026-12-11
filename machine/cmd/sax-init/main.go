@@ -64,6 +64,7 @@ func main() {
 			logf("%s: %v", st.name, err)
 		}
 	}
+	go serveReaper() // after the steps: their one-shot commands are waited for already
 	go serveForwards()
 	ln, err := vsock.Listen(proto.ExecPort, nil)
 	if err != nil {
@@ -175,9 +176,6 @@ func hello() error {
 	return lastErr
 }
 
-// TODO(real init): reap orphans re-parented to PID 1 without racing exec.Cmd.Wait
-// (track our own pids, waitid(P_ALL, WNOWAIT) to peek). Zombies are harmless here.
-
 func serve(conn io.ReadWriteCloser) {
 	defer conn.Close()
 	typ, payload, err := proto.Read(conn)
@@ -239,7 +237,11 @@ func buildCmd(req proto.Request) *exec.Cmd {
 
 func runTTY(conn io.Reader, cmd *exec.Cmd, req proto.Request, send func(byte, []byte)) error {
 	size := &pty.Winsize{Rows: req.Size.Rows, Cols: req.Size.Cols}
-	ptmx, err := pty.StartWithSize(cmd, size)
+	var ptmx *os.File
+	err := startTracked(cmd, func() (err error) {
+		ptmx, err = pty.StartWithSize(cmd, size)
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("start %v: %w", req.Argv, err)
 	}
@@ -253,6 +255,7 @@ func runTTY(conn io.Reader, cmd *exec.Cmd, req proto.Request, send func(byte, []
 		copyOut(ptmx, send)
 	}()
 	_ = cmd.Wait()
+	untrack(cmd)
 	_ = ptmx.Close()
 	<-done
 	return nil
@@ -268,7 +271,7 @@ func runPipes(conn io.Reader, cmd *exec.Cmd, send func(byte, []byte)) error {
 		return fmt.Errorf("output pipe: %w", err)
 	}
 	cmd.Stdout, cmd.Stderr = pw, pw
-	err = cmd.Start()
+	err = startTracked(cmd, cmd.Start)
 	pw.Close()
 	if err != nil {
 		pr.Close()
@@ -277,6 +280,7 @@ func runPipes(conn io.Reader, cmd *exec.Cmd, send func(byte, []byte)) error {
 	go pumpInput(conn, stdin, nil)
 	copyOut(pr, send)
 	_ = cmd.Wait()
+	untrack(cmd)
 	return nil
 }
 

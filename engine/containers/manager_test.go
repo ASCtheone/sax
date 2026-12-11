@@ -602,8 +602,8 @@ func TestListFiltersAndPrune(t *testing.T) {
 	if l, _ := m.ListContainers(ctx, api.ContainerListOptions{Limit: 1}); len(l) != 1 {
 		t.Fatalf("limit = %d", len(l))
 	}
-	if _, err := m.ListContainers(ctx, api.ContainerListOptions{Filters: map[string][]string{"ancestor": {"x"}}}); errs.Status(err) != 400 {
-		t.Fatalf("unsupported filter = %v", err)
+	if _, err := m.ListContainers(ctx, api.ContainerListOptions{Filters: map[string][]string{"nope": {"x"}}}); errs.Status(err) != 400 {
+		t.Fatalf("unknown filter = %v", err)
 	}
 	if _, err := m.ListContainers(ctx, api.ContainerListOptions{Filters: map[string][]string{"status": {"sleepy"}}}); errs.Status(err) != 400 {
 		t.Fatalf("bad status = %v", err)

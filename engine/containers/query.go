@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"strconv"
 	"strings"
 	"time"
 
@@ -12,7 +11,6 @@ import (
 	"github.com/moby/moby/api/types/network"
 
 	"github.com/asc/sax/engine/api"
-	"github.com/asc/sax/engine/errs"
 )
 
 const (
@@ -22,7 +20,7 @@ const (
 
 // ListContainers implements api.ContainerBackend (docker ps).
 func (m *Manager) ListContainers(_ context.Context, o api.ContainerListOptions) ([]container.Summary, error) {
-	match, err := newFilter(o.Filters)
+	match, err := newFilter(o.Filters, m.store.Get)
 	if err != nil {
 		return nil, err
 	}
@@ -96,47 +94,6 @@ func nonNilMap(m map[string]string) map[string]string {
 		return map[string]string{}
 	}
 	return m
-}
-
-// filter is docker ps --filter: id, name, label, status, exited, health.
-type filter struct{ f map[string][]string }
-
-func newFilter(f map[string][]string) (filter, error) {
-	for k := range f {
-		switch k {
-		case "id", "name", "label", "status", "exited", "health":
-		default:
-			return filter{}, errs.Invalid("invalid filter '" + k + "': not supported by sax yet")
-		}
-	}
-	for _, h := range f["health"] {
-		if err := container.ValidateHealthStatus(container.HealthStatus(h)); err != nil {
-			return filter{}, errs.Invalid(err.Error())
-		}
-	}
-	for _, s := range f["status"] {
-		if err := container.ValidateContainerState(container.ContainerState(s)); err != nil {
-			return filter{}, errs.Invalid(err.Error())
-		}
-	}
-	return filter{f: f}, nil
-}
-
-// wantsStopped: a status or exited filter lists stopped containers even
-// without --all, like dockerd.
-func (fl filter) wantsStopped() bool {
-	return len(fl.f["exited"]) > 0 || len(fl.f["status"]) > 0
-}
-
-func (fl filter) ok(r Record) bool {
-	return anyMatch(fl.f["id"], func(v string) bool { return strings.HasPrefix(r.ID, v) }) &&
-		anyMatch(fl.f["name"], func(v string) bool { return strings.Contains("/"+r.Name, v) }) &&
-		anyMatch(fl.f["status"], func(v string) bool { return string(r.State.Status) == v }) &&
-		anyMatch(fl.f["exited"], func(v string) bool {
-			return r.State.Status == container.StateExited && strconv.Itoa(r.State.ExitCode) == v
-		}) &&
-		anyMatch(fl.f["health"], func(v string) bool { return string(healthStatus(r)) == v }) &&
-		allMatch(fl.f["label"], func(v string) bool { return hasLabel(r.Config.Labels, v) })
 }
 
 func anyMatch(vals []string, fn func(string) bool) bool {

@@ -44,11 +44,11 @@ func (d daemon) start() error {
 	cmd := exec.Command(d.argv[0], d.argv[1:]...)
 	cmd.Env = d.env
 	cmd.Stdout, cmd.Stderr = logFile, logFile
-	if err := cmd.Start(); err != nil {
+	if err := startTracked(cmd, cmd.Start); err != nil {
 		logFile.Close()
 		return fmt.Errorf("start %s: %w", d.name, err)
 	}
-	go func() { _ = cmd.Wait(); logf("%s exited: %v", d.name, cmd.ProcessState) }()
+	go func() { _ = cmd.Wait(); untrack(cmd); logf("%s exited: %v", d.name, cmd.ProcessState) }()
 	if err := waitForSocket(d.sock, d.timeout); err != nil {
 		return fmt.Errorf("%s not ready (see %s): %w", d.name, d.logPath, err)
 	}

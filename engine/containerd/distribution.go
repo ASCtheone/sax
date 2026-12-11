@@ -200,17 +200,3 @@ func statements(ctx context.Context, cs content.Provider, man ocispec.Manifest, 
 	}
 	return out, nil
 }
-
-func readJSONBlob(ctx context.Context, cs content.Provider, desc ocispec.Descriptor, v any) error {
-	b, err := content.ReadBlob(ctx, cs, desc)
-	if err != nil {
-		if errdefs.IsNotFound(err) {
-			return errs.NotFound(fmt.Sprintf("content %s is not available locally", desc.Digest))
-		}
-		return fmt.Errorf("read %s: %w", desc.Digest, err)
-	}
-	if err := json.Unmarshal(b, v); err != nil {
-		return fmt.Errorf("decode %s: %w", desc.Digest, err)
-	}
-	return nil
-}
