@@ -32,11 +32,11 @@ registry_sha=e8bca42afb26203cab3c82dff2fafdc043d8d7e58e01171fa1726162a4f7d24e
 case $distro in
 ubuntu)
 	base=ubuntu:24.04
-	pkgs='apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv dbus containerd iptables uidmap curl ca-certificates && apt-get clean'
+	pkgs='apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv libpam-systemd dbus containerd iptables uidmap curl ca-certificates && apt-get clean'
 	;;
 fedora)
 	base=fedora:43
-	pkgs='dnf -y install systemd containerd iptables-nft curl tar gzip shadow-utils procps-ng && dnf clean all'
+	pkgs='dnf -y install systemd systemd-pam containerd iptables-nft curl tar gzip shadow-utils procps-ng && dnf clean all'
 	;;
 arch)
 	base=archlinux:latest
