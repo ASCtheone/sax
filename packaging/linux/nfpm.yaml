@@ -1,5 +1,5 @@
 # deb and rpm packages of sax on Linux (build-tarball.sh --packages).
-# build-tarball.sh --packages sets STAGE (the staged tarball tree), PKGDIR
+# A template: build-tarball.sh --packages fills in STAGE (the staged tarball tree), PKGDIR
 # (units and scripts for /usr), ARCH and VERSION.
 name: sax
 arch: ${ARCH}

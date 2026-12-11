@@ -64,8 +64,10 @@ for u in sax-engine.service sax-buildkitd.service; do
 	sed "s#@LIBEXEC@#/usr/libexec/sax#g" "$here/$u" >"$pkgdir/$u"
 done
 cp "$here/postinstall.sh" "$here/preremove.sh" "$here/postremove.sh" "$pkgdir/"
+# nfpm expands no variables in file paths: fill the template in
+sed -e "s#\${STAGE}#$stage#g" -e "s#\${PKGDIR}#$pkgdir#g" \
+	-e "s#\${ARCH}#$arch#g" -e "s#\${VERSION}#${version#v}#g" "$here/nfpm.yaml" >"$pkgdir/nfpm.yaml"
 for p in deb rpm; do
-	(cd "$root" && STAGE=$stage PKGDIR=$pkgdir ARCH=$arch VERSION=${version#v} GOOS= GOARCH= \
-		go run "github.com/goreleaser/nfpm/v2/cmd/nfpm@v$nfpm_version" package \
-		-f "$here/nfpm.yaml" -p $p -t "$out/") | sed -n 's/.*created package: //p'
+	(cd "$root" && GOOS= GOARCH= go run "github.com/goreleaser/nfpm/v2/cmd/nfpm@v$nfpm_version" package \
+		-f "$pkgdir/nfpm.yaml" -p $p -t "$out/") 2>&1 | sed -n 's/.*created package: //p'
 done
