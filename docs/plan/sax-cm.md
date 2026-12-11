@@ -437,6 +437,12 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - sax records the views it opens (`~/.sax/cmm-views`), so it never adds tabs to, or closes, a session someone else named `cmm-…`. A machine other than `default` is part of the name (`cmm-<machine>-<project>`).
 - Plain `up` keeps compose's attached logs.
 
+**4.2b (2026-12-11): compose services as sax net apps.** An app in `.sax.lan` (or a `.sax.net` project) can be `cm: <service>`, with an optional `compose: FILE` (default: `compose.yaml` in the app's `cwd`). `cm` is a fourth run kind beside `cmd`, `nx` and `npm`, so exactly one is set.
+- `sax net up` gives it a tab that runs `sax cmm up -d <service>`, then the service's URLs and logs as in a `sax cmm view` tab. The published ports show in the status bar.
+- `sax net project app add|set … --cm <service> [--compose FILE]` edits it.
+- `sax net down` closes the tab but leaves the service running on the machine. `sax cmm down` stops it.
+- The app's vnet address and routes don't reach the container yet; that's 4.3.
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |

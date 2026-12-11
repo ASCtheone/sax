@@ -165,6 +165,9 @@ func TestSessionSpec_Run(t *testing.T) {
 		{SessionSpec{NPM: " start:dev "}, "npm", "start:dev", ""},
 		{SessionSpec{}, "", "", "missing"},
 		{SessionSpec{Cmd: "x", NX: "api"}, "", "", "only one"},
+		{SessionSpec{CM: " db "}, "cm", "db", ""},
+		{SessionSpec{CM: "db", NPM: "x"}, "", "", "only one"},
+		{SessionSpec{Cmd: "x", Compose: "dev.yaml"}, "", "", "compose: only with cm"},
 	} {
 		kind, val, err := c.spec.Run()
 		if c.errHas != "" {
@@ -191,7 +194,7 @@ func TestSessionSpec_Run(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := e.Plan(); err == nil || !strings.Contains(err.Error(), "only one of cmd, nx or npm") {
+	if _, _, err := e.Plan(); err == nil || !strings.Contains(err.Error(), "only one of cmd, nx, npm or cm") {
 		t.Errorf("two run keys must not plan: %v", err)
 	}
 }

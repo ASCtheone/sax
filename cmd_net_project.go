@@ -20,9 +20,11 @@ const projectUsage = `usage: sax net project ls
        sax net project rm <name>
        sax net project show <name>
        sax net project app add <project> <app> (--cmd "..." | --nx <project[:target]> | --npm <script>
-                                   | -- <command...>)    exactly one; --nx api runs nx run api:serve,
+                                   | --cm <service> [--compose FILE] | -- <command...>)
+                                   exactly one; --nx api runs nx run api:serve,
                                    --npm start:dev runs npm run start:dev (words after -- are
-                                   passed to the nx task or npm script)
+                                   passed to the nx task or npm script), --cm db runs compose
+                                   service db on the sax machine (sax cmm) and shows its logs
                                    [--cwd D] [--ip A] [--env K=V]...
                                    [--port N [--route PATTERN]... [--publish HOST-PORT]...]
        sax net project app set <project> <app> [same flags] [--unset-env K]...
@@ -39,7 +41,7 @@ sax net up <project> (new apps, routes) or sax net restart <project> <app>.`
 // projectFlagsWithValue are the sax net project flags that take a value.
 var projectFlagsWithValue = map[string]bool{
 	"-f": true, "--dir": true, "--router": true, "--subnet": true, "--domain": true,
-	"--cmd": true, "--nx": true, "--npm": true, "--cwd": true, "--ip": true, "--env": true, "--unset-env": true,
+	"--cmd": true, "--nx": true, "--npm": true, "--cm": true, "--compose": true, "--cwd": true, "--ip": true, "--env": true, "--unset-env": true,
 	"--port": true, "--route": true, "--publish": true, "--at": true,
 }
 
@@ -271,7 +273,7 @@ func projectAppCmd(w io.Writer, run sessionRunner, pos []string, c cliArgs) erro
 // appFields reads --cmd (or the words after --), --cwd, --ip, --env K=V and
 // --unset-env K.
 func appFields(c cliArgs) (vnet.AppFields, error) {
-	f := vnet.AppFields{Cmd: c.one("--cmd"), NX: c.one("--nx"), NPM: c.one("--npm"),
+	f := vnet.AppFields{Cmd: c.one("--cmd"), NX: c.one("--nx"), NPM: c.one("--npm"), CM: c.one("--cm"), Compose: c.one("--compose"),
 		Cwd: c.one("--cwd"), IP: c.one("--ip"), UnsetEnv: c.flags["--unset-env"]}
 	if len(c.rest) > 0 { // the command, or extra arguments for --nx/--npm
 		extra := strings.Join(c.rest, " ")

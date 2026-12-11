@@ -28,34 +28,40 @@ const (
 // "api:build:production", extra words passed on) or NPM (an npm script:
 // "start:dev" = npm run start:dev).
 type SessionSpec struct {
-	IP  string            `yaml:"ip"`
-	Cwd string            `yaml:"cwd"`
-	Cmd string            `yaml:"cmd"`
-	NX  string            `yaml:"nx"`
-	NPM string            `yaml:"npm"`
-	Env map[string]string `yaml:"env"`
+	IP  string `yaml:"ip"`
+	Cwd string `yaml:"cwd"`
+	Cmd string `yaml:"cmd"`
+	NX  string `yaml:"nx"`
+	NPM string `yaml:"npm"`
+	// CM runs a compose service on a sax machine (sax cmm), from the
+	// compose file Compose (default: compose.yaml in Cwd).
+	CM      string            `yaml:"cm"`
+	Compose string            `yaml:"compose"`
+	Env     map[string]string `yaml:"env"`
 }
 
 // RunKinds are the keys that say how an app starts; exactly one is set.
-var RunKinds = []string{"cmd", "nx", "npm"}
+var RunKinds = []string{"cmd", "nx", "npm", "cm"}
 
 // Run returns which of cmd, nx or npm the session uses and its value, or
 // an error unless exactly one is set.
 func (s SessionSpec) Run() (kind, value string, err error) {
 	set := 0
-	for _, kv := range [][2]string{{"cmd", s.Cmd}, {"nx", s.NX}, {"npm", s.NPM}} {
+	for _, kv := range [][2]string{{"cmd", s.Cmd}, {"nx", s.NX}, {"npm", s.NPM}, {"cm", s.CM}} {
 		if strings.TrimSpace(kv[1]) != "" {
 			kind, value = kv[0], strings.TrimSpace(kv[1])
 			set++
 		}
 	}
-	switch set {
-	case 1:
-		return kind, value, nil
-	case 0:
-		return "", "", fmt.Errorf("missing \"cmd\" (or \"nx\" / \"npm\")")
+	switch {
+	case set > 1:
+		return "", "", fmt.Errorf("set only one of cmd, nx, npm or cm")
+	case set == 0:
+		return "", "", fmt.Errorf("missing \"cmd\" (or \"nx\" / \"npm\" / \"cm\")")
+	case kind != "cm" && strings.TrimSpace(s.Compose) != "":
+		return "", "", fmt.Errorf("compose: only with cm")
 	}
-	return "", "", fmt.Errorf("set only one of cmd, nx or npm")
+	return kind, value, nil
 }
 
 // NXTask returns the nx run arguments for an nx: value: "api" runs

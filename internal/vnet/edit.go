@@ -28,6 +28,7 @@ type ProjectFields struct {
 // the others. Env entries are merged; UnsetEnv removes variables.
 type AppFields struct {
 	Cmd, NX, NPM *string
+	CM, Compose  *string // a compose service on a sax machine, and its file
 	Cwd, IP      *string
 	Env          map[string]string
 	UnsetEnv     []string
@@ -189,19 +190,19 @@ func (d *ConfigDoc) SetApp(project, app string, f AppFields, create bool) error 
 	case a != nil && create:
 		return fmt.Errorf("app %q already exists in project %s (use: sax net project app set)", app, project)
 	}
-	runs := map[string]*string{"cmd": f.Cmd, "nx": f.NX, "npm": f.NPM}
+	runs := map[string]*string{"cmd": f.Cmd, "nx": f.NX, "npm": f.NPM, "cm": f.CM}
 	var given string
 	for _, kind := range RunKinds {
 		if v := runs[kind]; v != nil && *v != "" {
 			if given != "" {
-				return fmt.Errorf("app %s: use only one of --cmd, --nx or --npm", app)
+				return fmt.Errorf("app %s: use only one of --cmd, --nx, --npm or --cm", app)
 			}
 			given = kind
 		}
 	}
 	if a == nil {
 		if given == "" {
-			return fmt.Errorf("app %s: say how it starts: --cmd \"...\", --nx <project[:target]> or --npm <script>", app)
+			return fmt.Errorf("app %s: say how it starts: --cmd \"...\", --nx <project[:target]>, --npm <script> or --cm <service>", app)
 		}
 		a = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Style: siblingStyle(sessions)}
 		mapSet(sessions, app, a)
@@ -215,6 +216,10 @@ func (d *ConfigDoc) SetApp(project, app string, f AppFields, create bool) error 
 			}
 		}
 	}
+	if given != "" && given != "cm" {
+		mapDel(a, "compose") // only cm apps have a compose file
+	}
+	setScalar(a, "compose", f.Compose)
 	setScalar(a, "cwd", f.Cwd)
 	setScalar(a, "ip", f.IP)
 	if len(f.Env) > 0 || len(f.UnsetEnv) > 0 {
@@ -244,7 +249,7 @@ func (d *ConfigDoc) SetApp(project, app string, f AppFields, create bool) error 
 			return nil
 		}
 	}
-	return fmt.Errorf("app %s: cmd, nx or npm cannot be removed", app)
+	return fmt.Errorf("app %s: cmd, nx, npm or cm cannot be removed", app)
 }
 
 // RemoveApp removes an app and the routes and ports that point at it,

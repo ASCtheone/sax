@@ -103,6 +103,18 @@ func TestConfigDoc_Apps(t *testing.T) {
 	if err := d.SetApp("dev1", "ghost", AppFields{Cwd: ptr("x")}, false); err == nil {
 		t.Error("setting a missing app should fail")
 	}
+	if err := d.SetApp("dev1", "pg", AppFields{CM: ptr("postgres"), Compose: ptr("compose.dev.yaml")}, true); err != nil {
+		t.Fatal(err)
+	}
+	if out := docText(t, d); !strings.Contains(out, "cm: postgres") || !strings.Contains(out, "compose: compose.dev.yaml") {
+		t.Fatalf("cm app not written:\n%s", out)
+	}
+	if err := d.SetApp("dev1", "pg", AppFields{Cmd: ptr("psql")}, false); err != nil {
+		t.Fatal(err)
+	}
+	if out := docText(t, d); strings.Contains(out, "cm: postgres") || strings.Contains(out, "compose:") {
+		t.Fatalf("switching to cmd kept cm/compose:\n%s", out)
+	}
 	if err := d.SetApp("dev1", "db", AppFields{}, true); err == nil {
 		t.Error("a new app needs a command")
 	}
@@ -209,4 +221,13 @@ func TestConfigDoc_RunKinds(t *testing.T) {
 	if _, _, err := c.Projects["dev1"].Plan(); err != nil {
 		t.Errorf("plan: %v", err)
 	}
+}
+
+func docText(t *testing.T, d *ConfigDoc) string {
+	t.Helper()
+	b, err := d.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
 }
