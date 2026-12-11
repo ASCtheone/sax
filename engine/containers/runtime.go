@@ -129,4 +129,19 @@ type Runtime interface {
 	// UpdateResources sets the container's cgroup limits: in its spec for
 	// the next start, and on its task if it runs.
 	UpdateResources(ctx context.Context, id string, res *specs.LinuxResources) error
+	// Changes is what the container changed in its rootfs (docker diff).
+	Changes(ctx context.Context, id string) ([]container.FilesystemChange, error)
+	// Commit makes an image of the container's rootfs; it returns its ID.
+	Commit(ctx context.Context, s CommitSpec) (string, error)
+}
+
+// CommitSpec is a docker commit, resolved.
+type CommitSpec struct {
+	ID                  string // the container
+	ImageID             string // the image it was made from (target digest)
+	ImageName, Platform string // its name then, and the platform it runs
+	Ref                 string // normalized name for the image; "" leaves it dangling
+	Author, Comment     string
+	CreatedBy           string           // the history entry's command
+	Config              container.Config // the image's config
 }
