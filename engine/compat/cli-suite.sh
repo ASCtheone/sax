@@ -171,7 +171,7 @@ grep -q 'invalid --security-opt' /tmp/sec.err
 docker run --rm alpine:3.22 grep -q ' /proc/sys ' /proc/self/mountinfo
 ! docker run --rm --security-opt systempaths=unconfined alpine:3.22 grep -q ' /proc/sys ' /proc/self/mountinfo || { echo "line $LINENO: expected to fail" >&2; exit 1; }
 docker run --rm alpine:3.22 awk '$5 == "/sys/fs/cgroup" { print $6 }' /proc/self/mountinfo | grep -q '^ro'
-docker run --rm --security-opt writable-cgroups alpine:3.22 awk '$5 == "/sys/fs/cgroup" { print $6 }' /proc/self/mountinfo | grep -q '^rw'
+docker run --rm --security-opt writable-cgroups=true alpine:3.22 awk '$5 == "/sys/fs/cgroup" { print $6 }' /proc/self/mountinfo | grep -q '^rw'
 if docker info --format '{{json .SecurityOptions}}' | grep -q 'name=apparmor'; then
 	docker run --rm alpine:3.22 cat /proc/self/attr/current | grep -q 'sax-default (enforce)'
 	docker run --rm --security-opt apparmor=unconfined alpine:3.22 cat /proc/self/attr/current | grep -q unconfined
