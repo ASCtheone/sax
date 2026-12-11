@@ -169,6 +169,7 @@ type fakeRuntime struct {
 	commits        []CommitSpec
 	pausedAtCommit bool
 	changes        []container.FilesystemChange
+	pidNS          map[string]string // SetPIDNamespace (nsmodes_test.go)
 }
 
 func (f *fakeRuntime) Exec(_ context.Context, id, execID string, spec ExecSpec, io StdIO) (Task, error) {

@@ -110,6 +110,8 @@ func (s *Server) containers(w http.ResponseWriter, r *http.Request) {
 		s.containerChanges(w, r, ref)
 	case action == "update" && r.Method == http.MethodPost:
 		s.updateContainer(w, r, ref)
+	case action == "attach/ws" && r.Method == http.MethodGet:
+		s.attachWebsocket(w, r, ref)
 	case action == "attach" && r.Method == http.MethodPost:
 		s.attachContainer(w, r, ref)
 	case action == "resize" && r.Method == http.MethodPost:

@@ -42,7 +42,13 @@ func specOpts(s containers.CreateSpec) []oci.SpecOpts {
 	case s.NetNS != "":
 		opts = append(opts, oci.WithLinuxNamespace(specs.LinuxNamespace{Type: specs.NetworkNamespace, Path: s.NetNS}))
 	}
-	if m := append(etcMounts(s), userMounts(s)...); len(m) > 0 {
+	if s.HostPID {
+		opts = append(opts, oci.WithHostNamespace(specs.PIDNamespace))
+	}
+	if !s.HostCgroupns { // dockerd's default on cgroup v2: a private cgroup namespace
+		opts = append(opts, oci.WithLinuxNamespace(specs.LinuxNamespace{Type: specs.CgroupNamespace}))
+	}
+	if m := append(append(etcMounts(s), cgroupMount(s)), userMounts(s)...); len(m) > 0 {
 		sort.SliceStable(m, func(i, j int) bool { return depth(m[i].Destination) < depth(m[j].Destination) })
 		opts = append(opts, oci.WithMounts(m)) // parents first
 	}
@@ -67,6 +73,16 @@ func etcMounts(s containers.CreateSpec) []specs.Mount {
 		}
 	}
 	return out
+}
+
+// cgroupMount is dockerd's /sys/fs/cgroup: the container's own cgroup
+// (its namespace's root), read-only unless privileged.
+func cgroupMount(s containers.CreateSpec) specs.Mount {
+	mode := "ro"
+	if s.Privileged {
+		mode = "rw"
+	}
+	return specs.Mount{Destination: "/sys/fs/cgroup", Type: "cgroup", Source: "cgroup", Options: []string{mode, "nosuid", "noexec", "nodev"}}
 }
 
 // userMounts are the container's -v, --mount and --tmpfs mounts.

@@ -33,6 +33,8 @@ type CreateSpec struct {
 	TTY, OpenStdin          bool
 	Privileged, ReadOnly    bool
 	HostNetwork             bool   // the machine's network
+	HostPID                 bool   // the machine's PID namespace (--pid host)
+	HostCgroupns            bool   // the machine's cgroup namespace (--cgroupns host)
 	NetNS                   string // else: the network namespace to join
 	// generated /etc files bind-mounted into the container ("" = none)
 	HostsFile, ResolvFile, HostnameFile string
@@ -129,6 +131,9 @@ type Runtime interface {
 	// UpdateResources sets the container's cgroup limits: in its spec for
 	// the next start, and on its task if it runs.
 	UpdateResources(ctx context.Context, id string, res *specs.LinuxResources) error
+	// SetPIDNamespace makes the container's next start join the PID
+	// namespace at path (--pid container:<ref>).
+	SetPIDNamespace(ctx context.Context, id, path string) error
 	// Changes is what the container changed in its rootfs (docker diff).
 	Changes(ctx context.Context, id string) ([]container.FilesystemChange, error)
 	// Commit makes an image of the container's rootfs; it returns its ID.

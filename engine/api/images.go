@@ -52,6 +52,7 @@ type ImageStore interface {
 type ImageBackend interface {
 	ImageStore
 	ImageTransfer
+	ImageRegistry
 }
 
 // images routes /images/...; names may contain slashes (ghcr.io/o/r:v1),
@@ -69,6 +70,10 @@ func (s *Server) images(w http.ResponseWriter, r *http.Request) {
 		s.saveImages(w, r, r.URL.Query()["names"])
 	case rest == "prune" && r.Method == http.MethodPost:
 		s.pruneImages(w, r)
+	case rest == "search" && r.Method == http.MethodGet:
+		s.searchImages(w, r)
+	case strings.HasSuffix(rest, "/attestations") && r.Method == http.MethodGet:
+		s.imageAttestations(w, r, strings.TrimSuffix(rest, "/attestations"))
 	case strings.HasSuffix(rest, "/json") && r.Method == http.MethodGet:
 		s.inspectImage(w, r, strings.TrimSuffix(rest, "/json"))
 	case strings.HasSuffix(rest, "/history") && r.Method == http.MethodGet:

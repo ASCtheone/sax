@@ -3,6 +3,7 @@ package containerd
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/containerd/containerd/v2/client"
 	ctrs "github.com/containerd/containerd/v2/core/containers"
@@ -89,4 +90,27 @@ func specCopy(s *oci.Spec) *oci.Spec {
 		next.Linux = &l
 	}
 	return &next
+}
+
+// SetPIDNamespace implements containers.Runtime: the spec's PID namespace
+// becomes path, for the next start.
+func (r runtime) SetPIDNamespace(ctx context.Context, id, path string) error {
+	ctx = r.bg(ctx)
+	c, err := r.b.client.LoadContainer(ctx, id)
+	if err != nil {
+		return fmt.Errorf("load container: %w", err)
+	}
+	old, err := c.Spec(ctx)
+	if err != nil {
+		return fmt.Errorf("read spec: %w", err)
+	}
+	next := specCopy(old)
+	if next.Linux != nil {
+		next.Linux.Namespaces = slices.Clone(next.Linux.Namespaces)
+	}
+	opt := oci.WithLinuxNamespace(specs.LinuxNamespace{Type: specs.PIDNamespace, Path: path})
+	if err := c.Update(ctx, client.UpdateContainerOpts(client.WithSpec(next, opt))); err != nil {
+		return fmt.Errorf("update spec: %w", err)
+	}
+	return nil
 }

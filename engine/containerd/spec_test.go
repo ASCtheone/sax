@@ -60,7 +60,7 @@ func TestSpecHostNetwork(t *testing.T) {
 		t.Fatal("host network should share /etc/hosts")
 	}
 	own := applySpec(t, specOpts(saxc.CreateSpec{Path: "/x"}))
-	if len(own.Linux.Namespaces) != 2 {
+	if len(own.Linux.Namespaces) != 3 || own.Linux.Namespaces[0].Type != specs.NetworkNamespace { // net, pid, cgroup
 		t.Fatalf("own network namespace dropped: %+v", own.Linux.Namespaces)
 	}
 }
@@ -146,5 +146,42 @@ func TestExecProcess(t *testing.T) {
 	}
 	if strings.Join(base.Process.Capabilities.Bounding, ",") != before {
 		t.Fatal("privileged exec changed the container's capabilities")
+	}
+}
+
+func TestNamespaceSpec(t *testing.T) {
+	ns := func(s *oci.Spec, typ specs.LinuxNamespaceType) (specs.LinuxNamespace, bool) {
+		for _, n := range s.Linux.Namespaces {
+			if n.Type == typ {
+				return n, true
+			}
+		}
+		return specs.LinuxNamespace{}, false
+	}
+	def := applySpec(t, specOpts(saxc.CreateSpec{ID: "c", Path: "/bin/sh"}))
+	if _, ok := ns(def, specs.CgroupNamespace); !ok {
+		t.Fatal("no private cgroup namespace by default")
+	}
+	if _, ok := ns(def, specs.PIDNamespace); !ok {
+		t.Fatal("no PID namespace by default")
+	}
+	var cg *specs.Mount
+	for i, m := range def.Mounts {
+		if m.Destination == "/sys/fs/cgroup" {
+			cg = &def.Mounts[i]
+		}
+	}
+	if cg == nil || cg.Type != "cgroup" || cg.Options[0] != "ro" {
+		t.Fatalf("cgroup mount = %+v", cg)
+	}
+	host := applySpec(t, specOpts(saxc.CreateSpec{ID: "c", Path: "/bin/sh", HostPID: true, HostCgroupns: true}))
+	if _, ok := ns(host, specs.PIDNamespace); ok {
+		t.Fatal("--pid host kept a PID namespace")
+	}
+	if _, ok := ns(host, specs.CgroupNamespace); ok {
+		t.Fatal("--cgroupns host kept a cgroup namespace")
+	}
+	if m := cgroupMount(saxc.CreateSpec{Privileged: true}); m.Options[0] != "rw" {
+		t.Fatalf("privileged cgroup mount = %+v", m)
 	}
 }
