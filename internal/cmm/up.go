@@ -2,6 +2,7 @@ package cmm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -22,6 +23,10 @@ type UpOptions struct {
 	NoRecreate    bool
 	RemoveOrphans bool
 	Pull          string // always, missing (default), never
+	Build         bool   // build images before starting (--build)
+	NoBuild       bool   // never build, even a missing image (--no-build)
+	Wait          bool   // after up, wait until running/healthy (--wait)
+	WaitTimeout   time.Duration
 }
 
 // pollInterval paces dependency conditions (healthy, completed).
@@ -30,13 +35,65 @@ var pollInterval = 500 * time.Millisecond
 // Up creates or updates the project: networks, volumes, then each service
 // once its dependencies meet their conditions.
 func (r *Runner) Up(ctx context.Context, o UpOptions) error {
+	if err := r.orphans(ctx, o.RemoveOrphans); err != nil {
+		return err
+	}
+	if err := r.upServices(ctx, o); err != nil {
+		return err
+	}
+	if !o.Wait {
+		return nil
+	}
+	if o.WaitTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, o.WaitTimeout)
+		defer cancel()
+	}
+	return r.waitReady(ctx)
+}
+
+// waitReady is --wait: every container running, healthy where it has a
+// healthcheck; a one-shot that others need completed may have exited 0.
+func (r *Runner) waitReady(ctx context.Context) error {
+	completes := map[string]bool{}
+	for _, s := range r.Project.Services {
+		for dep, d := range s.DependsOn {
+			if d.Condition == types.ServiceConditionCompletedSuccessfully {
+				completes[dep] = true
+			}
+		}
+	}
+	for _, name := range r.Project.ServiceNames() {
+		cs, err := r.serviceContainers(ctx, name)
+		if err != nil {
+			return err
+		}
+		for _, c := range cs {
+			cond := "ready"
+			if completes[name] {
+				cond = types.ServiceConditionCompletedSuccessfully
+			}
+			if err := r.waitCondition(ctx, c.ID, displayName(c), cond); err != nil {
+				if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+					return fmt.Errorf("timed out waiting for %s", displayName(c))
+				}
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// upServices converges each service of r.Project once its dependencies
+// meet their conditions.
+func (r *Runner) upServices(ctx context.Context, o UpOptions) error {
+	if err := r.buildImages(ctx, o); err != nil {
+		return err
+	}
 	if err := r.ensureNetworks(ctx); err != nil {
 		return err
 	}
 	if err := r.ensureVolumes(ctx); err != nil {
-		return err
-	}
-	if err := r.orphans(ctx, o.RemoveOrphans); err != nil {
 		return err
 	}
 	return graph.InDependencyOrder(ctx, r.Project, func(ctx context.Context, _ string, s types.ServiceConfig) error {
@@ -238,3 +295,30 @@ func (r *Runner) orphans(ctx context.Context, remove bool) error {
 
 // sayMu serializes progress lines from services converging in parallel.
 var sayMu sync.Mutex
+
+// buildImages builds, one at a time and once per image, the images up
+// needs: missing ones, or all with --build or pull_policy: build.
+func (r *Runner) buildImages(ctx context.Context, o UpOptions) error {
+	if o.NoBuild {
+		return nil
+	}
+	built := map[string]bool{}
+	for _, name := range r.Project.ServiceNames() {
+		s := r.Project.Services[name]
+		img := imageName(r.Project, s)
+		if s.Build == nil || built[img] {
+			continue
+		}
+		_, present, err := r.imageID(ctx, img)
+		if err != nil {
+			return err
+		}
+		if o.Build || !present || s.PullPolicy == types.PullPolicyBuild {
+			if err := r.buildService(ctx, s, BuildOptions{}); err != nil {
+				return err
+			}
+			built[img] = true
+		}
+	}
+	return nil
+}
