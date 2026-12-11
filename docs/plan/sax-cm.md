@@ -310,6 +310,21 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - Checked with the docker CLI and `docker compose top/pause/unpause`.
 - Not yet: if the engine dies between freezing a container and recording it, the record says running; `stop`, `kill` or `rm -f` still recover it.
 
+**3.1b result (2026-12-11): `docker stats` done.**
+- The cgroup v2 figures come from containerd's task metrics, converted the way dockerd's `statsV2` does: CPU in nanoseconds plus throttling, `memory.stat` under v2's names, memory.events `oom` as `failcnt`, block I/O as read and write bytes per device, and pids.
+- The engine adds what the machine knows:
+  - `system_cpu_usage` and `online_cpus` from `/proc/stat`;
+  - the machine's memory as the limit of an unlimited container;
+  - the network interfaces from `/proc/<pid>/net/dev`, without loopback, and none for host networking.
+- Streaming matches dockerd:
+  - a sample every second, each carrying the previous CPU figures;
+  - `stream=false` sends the second sample, so CPU % is real; `one-shot` sends the first;
+  - a container that is not running streams samples with only its ID and name, so `docker stats -a` shows zeros until it starts;
+  - removing the container ends the stream;
+  - `stream=true&one-shot=true` gets a 400.
+- Checked with `docker stats` (streamed, `--no-stream`, `-a`, `--format`) and `docker compose stats`. A busy loop shows about 100%.
+- Found while checking: `--memory`, `--cpus` and `--pids-limit` are not applied at all yet (no cgroup limits in the spec). Stats will report them once they are; to be fixed together with 3.1d `docker update`.
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |
