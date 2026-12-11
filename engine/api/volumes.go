@@ -52,6 +52,9 @@ func (s *Server) volumes(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
+	case name != "" && !strings.Contains(name, "/") && r.Method == http.MethodPut:
+		// dockerd without swarm: only cluster volumes can be updated
+		writeError(w, http.StatusServiceUnavailable, "volume update only valid for cluster volumes, but swarm is unavailable")
 	default:
 		s.notImplemented(w, r)
 	}

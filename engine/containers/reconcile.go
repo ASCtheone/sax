@@ -53,7 +53,7 @@ func restartOnBoot(r Record) bool {
 // bootStart starts the containers reconcile chose, once networks are
 // adopted; each start is an ordinary user start.
 func (m *Manager) bootStart(ids []string) {
-	for _, id := range ids {
+	for _, id := range m.bootOrder(ids) {
 		r, unlock, err := m.locked(id)
 		if err != nil {
 			continue
@@ -68,6 +68,21 @@ func (m *Manager) bootStart(ids []string) {
 		}
 		unlock()
 	}
+}
+
+// bootOrder puts containers that join another's PID or network namespace
+// last, so their targets run by the time they start.
+func (m *Manager) bootOrder(ids []string) []string {
+	var first, joiners []string
+	for _, id := range ids {
+		r, err := m.store.Get(id)
+		if err == nil && (r.HostConfig.PidMode.IsContainer() || modeOf(r.HostConfig) == modeContainer) {
+			joiners = append(joiners, id)
+			continue
+		}
+		first = append(first, id)
+	}
+	return append(first, joiners...)
 }
 
 // readopt reattaches r's task; false means it is gone and r exited.

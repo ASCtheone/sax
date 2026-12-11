@@ -107,6 +107,7 @@ func New(cfg Config, b Backend, h Host) *Server {
 	s.mux.HandleFunc("/containers/", s.containers)
 	s.mux.HandleFunc("/exec/", s.exec)
 	s.mux.HandleFunc("POST /commit", s.commitContainer)
+	s.mux.HandleFunc("GET /distribution/", s.distributionInspect)
 	s.mux.HandleFunc("/volumes", s.volumes)
 	s.mux.HandleFunc("/volumes/", s.volumes)
 	s.mux.HandleFunc("GET /sax/ports", s.publishedPorts)

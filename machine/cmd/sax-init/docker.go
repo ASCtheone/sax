@@ -61,10 +61,10 @@ func startDocker() error {
 	// The root is a tmpfs (moveRootToTmpfs), so runc can pivot_root.
 	cmd.Env = []string{"PATH=" + guestPath, "HOME=/root"}
 	cmd.Stdout, cmd.Stderr = logFile, logFile
-	if err := cmd.Start(); err != nil {
+	if err := startTracked(cmd, cmd.Start); err != nil {
 		return fmt.Errorf("start dockerd: %w", err)
 	}
-	go func() { _ = cmd.Wait(); logf("dockerd exited: %v", cmd.ProcessState) }()
+	go func() { _ = cmd.Wait(); untrack(cmd); logf("dockerd exited: %v", cmd.ProcessState) }()
 	if err := waitForSocket(dockerSock, dockerTimeout); err != nil {
 		return fmt.Errorf("dockerd not ready (see %s): %w", dockerLog, err)
 	}

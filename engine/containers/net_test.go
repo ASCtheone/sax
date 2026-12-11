@@ -143,6 +143,13 @@ func TestBridgeNetworkingAndDNS(t *testing.T) {
 	if err := m.NetworkConnect(ctx, "app", network.ConnectRequest{Container: "db"}); err != nil {
 		t.Fatal(err)
 	}
+	// bridge first, app connected later (testcontainers' order): still the embedded DNS
+	if err := m.StartContainer(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if resolv, _ := os.ReadFile(rt.specs[db].ResolvFile); !strings.HasPrefix(string(resolv), "nameserver 10.30.0.1\n") {
+		t.Fatalf("db resolv=%q", resolv)
+	}
 	if err := m.NetworkConnect(ctx, "app", network.ConnectRequest{Container: "db"}); errs.Status(err) != 403 {
 		t.Fatalf("double connect = %v", err)
 	}

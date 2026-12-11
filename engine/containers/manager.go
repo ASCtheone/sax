@@ -41,6 +41,7 @@ type Manager struct {
 	backoff  map[string]time.Duration
 	volMu    sync.Mutex // volume use changes: taken before mu, never under it
 	now      func() time.Time
+	pinPID   func(pid int) (alive func() bool, release func(), err error) // pins a --pid container: target
 	cgroups  Cgroups
 
 	mu    sync.Mutex // guards tasks, notes, ops, hubs and execs
@@ -88,7 +89,7 @@ type Deps struct {
 // NewManager adopts what outlived the engine and serves containers.
 func NewManager(ctx context.Context, d Deps) *Manager {
 	store, rt, nets := d.Store, d.Runtime, d.Networks
-	m := &Manager{store: store, rt: rt, nets: nets, ports: d.Ports, vols: d.Volumes, events: d.Events, now: time.Now, cgroups: cgroupsOr(d.Cgroups),
+	m := &Manager{store: store, rt: rt, nets: nets, ports: d.Ports, vols: d.Volumes, events: d.Events, now: time.Now, pinPID: pinProcess, cgroups: cgroupsOr(d.Cgroups),
 		tasks: map[string]*running{}, notes: map[string]*notifier{}, ops: map[string]*sync.Mutex{},
 		hubs: map[string]*hub{}, execs: map[string]*execRec{}, netMu: map[string]*sync.Mutex{},
 		restarts: map[string]*pendingRestart{}, backoff: map[string]time.Duration{}}
@@ -203,6 +204,9 @@ func (m *Manager) CreateContainer(ctx context.Context, o api.CreateOptions) (con
 	if err := validateHealth(cfg.Healthcheck); err != nil {
 		return container.CreateResponse{}, err
 	}
+	if err := m.validateNamespaces(hc); err != nil {
+		return container.CreateResponse{}, err
+	}
 	res, resWarnings, err := checkResources(hc.Resources, m.cgroups, false)
 	if err != nil {
 		return container.CreateResponse{}, errs.Invalid(err.Error())
@@ -297,6 +301,7 @@ func (m *Manager) createSpec(r Record) CreateSpec {
 		TTY: r.Config.Tty, OpenStdin: r.Config.OpenStdin, Privileged: r.HostConfig.Privileged,
 		ReadOnly: r.HostConfig.ReadonlyRootfs,
 		CapAdd:   r.HostConfig.CapAdd, CapDrop: r.HostConfig.CapDrop, Labels: r.Config.Labels,
+		HostPID: r.HostConfig.PidMode.IsHost(), HostCgroupns: r.HostConfig.CgroupnsMode.IsHost(),
 	}
 	m.netSpec(r, &s)
 	s.Mounts = m.mountSpecs(r)
@@ -340,7 +345,12 @@ func (m *Manager) startLocked(ctx context.Context, r Record) error {
 	if r.State.Status == container.StateRemoving || r.State.Status == container.StateDead {
 		return errs.Conflict(fmt.Sprintf("cannot start container %s: it is %s", r.ID[:12], r.State.Status))
 	}
-	r, err := m.setupNetwork(ctx, r)
+	pidAlive, unpin, err := m.joinPID(ctx, r)
+	if err != nil {
+		return m.startFailed(r.ID, err)
+	}
+	defer unpin()
+	r, err = m.setupNetwork(ctx, r)
 	if err != nil { // wakes docker run's waiter and honours --rm
 		return m.startFailed(r.ID, err)
 	}
@@ -359,6 +369,13 @@ func (m *Manager) startLocked(ctx context.Context, r Record) error {
 		_ = log.Close()
 		m.teardownNetwork(r.ID)
 		return m.startFailed(r.ID, err)
+	}
+	if !pidAlive() { // the target exited while this started: its PID may be another process's now
+		_ = task.Signal(ctx, syscall.SIGKILL)
+		<-task.Exited()
+		_ = log.Close()
+		m.teardownNetwork(r.ID)
+		return m.startFailed(r.ID, errs.Conflict("cannot join PID of a non running container: "+r.HostConfig.PidMode.Container()))
 	}
 
 	rn.task = task
