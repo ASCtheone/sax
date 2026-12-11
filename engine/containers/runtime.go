@@ -8,6 +8,7 @@ import (
 
 	"github.com/moby/moby/api/types/container"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	specs "github.com/opencontainers/runtime-spec/specs-go"
 )
 
 // ImageInfo is what the manager needs from an image.
@@ -37,7 +38,8 @@ type CreateSpec struct {
 	HostsFile, ResolvFile, HostnameFile string
 	CapAdd, CapDrop                     []string
 	Labels                              map[string]string
-	Mounts                              []MountSpec // parents before children
+	Mounts                              []MountSpec           // parents before children
+	Resources                           *specs.LinuxResources // cgroup limits; nil: none
 }
 
 // MountSpec is one resolved mount of a container.
@@ -69,8 +71,9 @@ type ExecSpec struct {
 
 // Exit is how a task ended.
 type Exit struct {
-	Code int
-	At   time.Time
+	Code      int
+	At        time.Time
+	OOMKilled bool // the kernel's OOM killer killed one of its processes
 }
 
 // Task is a running container process. Exited fires once, after the
@@ -123,4 +126,7 @@ type Runtime interface {
 	// OpenFS mounts the container's rootfs, running or not, with mounts
 	// on top; Close unmounts it.
 	OpenFS(ctx context.Context, id string, mounts []FSMount) (FS, error)
+	// UpdateResources sets the container's cgroup limits: in its spec for
+	// the next start, and on its task if it runs.
+	UpdateResources(ctx context.Context, id string, res *specs.LinuxResources) error
 }

@@ -53,6 +53,7 @@ type ContainerLifecycle interface {
 	UnpauseContainer(ctx context.Context, ref string) error
 	WaitContainer(ctx context.Context, ref string, cond container.WaitCondition) (<-chan container.WaitResponse, error)
 	PruneContainers(ctx context.Context, filters map[string][]string) (container.PruneReport, error)
+	UpdateContainer(ctx context.Context, ref string, upd container.UpdateConfig) (container.UpdateResponse, error)
 }
 
 // ContainerQuery reads container state and output.
@@ -101,6 +102,8 @@ func (s *Server) containers(w http.ResponseWriter, r *http.Request) {
 		s.containerArchive(w, r, ref)
 	case action == "export" && r.Method == http.MethodGet:
 		s.containerExport(w, r, ref)
+	case action == "update" && r.Method == http.MethodPost:
+		s.updateContainer(w, r, ref)
 	case action == "attach" && r.Method == http.MethodPost:
 		s.attachContainer(w, r, ref)
 	case action == "resize" && r.Method == http.MethodPost:
@@ -287,6 +290,24 @@ func (s *Server) containerTop(w http.ResponseWriter, r *http.Request, ref string
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// updateContainer is docker update: resources and restart policy.
+func (s *Server) updateContainer(w http.ResponseWriter, r *http.Request, ref string) {
+	var upd container.UpdateConfig
+	if err := json.NewDecoder(io.LimitReader(r.Body, maxCreateBody)).Decode(&upd); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid update: "+err.Error())
+		return
+	}
+	resp, err := s.backend.UpdateContainer(r.Context(), ref, upd)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	if resp.Warnings == nil {
+		resp.Warnings = []string{}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

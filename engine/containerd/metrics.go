@@ -116,3 +116,31 @@ func memoryStat(m *v2.MemoryStat) map[string]uint64 {
 		"thp_collapse_alloc":     m.ThpCollapseAlloc,
 	}
 }
+
+// oomKilled reports whether the kernel's OOM killer killed a process of
+// the stopped container (memory.events oom_kill), read before the task
+// and its cgroup are deleted. An exec process has no cgroup of its own.
+// dockerd also reports a kill the container survives, when it happens;
+// here it shows only once the container exits.
+func (w *task) oomKilled(ctx context.Context) bool {
+	t, err := w.whole()
+	if err != nil {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(w.ctx(ctx), metricsTimeout)
+	defer cancel()
+	m, err := t.Metrics(ctx)
+	if err != nil {
+		return false
+	}
+	return oomKills(m.Data)
+}
+
+func oomKills(data typeurl.Any) bool {
+	v, err := typeurl.UnmarshalAny(data)
+	if err != nil {
+		return false
+	}
+	m, ok := v.(*v2.Metrics)
+	return ok && m.MemoryEvents != nil && m.MemoryEvents.OomKill > 0
+}

@@ -179,7 +179,7 @@ func (m *Manager) InspectContainer(_ context.Context, ref string) (container.Ins
 		State: &container.State{
 			Status: st.Status, Running: isUp(st.Status), Paused: st.Status == container.StatePaused,
 			Restarting: st.Status == container.StateRestarting, Dead: st.Status == container.StateDead, Health: st.Health,
-			Pid: st.Pid, ExitCode: st.ExitCode, Error: st.Error,
+			Pid: st.Pid, ExitCode: st.ExitCode, Error: st.Error, OOMKilled: st.OOMKilled,
 			StartedAt: timeText(st.StartedAt), FinishedAt: timeText(st.FinishedAt),
 		},
 		Image: r.ImageID, Name: "/" + r.Name, RestartCount: r.RestartCount, Driver: storageDriver,

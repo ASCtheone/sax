@@ -13,6 +13,7 @@ import (
 
 	"github.com/moby/moby/api/types/container"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	specs "github.com/opencontainers/runtime-spec/specs-go"
 
 	"github.com/asc/sax/engine/api"
 	"github.com/asc/sax/engine/errs"
@@ -113,6 +114,12 @@ func (t *fakeTask) isPaused() bool {
 
 func (t *fakeTask) Pid() int            { return t.pid }
 func (t *fakeTask) Exited() <-chan Exit { return t.exited }
+
+// exitWith ends the task with e (OOM kills).
+func (t *fakeTask) exitWith(e Exit) {
+	t.once.Do(func() { t.exited <- e; close(t.exited) })
+}
+
 func (t *fakeTask) exit(code int) {
 	t.once.Do(func() { t.exited <- Exit{Code: code, At: time.Now()}; close(t.exited) })
 }
@@ -155,6 +162,9 @@ type fakeRuntime struct {
 	fsRoot   string
 	fsMounts [][]FSMount
 	fsClosed int
+	// resource updates (update_test.go)
+	updates   map[string]*specs.LinuxResources
+	updateErr error
 }
 
 func (f *fakeRuntime) Exec(_ context.Context, id, execID string, spec ExecSpec, io StdIO) (Task, error) {
