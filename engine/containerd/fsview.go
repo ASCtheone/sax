@@ -96,8 +96,10 @@ func (f *fsView) Close() error {
 
 // unmountDir unmounts dir and removes it; a dir still mounted is kept.
 func unmountDir(dir string) error {
-	if err := mount.UnmountAll(dir, 0); err != nil {
-		return fmt.Errorf("unmount rootfs: %w", err)
+	if ok, _ := mountinfo.Mounted(dir); ok {
+		if err := mount.UnmountAll(dir, 0); err != nil {
+			return fmt.Errorf("unmount rootfs: %w", err)
+		}
 	}
 	return os.Remove(dir)
 }
