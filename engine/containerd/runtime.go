@@ -79,7 +79,11 @@ func runPlatform(mans []image.ManifestSummary, want string) (ocispec.Platform, b
 
 // Create makes the containerd container with a fresh snapshot.
 func (r runtime) Create(ctx context.Context, s containers.CreateSpec) error {
-	ctx = r.bg(ctx)
+	ctx, done, err := r.leased(context.WithoutCancel(ctx))
+	if err != nil {
+		return err
+	}
+	defer done()
 	rec, err := r.b.client.ImageService().Get(ctx, s.ImageName)
 	if err != nil {
 		return fmt.Errorf("image %s: %w", familiar(s.ImageName), err)
@@ -101,8 +105,7 @@ func (r runtime) Create(ctx context.Context, s containers.CreateSpec) error {
 	opts := append([]oci.SpecOpts{oci.WithImageConfig(img)}, specOpts(s)...)
 	c, err := r.b.client.NewContainer(ctx, s.ID,
 		client.WithImage(img),
-		client.WithSnapshotter(snapshotter),
-		client.WithNewSnapshot(s.ID, img),
+		withInitSnapshot(s.ID, img),
 		client.WithRuntime(runcRuntime, nil),
 		client.WithContainerLabels(labels),
 		client.WithNewSpec(opts...),
@@ -272,7 +275,7 @@ func (r runtime) Delete(ctx context.Context, id string) error {
 	if err := c.Delete(ctx, client.WithSnapshotCleanup); err != nil && !errdefs.IsNotFound(err) {
 		return fmt.Errorf("delete container: %w", err)
 	}
-	return nil
+	return r.removeInitSnapshot(ctx, id)
 }
 
 // task wraps a containerd task; Exited fires after the task is deleted

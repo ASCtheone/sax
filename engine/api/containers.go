@@ -54,6 +54,8 @@ type ContainerLifecycle interface {
 	WaitContainer(ctx context.Context, ref string, cond container.WaitCondition) (<-chan container.WaitResponse, error)
 	PruneContainers(ctx context.Context, filters map[string][]string) (container.PruneReport, error)
 	UpdateContainer(ctx context.Context, ref string, upd container.UpdateConfig) (container.UpdateResponse, error)
+	// CommitContainer makes an image of a container; it returns its ID.
+	CommitContainer(ctx context.Context, o CommitOptions) (string, error)
 }
 
 // ContainerQuery reads container state and output.
@@ -65,6 +67,8 @@ type ContainerQuery interface {
 	// ContainerStats calls emit with each sample until the stream ends, the
 	// container is removed, ctx is done or emit fails.
 	ContainerStats(ctx context.Context, ref string, o StatsOptions, emit func(container.StatsResponse) error) error
+	// ContainerChanges is what a container changed in its rootfs.
+	ContainerChanges(ctx context.Context, ref string) ([]container.FilesystemChange, error)
 }
 
 // ContainerBackend manages containers.
@@ -102,6 +106,8 @@ func (s *Server) containers(w http.ResponseWriter, r *http.Request) {
 		s.containerArchive(w, r, ref)
 	case action == "export" && r.Method == http.MethodGet:
 		s.containerExport(w, r, ref)
+	case action == "changes" && r.Method == http.MethodGet:
+		s.containerChanges(w, r, ref)
 	case action == "update" && r.Method == http.MethodPost:
 		s.updateContainer(w, r, ref)
 	case action == "attach" && r.Method == http.MethodPost:

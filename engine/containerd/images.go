@@ -102,6 +102,9 @@ func (b *Backend) InspectImage(ctx context.Context, name string) (image.InspectR
 	}
 	resp.Author, resp.Architecture, resp.Variant = cfg.Author, cfg.Architecture, cfg.Variant
 	resp.Os, resp.OsVersion = cfg.OS, cfg.OSVersion
+	if n := len(cfg.History); n > 0 { // dockerd: the last step's comment (docker commit -m)
+		resp.Comment = cfg.History[n-1].Comment
+	}
 	conf := cfg.Config
 	resp.Config = &conf
 	for _, d := range cfg.RootFS.DiffIDs {

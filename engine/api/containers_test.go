@@ -345,3 +345,65 @@ func TestUpdateRoute(t *testing.T) {
 		t.Fatalf("calls = %s", got)
 	}
 }
+
+func (f *fakeContainers) CommitContainer(_ context.Context, o CommitOptions) (string, error) {
+	if o.Container == "missing" {
+		return "", errs.NotFound("No such container: missing")
+	}
+	cmd := ""
+	if o.Config != nil {
+		cmd = strings.Join(o.Config.Cmd, " ")
+	}
+	f.record(fmt.Sprintf("commit %s %s:%s pause=%v changes=%s cmd=%s", o.Container, o.Repo, o.Tag, o.Pause, strings.Join(o.Changes, ";"), cmd))
+	return "sha256:abc", nil
+}
+
+func (f *fakeContainers) ContainerChanges(_ context.Context, ref string) ([]container.FilesystemChange, error) {
+	if ref == "missing" {
+		return nil, errs.NotFound("No such container: missing")
+	}
+	if ref == "clean" {
+		return nil, nil
+	}
+	return []container.FilesystemChange{{Path: "/tmp/x", Kind: container.ChangeAdd}}, nil
+}
+
+func TestCommitRoute(t *testing.T) {
+	fc := &fakeContainers{}
+	s := containersServer(fc)
+	rec := doBody(t, s, http.MethodPost, "/commit?container=web&repo=me/app&tag=v1&changes=ENV+A%3D1&changes=CMD+x", `null`, nil)
+	if rec.Code != 201 || strings.TrimSpace(rec.Body.String()) != `{"Id":"sha256:abc"}` {
+		t.Fatalf("commit = %d %s", rec.Code, rec.Body)
+	}
+	if rec := doBody(t, s, http.MethodPost, "/commit?container=web&pause=0", `{"Cmd":["sh"]}`, nil); rec.Code != 201 {
+		t.Fatalf("with config = %d %s", rec.Code, rec.Body)
+	}
+	if rec := doBody(t, s, http.MethodPost, "/commit?container=web", ``, nil); rec.Code != 201 {
+		t.Fatalf("empty body = %d %s", rec.Code, rec.Body)
+	}
+	for body, want := range map[string]int{"/commit": 400, "/commit?container=missing": 404} {
+		if rec := doBody(t, s, http.MethodPost, body, `{}`, nil); rec.Code != want {
+			t.Fatalf("%s = %d", body, rec.Code)
+		}
+	}
+	want := "commit web me/app:v1 pause=true changes=ENV A=1;CMD x cmd=|commit web : pause=false changes= cmd=sh|commit web : pause=true changes= cmd="
+	if got := strings.Join(fc.calls, "|"); got != want {
+		t.Fatalf("calls = %s", got)
+	}
+}
+
+func TestChangesRoute(t *testing.T) {
+	s := containersServer(&fakeContainers{})
+	for path, want := range map[string]string{
+		"/containers/web/changes":   `[{"Kind":1,"Path":"/tmp/x"}]`,
+		"/containers/clean/changes": `[]`,
+	} {
+		rec := doBody(t, s, http.MethodGet, path, "", nil)
+		if rec.Code != 200 || strings.TrimSpace(rec.Body.String()) != want {
+			t.Fatalf("%s = %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	if rec := doBody(t, s, http.MethodGet, "/containers/missing/changes", "", nil); rec.Code != 404 {
+		t.Fatalf("missing = %d", rec.Code)
+	}
+}

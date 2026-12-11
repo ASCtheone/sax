@@ -165,6 +165,10 @@ type fakeRuntime struct {
 	// resource updates (update_test.go)
 	updates   map[string]*specs.LinuxResources
 	updateErr error
+	// commits and diffs (commit_test.go)
+	commits        []CommitSpec
+	pausedAtCommit bool
+	changes        []container.FilesystemChange
 }
 
 func (f *fakeRuntime) Exec(_ context.Context, id, execID string, spec ExecSpec, io StdIO) (Task, error) {
