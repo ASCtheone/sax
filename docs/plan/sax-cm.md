@@ -485,6 +485,20 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - The CI runner lifts Ubuntu's `apparmor_restrict_unprivileged_userns`. The test images make `newuidmap` setuid, since its file capabilities don't survive the image layers.
 - **Limits:** containers get no AppArmor profile (the engine can't load one). Ports below 1024 need `ip_unprivileged_port_start`. Stopping the unit stops the containers, as with rootless Docker.
 
+**5.3 (2026-12-11): security defaults and systemd units.**
+- **Containers get dockerd's defaults.**
+  - **seccomp:** Docker's default profile, applied after the capabilities so `--cap-add` widens it. `seccomp=unconfined`, or a profile file read with moby's own loader (includes and excludes by capability, archMap, the old `name` field). An empty profile is refused.
+  - **AppArmor:** the engine's `sax-default` profile (`docker-default` names it too). It is loaded when a container needs it and it isn't loaded. A profile that can't load fails the create rather than running the container unconfined. Rootless engines use none.
+  - **no-new-privileges** is off unless asked for. containerd's default spec turns it on, which had broken setuid programs in sax containers until now; the suite caught it.
+  - **Other options:** `systempaths=unconfined` (sent by the CLI as empty `MaskedPaths`/`ReadonlyPaths`), `writable-cgroups`, and SELinux `label=` where SELinux is enabled.
+  - **Privileged** containers run unconfined. **Unknown options** are refused at create. `/info` lists seccomp, apparmor, selinux and rootless.
+  - The suite checks real containers' seccomp mode and NoNewPrivs, a profile that blocks `mkdir`, the opt-outs, and the AppArmor profile where the host has it.
+- **`sax cmm systemd [--user] [-o DIR]`, Quadlet-style:**
+  - A oneshot unit per compose project: `up -d --remove-orphans` on start, `stop` on stop, after the engine (system, or with `--user` the rootless engine).
+  - Paths are absolute and escaped for systemd; control characters are refused. `--project-directory` keeps `.env` and relative paths.
+  - test-distro installs a unit, starts and stops it (a `--user` unit in rootless runs).
+- **Limits:** SELinux MCS labels reserved with `label=` are not released when the container is removed. The unit doesn't capture the shell's environment (use an env file).
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |
