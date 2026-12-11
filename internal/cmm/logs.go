@@ -18,6 +18,7 @@ type LogsOptions struct {
 	Timestamps bool
 	NoPrefix   bool
 	Tail       string // "all" or a count
+	Since      string // only lines after this (unix seconds, fractions allowed)
 	Services   []string
 }
 
@@ -80,7 +81,7 @@ func (r *Runner) streamLogs(ctx context.Context, id, prefix string, out *lockedW
 		tail = "all"
 	}
 	rc, err := r.Engine.ContainerLogs(ctx, id, client.ContainerLogsOptions{ShowStdout: true, ShowStderr: true,
-		Follow: o.Follow, Timestamps: o.Timestamps, Tail: tail})
+		Follow: o.Follow, Timestamps: o.Timestamps, Tail: tail, Since: o.Since})
 	if err != nil {
 		return err
 	}

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
@@ -21,9 +22,10 @@ var (
 	fakeExitCode = 0
 )
 
-func (f *fakeEngine) ContainerLogs(_ context.Context, id string, _ client.ContainerLogsOptions) (client.ContainerLogsResult, error) {
+func (f *fakeEngine) ContainerLogs(_ context.Context, id string, o client.ContainerLogsOptions) (client.ContainerLogsResult, error) {
 	f.mu.Lock()
 	c, ok := f.containers[id]
+	f.logOpts = append(f.logOpts, o)
 	f.mu.Unlock()
 	if !ok {
 		return nil, cerrdefs.ErrNotFound
@@ -38,6 +40,7 @@ func (f *fakeEngine) ContainerRestart(_ context.Context, id string, _ client.Con
 	defer f.mu.Unlock()
 	c := f.containers[id]
 	c.state = container.StateRunning
+	c.started = time.Now().Format(time.RFC3339Nano)
 	f.record("restart %s", c.name)
 	return client.ContainerRestartResult{}, nil
 }

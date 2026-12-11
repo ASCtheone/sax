@@ -22,8 +22,9 @@ const cmmUsage = `usage: sax cmm [-f FILE]... [-p NAME] [--profile P]... [--env-
 Compose on a sax machine (compose.yaml, as docker compose reads it).
 
 commands:
-  up [-d] [--build|--no-build] [--wait [--wait-timeout S]] [--force-recreate] [--no-recreate]
+  up [-d] [--view] [--build|--no-build] [--wait [--wait-timeout S]] [--force-recreate] [--no-recreate]
      [--remove-orphans] [--pull always|missing|never] [SERVICE...]
+  view [-a|-d]        a sax session with one tab per service: its URLs, then its logs
   build [--no-cache] [--pull] [-q] [SERVICE...]
   run [--rm] [-d] [-T] [--no-deps] [--service-ports] [--name N] [--entrypoint E]
       [-e K=V] [-u USER] [-w DIR] SERVICE [COMMAND [ARGS...]]
@@ -129,6 +130,7 @@ func cmmCommand(ctx context.Context, g cmmGlobal, cmd string, args []string, out
 		fs.BoolVar(&o.NoBuild, "no-build", false, "")
 		fs.BoolVar(&o.Wait, "wait", false, "")
 		waitTimeout := fs.Int("wait-timeout", 0, "")
+		view := fs.Bool("view", false, "")
 		services, err := parseInterspersed(fs, args)
 		if err != nil {
 			return err
@@ -138,6 +140,10 @@ func cmmCommand(ctx context.Context, g cmmGlobal, cmd string, args []string, out
 		}
 		if o.Build && o.NoBuild {
 			return usageError{errors.New("--build and --no-build are incompatible")}
+		}
+		attachView := *view && !*detach && wantsAttach(nil) // -d --view: open it, stay here
+		if *view {
+			*detach = true // the view's tabs show the logs
 		}
 		if o.Wait {
 			*detach = true // --wait implies -d, as in compose
@@ -150,6 +156,17 @@ func cmmCommand(ctx context.Context, g cmmGlobal, cmd string, args []string, out
 		r, err := cmmRunner(ctx, g, out)
 		if err != nil {
 			return err
+		}
+		if *view {
+			if err := r.Up(ctx, o); err != nil {
+				return err
+			}
+			g.load.Services = nil // every service gets a tab
+			p, err := cmm.Load(ctx, g.load)
+			if err != nil {
+				return err
+			}
+			return cmmView(out, cmmSessions, g, p, attachView)
 		}
 		if *detach {
 			return r.Up(ctx, o)
@@ -167,7 +184,11 @@ func cmmCommand(ctx context.Context, g cmmGlobal, cmd string, args []string, out
 		if err != nil {
 			return err
 		}
-		return r.Down(ctx, o)
+		if err := r.Down(ctx, o); err != nil {
+			return err
+		}
+		cmmCloseView(out, cmmSessions, g.machine, r.Project.Name)
+		return nil
 	case "ps":
 		var o cmm.PsOptions
 		fs.BoolVar(&o.All, "a", false, "")
@@ -238,6 +259,9 @@ func cmmConfig(ctx context.Context, g cmmGlobal, servicesOnly bool, out io.Write
 	return err
 }
 
+// errMachineDown marks errors a running machine would not have.
+var errMachineDown = errors.New("machine")
+
 // cmmSocket is a machine's Docker API socket; tests point it elsewhere so
 // they never drive a real machine.
 var cmmSocket = func(name string) (string, error) {
@@ -259,11 +283,11 @@ func cmmRunner(ctx context.Context, g cmmGlobal, out io.Writer) (*cmm.Runner, er
 		return nil, err
 	}
 	if _, err := os.Stat(sock); err != nil {
-		return nil, fmt.Errorf("machine %q is not running (sax cm machine start %s)", g.machine, g.machine)
+		return nil, fmt.Errorf("%w: %q is not running (sax cm machine start %s)", errMachineDown, g.machine, g.machine)
 	}
 	c, err := cmm.Connect("unix://" + sock)
 	if err != nil {
-		return nil, fmt.Errorf("connect to machine %s: %w", g.machine, err)
+		return nil, fmt.Errorf("%w: connect to %s: %w", errMachineDown, g.machine, err)
 	}
 	return &cmm.Runner{Engine: c, Project: p, Out: out, Builder: cmmBuilder(g.machine)}, nil
 }
