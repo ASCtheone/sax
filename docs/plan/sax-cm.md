@@ -371,6 +371,30 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - `image inspect` shows `Comment` from the last history entry (`commit -m`).
 - Checked with the CLI: diff of running and stopped containers, commit with changes, author and message, untagged commits, empty commits, a commit after its base tag moved or was removed, a container that exits during `--no-pause`, and dockerd's errors for bad changes, signals and names.
 
+**3.1e result (2026-12-11): the remaining API gaps are closed.**
+- `docker search` queries the index's v1 search as dockerd does: Docker Hub for plain names (official images without `library/`), `host/name` for other registries.
+  - It applies dockerd's filters (`is-official`, `stars`, deprecated `is-automated`, with dockerd's strict booleans) and limit range (1–100, default 25).
+  - It sends basic auth when the client has credentials, but never to a host with userinfo, and never after an https→http redirect.
+  - Loopback registries fall back to http.
+- `GET /distribution/{name}/json` resolves the reference at its registry and returns the descriptor and platforms; attestation manifests are left out. A denied repository is a 401, a missing tag a 404.
+- `GET /images/{name}/attestations` returns BuildKit's in-toto statements for the platform's manifest, filtered by predicate type. An image pulled without its attestation manifest is a 404, as with dockerd's containerd store.
+- `PUT /volumes/{name}` gives dockerd's 503 (cluster volumes need swarm).
+- `GET /containers/{id}/attach/ws`: websocket attach with binary frames, never multiplexed.
+- `--pid host`, `--pid container:<ref>`, and `--cgroupns host|private`.
+  - `--pid container:` is joined at each start and needs the target running. The target is pinned by a pidfd: if it exits while the joiner starts (its PID could then be another process's), the joiner is killed.
+  - Containers that join another's namespaces start last on boot.
+  - A private cgroup namespace is the default, with the container's own `/sys/fs/cgroup` mounted read-only (read-write when privileged), so tools see their own limits (`memory.max`).
+- `docker ps` takes all of dockerd's filters: `ancestor` (resolved to image IDs), `before`, `since`, `volume` (name or destination), `network` (name or ID prefix), `publish` (the container port, from `-p`, so stopped containers too), `expose`, `isolation`, `is-task`.
+- sax-init reaps orphaned zombies as PID 1. Its own children are tracked from start under the reaper's lock, so it never takes an exit status that `exec.Cmd.Wait` is waiting for.
+- The stray anonymous volume seen twice in ci-vol could not be reproduced: `run --rm -v`, `rm -v` and an exiting container all leave none.
+- With this, every Engine API 1.57 operation outside swarm and plugins is served.
+- Found by testcontainers-go: a container created on the default bridge and connected to a user-defined network before it starts got the host's resolvers, so aliases did not resolve. Any user-defined network now brings the embedded DNS, as in dockerd.
+
+**3.2 (2026-12-11): the compatibility suite runs in CI** after the docker CLI checks:
+- testcontainers-go: Redis with a log wait and a published port, exec, copy both ways, logs, a network with aliases, with Ryuk on.
+- The devcontainers CLI: `up` with `containerEnv` and `postCreateCommand`, then `exec` in the bind-mounted workspace.
+- testcontainers-java and the VS Code smoke test are still to add.
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |
