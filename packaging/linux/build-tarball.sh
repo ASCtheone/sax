@@ -39,15 +39,15 @@ ldflags="-s -w -X main.version=$version -X main.commit=$commit -X main.date=$dat
 (cd "$root/engine" && go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$stage/libexec/sax-engine" ./cmd/sax-engine)
 
 bk=buildkit-v$buildkit_version.linux-$arch.tar.gz
-curl -fsSLo "$work/$bk" "https://github.com/moby/buildkit/releases/download/v$buildkit_version/$bk"
+curl -fsSL --retry 5 --retry-all-errors -o "$work/$bk" "https://github.com/moby/buildkit/releases/download/v$buildkit_version/$bk"
 echo "$buildkit_sha  $work/$bk" | sha256sum -c - >/dev/null
 tar -xzf "$work/$bk" -C "$work" bin/buildkitd
 mv "$work/bin/buildkitd" "$stage/libexec/"
 
 cni=cni-plugins-linux-$arch-v$cni_version.tgz
 base=https://github.com/containernetworking/plugins/releases/download/v$cni_version
-curl -fsSLo "$work/$cni" "$base/$cni"
-curl -fsSLo "$work/$cni.sha256" "$base/$cni.sha256"
+curl -fsSL --retry 5 --retry-all-errors -o "$work/$cni" "$base/$cni"
+curl -fsSL --retry 5 --retry-all-errors -o "$work/$cni.sha256" "$base/$cni.sha256"
 (cd "$work" && sha256sum -c "$cni.sha256" >/dev/null)
 tar -xzf "$work/$cni" -C "$stage/libexec/cni" ./bridge ./host-local ./loopback ./firewall
 

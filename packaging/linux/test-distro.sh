@@ -47,14 +47,14 @@ cat >"$ctx/Dockerfile" <<EOF
 FROM $base
 RUN $pkgs
 RUN set -e; cd /tmp; \
-  curl -fsSLo d.tgz https://download.docker.com/linux/static/stable/x86_64/docker-$docker_version.tgz; \
+  curl -fsSL --retry 5 --retry-all-errors -o d.tgz https://download.docker.com/linux/static/stable/x86_64/docker-$docker_version.tgz; \
   echo "$docker_sha  d.tgz" | sha256sum -c -; tar -xzf d.tgz docker/docker; mv docker/docker /usr/local/bin/; \
   mkdir -p /usr/local/lib/docker/cli-plugins; cd /usr/local/lib/docker/cli-plugins; \
-  curl -fsSLo docker-compose https://github.com/docker/compose/releases/download/v$compose_version/docker-compose-linux-x86_64; \
+  curl -fsSL --retry 5 --retry-all-errors -o docker-compose https://github.com/docker/compose/releases/download/v$compose_version/docker-compose-linux-x86_64; \
   echo "$compose_sha  docker-compose" | sha256sum -c -; \
-  curl -fsSLo docker-buildx https://github.com/docker/buildx/releases/download/v$buildx_version/buildx-v$buildx_version.linux-amd64; \
+  curl -fsSL --retry 5 --retry-all-errors -o docker-buildx https://github.com/docker/buildx/releases/download/v$buildx_version/buildx-v$buildx_version.linux-amd64; \
   echo "$buildx_sha  docker-buildx" | sha256sum -c -; chmod +x docker-compose docker-buildx; \
-  cd /tmp; curl -fsSLo r.tgz https://github.com/distribution/distribution/releases/download/v$registry_version/registry_${registry_version}_linux_amd64.tar.gz; \
+  cd /tmp; curl -fsSL --retry 5 --retry-all-errors -o r.tgz https://github.com/distribution/distribution/releases/download/v$registry_version/registry_${registry_version}_linux_amd64.tar.gz; \
   echo "$registry_sha  r.tgz" | sha256sum -c -; tar -xzf r.tgz registry; mv registry /usr/local/bin/; rm -rf /tmp/*
 STOPSIGNAL SIGRTMIN+3
 CMD ["/usr/lib/systemd/systemd"]
