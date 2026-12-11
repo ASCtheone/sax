@@ -73,6 +73,9 @@ func run(o options) error {
 		return err
 	}
 	defer b.Close()
+	if err := containerd.SweepViews(); err != nil {
+		log.Printf("sweep leftover container views: %v", err)
+	}
 	store, err := containers.OpenStore(filepath.Join(o.root, "containers"))
 	if err != nil {
 		return err

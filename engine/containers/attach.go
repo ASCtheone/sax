@@ -101,6 +101,9 @@ func (m *Manager) pumpStdin(ctx context.Context, r Record, wantStdin bool, in io
 		}
 		return
 	}
+	if !r.Config.Tty {
+		keys = nil // binary data: dockerd scans for detach keys only with a TTY
+	}
 	scan := &detachScanner{keys: keys}
 	buf := make([]byte, stdinChunk)
 	for {

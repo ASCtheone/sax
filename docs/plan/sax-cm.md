@@ -325,6 +325,22 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - Checked with `docker stats` (streamed, `--no-stream`, `-a`, `--format`) and `docker compose stats`. A busy loop shows about 100%.
 - Found while checking: `--memory`, `--cpus` and `--pids-limit` are not applied at all yet (no cgroup limits in the spec). Stats will report them once they are; to be fixed together with 3.1d `docker update`.
 
+**3.1c result (2026-12-11): `docker cp` and `docker export` done.**
+- The archive endpoints work like dockerd's: `HEAD` stat with the base64 `X-Docker-Container-Path-Stat` header, `GET` as a tar, and `PUT` to unpack a tar, compressed or not.
+- How it works:
+  - Like dockerd ≥ 25, `cp` runs on one OS thread in a private mount namespace, rooted (pivot_root, else chroot) in the container's tree, with its binds, volumes and generated `/etc` files on top. Paths and symlinks resolve as inside the container, and nothing it mounts reaches the machine.
+  - A running container's own rootfs mount is reused. A second overlay mount of a live upper layer is undefined behaviour (the kernel warns), and a file `cp` writes would not reliably show up in the container.
+  - A stopped container's snapshot is mounted for the duration of the copy.
+- What works:
+  - copying out: files, symlinks kept or followed with `-L`, and `dir/.` contents;
+  - copying in: to the rootfs, volumes and binds under the shared home;
+  - stopped containers;
+  - dockerd's errors: read-only volume, read-only rootfs, not a directory, file not found;
+  - `copyUIDGID` (`cp -a`), with the user resolved in the container's own passwd.
+- `export` tars the rootfs only, without volumes, as dockerd does.
+- Found and fixed on the way: without a TTY, `attach` scanned piped stdin for the detach keys, so a binary holding ctrl-p ctrl-q cut stdin off and `docker run -i … < file` hung. dockerd scans only with a TTY.
+- Also found: `--pid host` is not supported yet.
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |

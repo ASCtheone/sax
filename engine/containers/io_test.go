@@ -89,6 +89,33 @@ func TestAttachBeforeStartWithStdin(t *testing.T) {
 	}
 }
 
+// Without a TTY stdin is binary data: the detach keys pass through, as
+// with dockerd (a piped file that holds ctrl-p ctrl-q must arrive whole).
+func TestAttachNoTTYIgnoresDetachKeys(t *testing.T) {
+	rt := newFakeRuntime()
+	rt.cat = true
+	m, _ := newTestManager(t, rt)
+	ctx := context.Background()
+	id := create(t, m, "", container.Config{OpenStdin: true, StdinOnce: true, AttachStdin: true}, container.HostConfig{})
+	out := &syncBuf{}
+	input := "bin\x10\x11ary\x10\x11"
+	open, _ := opener(strings.NewReader(input), out)
+	done := make(chan error, 1)
+	go func() {
+		done <- m.AttachContainer(ctx, id, api.AttachOptions{Stdin: true, Stdout: true, Stream: true}, open)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	_ = m.StartContainer(ctx, id)
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("stdin detached: the container never saw EOF")
+	}
+	if out.String() != input {
+		t.Fatalf("output = %q", out.String())
+	}
+}
+
 func TestAttachDetachAndLogs(t *testing.T) {
 	rt := newFakeRuntime()
 	rt.output = "boot\n"

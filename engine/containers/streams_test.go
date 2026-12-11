@@ -85,6 +85,13 @@ func TestDetachScanner(t *testing.T) {
 	}
 }
 
+func TestDetachScannerNoKeys(t *testing.T) {
+	d := &detachScanner{}
+	if out, det := d.scan([]byte("a\x10\x11b")); det || string(out) != "a\x10\x11b" {
+		t.Fatalf("no keys = %q %v", out, det)
+	}
+}
+
 func TestDetachScannerRepeatedPrefix(t *testing.T) {
 	d := &detachScanner{keys: []byte("aab")}
 	out, det := d.scan([]byte("xaaab"))

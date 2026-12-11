@@ -151,6 +151,10 @@ type fakeRuntime struct {
 	// probe answers health check execs (args after the shell): exit code,
 	// or hang until killed
 	probe func(args []string) (code int, hang bool)
+	// the container filesystem views (archive_test.go)
+	fsRoot   string
+	fsMounts [][]FSMount
+	fsClosed int
 }
 
 func (f *fakeRuntime) Exec(_ context.Context, id, execID string, spec ExecSpec, io StdIO) (Task, error) {
