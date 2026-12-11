@@ -100,7 +100,7 @@ inside 'sax cm machine status'
 inside 'mkdir -p /var/lib/registry && printf "version: 0.1\nstorage:\n  filesystem:\n    rootdirectory: /var/lib/registry\nhttp:\n  addr: 127.0.0.1:5000\n" > /etc/registry.yml && systemd-run --unit sax-test-registry /usr/local/bin/registry serve /etc/registry.yml >/dev/null'
 
 echo "== $distro ($(basename "$pkg")): $(inside '. /etc/os-release; echo $PRETTY_NAME'), containerd $(inside 'containerd --version | cut -d" " -f3')"
-if inside 'DOCKER_HOST=unix:///run/sax/engine.sock BUILDKIT_ADDR=unix:///run/sax/buildkit/buildkitd.sock SAX_BUILD=/usr/local/bin/sax-build bash -x /usr/local/bin/cli-suite.sh > /tmp/suite.log 2>&1'; then
+if inside 'DOCKER_HOST=unix:///run/sax/engine.sock BUILDKIT_ADDR=unix:///run/sax/buildkit/buildkitd.sock SAX_BUILD=$(command -v sax-build) bash -x /usr/local/bin/cli-suite.sh > /tmp/suite.log 2>&1'; then
 	echo "== $distro: suite passed"
 else
 	echo "== $distro: suite FAILED; last lines:"
