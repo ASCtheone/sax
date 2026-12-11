@@ -101,7 +101,10 @@ if ! grep -q "^$(id -un):" /etc/subuid 2>/dev/null; then
 	exit 1
 fi
 loopback=--disable-host-loopback # containers can't reach the host's 127.0.0.1
-[ "$net" != gvisor-tap-vsock ] || loopback= # not supported there (rootlesskit 3.4)
+if [ "$net" = gvisor-tap-vsock ]; then
+	loopback= # not supported there (rootlesskit 3.4)
+	echo "sax-rootless: neither pasta nor slirp4netns is installed: using gvisor-tap-vsock, where containers can reach services on this host's 127.0.0.1 (install passt to prevent that)" >&2
+fi
 mkdir -p "$run"
 rm -rf "$run/rootlesskit"
 export _SAX_ROOTLESS_CHILD=1
