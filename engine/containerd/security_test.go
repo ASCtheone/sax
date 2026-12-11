@@ -34,7 +34,13 @@ func fakeHost(t *testing.T, aa bool, loadErr error, se bool) *[]string {
 
 func TestSecurityDefaults(t *testing.T) {
 	loaded := fakeHost(t, true, nil, false)
-	s := applySpec(t, specOpts(saxc.CreateSpec{Path: "/x"}))
+	// containerd's default spec sets no_new_privs; dockerd's does not
+	s := &specs.Spec{Process: &specs.Process{NoNewPrivileges: true}, Linux: &specs.Linux{}}
+	for _, o := range specOpts(saxc.CreateSpec{Path: "/x"}) {
+		if err := o(context.Background(), nil, &containers.Container{}, s); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if s.Linux.Seccomp == nil || s.Process.ApparmorProfile != AppArmorProfile || s.Process.NoNewPrivileges {
 		t.Fatalf("defaults: seccomp %v apparmor %q nnp %v", s.Linux.Seccomp != nil, s.Process.ApparmorProfile, s.Process.NoNewPrivileges)
 	}

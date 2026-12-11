@@ -94,6 +94,8 @@ func securityOpts(s saxc.CreateSpec) ([]oci.SpecOpts, error) {
 	}
 	if sec.NoNewPrivileges {
 		opts = append(opts, oci.WithNoNewPrivileges)
+	} else {
+		opts = append(opts, oci.WithNewPrivileges) // containerd's default spec sets it; dockerd's not
 	}
 	if sec.UnmaskPaths {
 		opts = append(opts, withUnmaskedPaths)
