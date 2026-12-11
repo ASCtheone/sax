@@ -395,6 +395,12 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - The devcontainers CLI: `up` with `containerEnv` and `postCreateCommand`, then `exec` in the bind-mounted workspace.
 - testcontainers-java and the VS Code smoke test are still to add.
 
+**3.3 (2026-12-11): `sax cm context`.**
+- `sax cm context [machine]` writes a docker CLI context (`sax`, or `sax-<machine>`) straight into `$DOCKER_CONFIG` or `~/.docker`, in the CLI's own layout, so no docker CLI is needed to set it up. It makes the context current and keeps the rest of `config.json` (auths, credential helpers).
+- `ls`, `rm` and `default` (back to docker's own context) are also there.
+- `sax cm context link [machine]` links `/var/run/docker.sock` to the machine through sudo, only when asked. It needs `--force` to replace a link pointing elsewhere, and never touches a real socket (another engine).
+- Checked with the real docker CLI (`docker context ls`, `docker ps`, `docker version`) using a throwaway `DOCKER_CONFIG`.
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |
