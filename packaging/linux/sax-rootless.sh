@@ -62,7 +62,8 @@ EOF
 	"$libexec/buildkitd" --addr "unix://$run/buildkit/buildkitd.sock" --root "$data/buildkit" \
 		--rootless --oci-worker=false --containerd-worker=true \
 		--containerd-worker-addr=/run/containerd/containerd.sock \
-		--containerd-worker-namespace=sax --containerd-worker-net=host &
+		--containerd-worker-namespace=sax --containerd-worker-net=host \
+		--allow-insecure-entitlement=network.host &
 	pids="$pids $!"
 	"$libexec/sax-engine" --listen "$run/engine.sock" \
 		--containerd /run/containerd/containerd.sock --namespace sax \
