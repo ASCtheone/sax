@@ -71,6 +71,7 @@ type ContainerBackend interface {
 	ContainerLifecycle
 	ContainerQuery
 	ContainerIO
+	ContainerArchive
 }
 
 const maxCreateBody = 4 << 20
@@ -96,6 +97,10 @@ func (s *Server) containers(w http.ResponseWriter, r *http.Request) {
 		s.containerTop(w, r, ref)
 	case action == "stats" && r.Method == http.MethodGet:
 		s.containerStats(w, r, ref)
+	case action == "archive" && (r.Method == http.MethodHead || r.Method == http.MethodGet || r.Method == http.MethodPut):
+		s.containerArchive(w, r, ref)
+	case action == "export" && r.Method == http.MethodGet:
+		s.containerExport(w, r, ref)
 	case action == "attach" && r.Method == http.MethodPost:
 		s.attachContainer(w, r, ref)
 	case action == "resize" && r.Method == http.MethodPost:

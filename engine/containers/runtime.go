@@ -91,6 +91,22 @@ type Task interface {
 	Metrics(ctx context.Context) (container.StatsResponse, error)
 }
 
+// FSMount is a bind the filesystem view puts on the container's rootfs.
+type FSMount struct {
+	Source, Destination string
+	RW                  bool
+}
+
+// FS is a container's filesystem as the container sees it. Functions given
+// to Run and Go see the container's "/" at Root (in production "/", on a
+// thread rooted in a private mount namespace).
+type FS interface {
+	Root() string
+	Run(ctx context.Context, fn func() error) error
+	Go(ctx context.Context, fn func()) error
+	Close() error
+}
+
 // Runtime runs containers (containerd in production).
 type Runtime interface {
 	ResolveImage(ctx context.Context, ref, platform string) (ImageInfo, error)
@@ -104,4 +120,7 @@ type Runtime interface {
 	Exec(ctx context.Context, id, execID string, spec ExecSpec, io StdIO) (Task, error)
 	// Usage is the size of the container's writable layer.
 	Usage(ctx context.Context, id string) (int64, error)
+	// OpenFS mounts the container's rootfs, running or not, with mounts
+	// on top; Close unmounts it.
+	OpenFS(ctx context.Context, id string, mounts []FSMount) (FS, error)
 }
