@@ -9,6 +9,8 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -26,6 +28,11 @@ func wslMain() int {
 		logf("mkdir /run/sax: %v", err)
 		return 1
 	}
+	if err := os.WriteFile(initPIDFile, []byte(strconv.Itoa(os.Getpid())), 0o644); err != nil {
+		logf("write %s: %v", initPIDFile, err)
+		return 1
+	}
+	defer os.Remove(initPIDFile)
 	if err := setupEmulation(); err != nil {
 		logf("emulation (continuing): %v", err)
 	}
@@ -65,6 +72,32 @@ func stopTracked() {
 }
 
 const stopGrace = 20 * time.Second
+
+// initPIDFile holds the pid of sax-init wsl, for sax-init stop.
+const initPIDFile = "/run/sax/init.pid"
+
+// stopMain asks a running sax-init wsl to stop its daemons and exit (the
+// Windows side's sax cm machine stop); it does not wait.
+func stopMain() int {
+	b, err := os.ReadFile(initPIDFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0 // not running
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "sax-init stop:", err)
+		return 1
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 1 {
+		fmt.Fprintf(os.Stderr, "sax-init stop: bad pid in %s: %q\n", initPIDFile, b)
+		return 1
+	}
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+		fmt.Fprintln(os.Stderr, "sax-init stop:", err)
+		return 1
+	}
+	return 0
+}
 
 // dialMain relays stdin and stdout to the Unix socket in args: the
 // Windows side runs it through wsl.exe for each named-pipe connection.

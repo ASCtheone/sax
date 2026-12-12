@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -82,6 +81,8 @@ func doCMMachine(args []string, out io.Writer) int {
 		return cmMachineDF(m, rest, out)
 	case "rm", "remove":
 		return cmMachineRemove(m, rest)
+	case machine.WSLDaemonCommand: // the machine's helper on Windows (hidden)
+		return cmMachineWSLDaemon(rest)
 	case "help", "-h", "--help":
 		fmt.Fprintln(out, cmUsage)
 		return 0
@@ -170,7 +171,7 @@ func cmMachineStart(m *machine.Manager, args []string, out io.Writer) int {
 func printSockets(out io.Writer, st *machine.Status) {
 	for _, k := range []string{"docker", "containerd", "buildkitd"} {
 		if p, ok := st.Sockets[k]; ok {
-			fmt.Fprintf(out, "  %-10s unix://%s\n", k, p)
+			fmt.Fprintf(out, "  %-10s %s\n", k, machine.Endpoint(p))
 		}
 	}
 }
@@ -230,8 +231,8 @@ func cmMachineSSH(m *machine.Manager, args []string) int {
 	if err != nil && assets.Helper == "" {
 		return cmFail(err)
 	}
-	cmdArgs := append([]string{"attach", "-state", m.Dir(name), "--"}, rest...)
-	cmd := exec.Command(assets.Helper, cmdArgs...)
+	path, cmdArgs := machine.ShellCommand(name, assets, m.Dir(name), rest)
+	cmd := exec.Command(path, cmdArgs...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		var ee *exec.ExitError
@@ -250,7 +251,7 @@ func cmMachineDF(m *machine.Manager, args []string, out io.Writer) int {
 		return cmFail(err)
 	}
 	fmt.Fprintf(out, "data disk %s: %s used on the host of %s (sparse)\n",
-		filepath.Join(m.Dir(name), "data.img"), humanBytes(used), humanBytes(size))
+		m.DiskPath(name), humanBytes(used), humanBytes(size))
 	return 0
 }
 
@@ -276,4 +277,21 @@ func humanBytes(n int64) string {
 		exp++
 	}
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
+}
+
+// cmMachineWSLDaemon runs a machine's helper on Windows; sax cm machine
+// start spawns it (machine.BuildArgs).
+func cmMachineWSLDaemon(args []string) int {
+	fs := flag.NewFlagSet(machine.WSLDaemonCommand, flag.ContinueOnError)
+	state := fs.String("state", "", "machine directory")
+	name := fs.String("name", "", "machine name")
+	image := fs.String("image", "", "distro tarball (sax-wsl-ARCH.tar.gz)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *state == "" || *name == "" || *image == "" {
+		fmt.Fprintln(os.Stderr, "sax cm machine wsl-daemon: -state, -name and -image are required")
+		return 2
+	}
+	return cmFail(machine.RunWSLDaemon(*state, *name, *image))
 }

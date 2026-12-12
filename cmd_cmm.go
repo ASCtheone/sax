@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -296,7 +295,7 @@ func cmmSocketReal(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(m.Dir(name), "docker.sock"), nil
+	return machine.DockerSocket(m.Dir(name), name), nil
 }
 
 // cmmRunner loads the project and connects to the machine's Docker API.
@@ -315,10 +314,10 @@ func cmmRunner(ctx context.Context, g cmmGlobal, out io.Writer) (*cmm.Runner, er
 		} else if err != nil {
 			return nil, err // no access: waiting does not help
 		}
-	} else if _, err := os.Stat(sock); err != nil {
+	} else if !machine.Serving(sock) {
 		return nil, fmt.Errorf("%w: %q is not running (sax cm machine start %s)", errMachineDown, g.machine, g.machine)
 	}
-	c, err := cmm.Connect("unix://" + sock)
+	c, err := cmm.Connect(machine.Endpoint(sock))
 	if err != nil {
 		return nil, fmt.Errorf("%w: connect to %s: %w", errMachineDown, g.machine, err)
 	}

@@ -202,6 +202,11 @@ func (m *Manager) Remove(name string) error {
 	if _, err := os.Stat(m.Dir(name)); err != nil {
 		return fmt.Errorf("machine %s: %w", name, err)
 	}
+	if goos == "windows" {
+		if err := unregisterWSL(WSLDistro(name)); err != nil {
+			return fmt.Errorf("remove machine %s: %w", name, err)
+		}
+	}
 	if err := os.RemoveAll(m.Dir(name)); err != nil {
 		return fmt.Errorf("remove machine %s: %w", name, err)
 	}
