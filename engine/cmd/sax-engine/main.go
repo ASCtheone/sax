@@ -87,7 +87,7 @@ func run(o options) error {
 	resolv := hostResolvConf("/etc/resolv.conf", "/run/systemd/resolve/resolv.conf")
 	nets, err := networks.New(networks.Options{
 		Dir: filepath.Join(o.root, "networks"), NetNSDir: filepath.Join(o.runDir, "netns"), CNIDir: filepath.Join(o.runDir, "cni"),
-		BinDir: o.cniBin, HostResolvConf: resolv, DefaultBridge: o.bridge,
+		BinDir: o.cniBin, HostResolvConf: resolv, DefaultBridge: o.bridge, Logf: log.Printf,
 	})
 	if err != nil {
 		return err

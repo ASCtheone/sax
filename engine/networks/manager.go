@@ -11,6 +11,7 @@ import (
 
 	"github.com/moby/moby/api/types/network"
 
+	"github.com/asc/sax/engine/egress"
 	"github.com/asc/sax/engine/errs"
 )
 
@@ -34,7 +35,9 @@ type Options struct {
 	HostResolvConf []byte
 	HostPrefixes   func() []netip.Prefix
 	DNSPort        string
-	DefaultBridge  string // interface name of the default bridge
+	EgressPort     string                           // sandbox networks' egress proxy
+	Logf           func(format string, args ...any) // egress proxy decisions
+	DefaultBridge  string                           // interface name of the default bridge
 	Now            func() time.Time
 	DeleteLink     func(name string) error
 }
@@ -44,6 +47,7 @@ type Manager struct {
 	o     Options
 	store *Store
 	dns   *dnsServer
+	egr   *egressServers
 	mu    sync.Mutex // serialises create (name and subnet checks)
 
 	lmu     sync.Mutex
@@ -73,6 +77,9 @@ func New(o Options) (*Manager, error) {
 	if o.DNSPort == "" {
 		o.DNSPort = "53"
 	}
+	if o.EgressPort == "" {
+		o.EgressPort = egress.DefaultPort
+	}
 	if o.DefaultBridge == "" {
 		o.DefaultBridge = "sax0"
 	}
@@ -88,7 +95,7 @@ func New(o Options) (*Manager, error) {
 	}
 	d := newDNSServer(Upstreams(o.HostResolvConf), o.DNSPort)
 	d.search = searchDomains(o.HostResolvConf)
-	m := &Manager{o: o, store: st, dns: d,
+	m := &Manager{o: o, store: st, dns: d, egr: newEgressServers(o.EgressPort, o.Logf),
 		locks: map[string]*sync.RWMutex{}, members: map[string]int{}}
 	if err := m.predefined(); err != nil {
 		return nil, err
@@ -117,8 +124,15 @@ func (m *Manager) predefined() error {
 // SetResolver installs the container name lookup for the DNS server.
 func (m *Manager) SetResolver(r Resolver) { m.dns.setResolver(r) }
 
-// Close stops the DNS servers.
-func (m *Manager) Close() { m.dns.stopAll() }
+// Close stops the DNS servers and egress proxies.
+func (m *Manager) Close() {
+	m.dns.stopAll()
+	m.egr.stopAll()
+}
+
+// EgressAddr is where a sandbox network's egress proxy listens, once a
+// container joined it ("" otherwise).
+func (m *Manager) EgressAddr(netID string) string { return m.egr.addr(netID) }
 
 // Get resolves a network by ID, name or ID prefix.
 func (m *Manager) Get(ref string) (Network, error) { return m.store.Get(ref) }
@@ -139,6 +153,9 @@ func (m *Manager) Create(req network.CreateRequest) (Network, error) {
 
 func (m *Manager) create(req network.CreateRequest) (Network, error) {
 	if err := checkCreate(req); err != nil {
+		return Network{}, err
+	}
+	if err := checkEgress(req.Options, req.Internal); err != nil {
 		return Network{}, err
 	}
 	subnet, gw, rng, user, err := ipamConfig(req.IPAM)
@@ -263,6 +280,7 @@ func (m *Manager) Remove(n Network) error {
 		return errs.Forbidden(fmt.Sprintf("error while removing network: network %s id %s has active endpoints", n.Name, n.ID))
 	}
 	m.dns.stop(n.ID)
+	m.egr.stop(n.ID)
 	if err := m.o.DeleteLink(n.Bridge); err != nil {
 		return fmt.Errorf("remove network %s: %w", n.Name, err)
 	}
@@ -320,6 +338,13 @@ func (m *Manager) Attach(ctx context.Context, containerID string, n Network, ifn
 	if n.DNS() {
 		_ = m.dns.ensure(n) // best effort: names stay unresolvable if it fails
 	}
+	if err := m.egr.ensure(n); err != nil {
+		// without its proxy a sandbox has no way out at all: fail closed,
+		// and say why
+		_ = m.o.CNI.Del(context.WithoutCancel(ctx), conf, rc)
+		m.addMembers(n.ID, -1)
+		return Attachment{}, fmt.Errorf("attach to network %s: %w", n.Name, err)
+	}
 	return Attachment{EndpointID: newID(), IP: res.IP, Gateway: res.Gateway, MAC: res.MAC}, nil
 }
 
@@ -340,6 +365,9 @@ func (m *Manager) Adopt(ids []string) {
 		m.addMembers(id, 1)
 		if n, err := m.store.Get(id); err == nil && n.DNS() {
 			_ = m.dns.ensure(n)
+			if err := m.egr.ensure(n); err != nil && m.o.Logf != nil {
+				m.o.Logf("adopt network %s: %v", n.Name, err)
+			}
 		}
 	}
 }
