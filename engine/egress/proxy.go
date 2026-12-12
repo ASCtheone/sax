@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -17,6 +16,11 @@ import (
 const (
 	defaultDialTimeout = 10 * time.Second
 	readHeaderTimeout  = 30 * time.Second
+	readTimeout        = 5 * time.Minute // a whole plain-HTTP request; CONNECT tunnels clear it
+	serverIdleTimeout  = 2 * time.Minute
+	maxHeaderBytes     = 64 << 10
+	// MaxConns caps one proxy's concurrent client connections.
+	MaxConns = 256
 	// DefaultPort is where the engine serves a sandbox network's proxy,
 	// on the network's gateway address.
 	DefaultPort = "3128"
@@ -38,19 +42,31 @@ type Proxy struct {
 	// Clients is who may use the proxy (the sandbox network's subnet);
 	// the zero prefix allows every client.
 	Clients netip.Prefix
+	// Deny lists addresses never dialled, whatever the policy says: the
+	// engine host's own addresses.
+	Deny []netip.Prefix
 	// Lookup resolves host names; nil uses the system resolver.
 	Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 	// Logf, if set, gets one line per decision.
 	Logf        func(format string, args ...any)
 	DialTimeout time.Duration
+	// IdleTimeout ends a tunnel with no traffic either way for this long
+	// (default 10 minutes).
+	IdleTimeout time.Duration
 
 	once sync.Once
 	rp   *httputil.ReverseProxy
+
+	mu      sync.Mutex
+	tunnels map[net.Conn]struct{}
+	closed  bool
 }
 
-// NewServer serves p with sane timeouts.
+// NewServer serves p with timeouts and size limits; serve it on a
+// LimitListener.
 func NewServer(p *Proxy) *http.Server {
-	return &http.Server{Handler: p, ReadHeaderTimeout: readHeaderTimeout}
+	return &http.Server{Handler: p, ReadHeaderTimeout: readHeaderTimeout, ReadTimeout: readTimeout,
+		IdleTimeout: serverIdleTimeout, MaxHeaderBytes: maxHeaderBytes}
 }
 
 // ServeHTTP implements http.Handler.
@@ -83,25 +99,25 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "sax egress proxy: only absolute http:// URLs and CONNECT are proxied", http.StatusBadRequest)
 		return
 	}
-	host, port := r.URL.Hostname(), r.URL.Port()
+	port := r.URL.Port()
 	if port == "" {
 		port = "80"
 	}
-	if err := p.checkHost(net.JoinHostPort(host, port)); err != nil {
+	target := net.JoinHostPort(r.URL.Hostname(), port)
+	if _, _, err := p.checkHost(target); err != nil {
 		p.deny(w, r, err)
 		return
 	}
-	p.logf("egress allow %s %s from %s", r.Method, net.JoinHostPort(host, port), r.RemoteAddr)
+	p.logf("egress allow %s %s from %s", r.Method, target, r.RemoteAddr)
 	p.once.Do(p.init)
 	p.rp.ServeHTTP(w, r)
 }
 
 func (p *Proxy) init() {
 	tr := &http.Transport{
-		DialContext:           p.dial,
-		MaxIdleConns:          32,
-		IdleConnTimeout:       90 * time.Second,
-		ResponseHeaderTimeout: 0, // long polls and streams are fine
+		DialContext:     p.dial,
+		MaxIdleConns:    32,
+		IdleConnTimeout: 90 * time.Second,
 	}
 	p.rp = &httputil.ReverseProxy{
 		Transport: tr,
@@ -110,100 +126,43 @@ func (p *Proxy) init() {
 			// Host header would front for a host off the list
 			pr.Out.URL, pr.Out.Host = pr.In.URL, ""
 		},
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			var d *DeniedError
-			if errors.As(err, &d) {
-				p.deny(w, r, d)
-				return
-			}
-			p.logf("egress error %s %s: %v", r.Method, r.URL.Host, err)
-			http.Error(w, "sax egress proxy: "+err.Error(), http.StatusBadGateway)
-		},
+		ErrorHandler: p.dialError,
 	}
 }
 
-// connect tunnels a CONNECT request.
-func (p *Proxy) connect(w http.ResponseWriter, r *http.Request) {
-	target := r.Host
-	up, err := p.dial(r.Context(), "tcp", target)
-	if err != nil {
-		var d *DeniedError
-		if errors.As(err, &d) {
-			p.deny(w, r, d)
-			return
-		}
-		p.logf("egress error CONNECT %s: %v", target, err)
-		http.Error(w, "sax egress proxy: "+err.Error(), http.StatusBadGateway)
+// dialError answers a failed dial: 403 for the policy, else 502.
+func (p *Proxy) dialError(w http.ResponseWriter, r *http.Request, err error) {
+	var d *DeniedError
+	if errors.As(err, &d) {
+		p.deny(w, r, d)
 		return
 	}
-	p.logf("egress allow CONNECT %s from %s", target, r.RemoteAddr)
-	hj, ok := w.(http.Hijacker)
-	if !ok {
-		up.Close()
-		http.Error(w, "sax egress proxy: cannot tunnel", http.StatusInternalServerError)
-		return
-	}
-	down, buf, err := hj.Hijack()
-	if err != nil {
-		up.Close()
-		return
-	}
-	if _, err := io.WriteString(down, "HTTP/1.1 200 Connection established\r\n\r\n"); err != nil {
-		down.Close()
-		up.Close()
-		return
-	}
-	if n := buf.Reader.Buffered(); n > 0 { // bytes the client sent early
-		b, _ := buf.Reader.Peek(n)
-		if _, err := up.Write(b); err != nil {
-			down.Close()
-			up.Close()
-			return
-		}
-	}
-	splice(down, up)
+	p.logf("egress error %s %s: %v", r.Method, r.Host, err)
+	http.Error(w, "sax egress proxy: "+err.Error(), http.StatusBadGateway)
 }
 
-// splice copies both ways until both sides are done, passing half-closes.
-func splice(a, b net.Conn) {
-	var wg sync.WaitGroup
-	cp := func(dst, src net.Conn) {
-		defer wg.Done()
-		_, _ = io.Copy(dst, src)
-		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
-			_ = cw.CloseWrite()
-		} else {
-			_ = dst.Close()
-		}
-	}
-	wg.Add(2)
-	go cp(a, b)
-	go cp(b, a)
-	wg.Wait()
-	a.Close()
-	b.Close()
-}
-
-// checkHost applies the policy to host:port by name.
-func (p *Proxy) checkHost(target string) error {
+// checkHost applies the policy to host:port by name and returns the
+// normalized host and the port.
+func (p *Proxy) checkHost(target string) (string, int, error) {
 	host, ps, err := net.SplitHostPort(target)
 	if err != nil {
-		return &DeniedError{Target: target, Reason: "not host:port"}
+		return "", 0, &DeniedError{Target: target, Reason: "not host:port"}
 	}
 	port, err := strconv.Atoi(ps)
-	if err != nil || !p.Policy.AllowsHost(host, port) {
-		return &DeniedError{Target: target, Reason: "not on the allow-list"}
+	norm, ok := NormalizeHost(host)
+	if err != nil || !ok || !p.Policy.AllowsHost(norm, port) {
+		return "", 0, &DeniedError{Target: target, Reason: "not on the allow-list"}
 	}
-	return nil
+	return norm, port, nil
 }
 
 // dial connects to an allowed target, choosing among its addresses only
 // those the policy allows; the address dialled is the one checked.
 func (p *Proxy) dial(ctx context.Context, network, target string) (net.Conn, error) {
-	if err := p.checkHost(target); err != nil {
+	host, port, err := p.checkHost(target)
+	if err != nil {
 		return nil, err
 	}
-	host, port, _ := net.SplitHostPort(target)
 	addrs, err := p.resolve(ctx, host)
 	if err != nil {
 		return nil, fmt.Errorf("resolve %s: %w", host, err)
@@ -215,10 +174,10 @@ func (p *Proxy) dial(ctx context.Context, network, target string) (net.Conn, err
 	d := net.Dialer{Timeout: timeout}
 	var lastErr error
 	for _, a := range addrs {
-		if !p.Policy.AllowsIP(a) {
+		if !p.allowsAddr(a, port) {
 			continue
 		}
-		c, err := d.DialContext(ctx, network, net.JoinHostPort(a.Unmap().String(), port))
+		c, err := d.DialContext(ctx, network, netip.AddrPortFrom(a.Unmap(), uint16(port)).String())
 		if err == nil {
 			return c, nil
 		}
@@ -228,6 +187,18 @@ func (p *Proxy) dial(ctx context.Context, network, target string) (net.Conn, err
 		return nil, &DeniedError{Target: target, Reason: "it resolves only to private or blocked addresses"}
 	}
 	return nil, lastErr
+}
+
+func (p *Proxy) allowsAddr(a netip.Addr, port int) bool {
+	if !p.Policy.AllowsIP(a, port) {
+		return false
+	}
+	for _, d := range p.Deny {
+		if d.Contains(a.Unmap()) {
+			return false
+		}
+	}
+	return true
 }
 
 func (p *Proxy) resolve(ctx context.Context, host string) ([]netip.Addr, error) {

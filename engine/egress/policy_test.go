@@ -87,7 +87,7 @@ func TestAllowAllStar(t *testing.T) {
 		t.Fatal("* must allow every host")
 	}
 	// * still keeps private addresses out
-	if p.AllowsIP(netip.MustParseAddr("10.0.0.1")) || !p.AllowsIP(netip.MustParseAddr("8.8.8.8")) {
+	if p.AllowsIP(netip.MustParseAddr("10.0.0.1"), 443) || !p.AllowsIP(netip.MustParseAddr("8.8.8.8"), 443) {
 		t.Fatal("* must not open private addresses")
 	}
 }
@@ -124,11 +124,11 @@ func TestAllowsIP(t *testing.T) {
 		{"64:ff9b::5db8:d70e", true},
 	}
 	for _, tt := range tests {
-		if got := p.AllowsIP(netip.MustParseAddr(tt.ip)); got != tt.want {
+		if got := p.AllowsIP(netip.MustParseAddr(tt.ip), 443); got != tt.want {
 			t.Errorf("AllowsIP(%s) = %v, want %v", tt.ip, got, tt.want)
 		}
 	}
-	if p.AllowsIP(netip.Addr{}) {
+	if p.AllowsIP(netip.Addr{}, 443) {
 		t.Fatal("invalid address allowed")
 	}
 }

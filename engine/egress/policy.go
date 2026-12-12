@@ -70,6 +70,9 @@ func parseRule(s string) (rule, error) {
 		return rule{}, err
 	}
 	if a, err := netip.ParseAddr(host); err == nil {
+		if a.Zone() != "" {
+			return rule{}, fmt.Errorf("addresses with a zone are not allowed")
+		}
 		return rule{kind: kindPrefix, prefix: netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()), port: port, text: s}, nil
 	}
 	host = normHost(host)
@@ -147,13 +150,24 @@ func (p Policy) String() string {
 	return strings.Join(out, ",")
 }
 
+// NormalizeHost is host as the policy sees it: brackets, case and a
+// trailing dot removed. ok is false for anything that is neither an
+// address without a zone nor an LDH host name.
+func NormalizeHost(host string) (string, bool) {
+	host = normHost(strings.TrimSuffix(strings.TrimPrefix(host, "["), "]"))
+	if a, err := netip.ParseAddr(host); err == nil {
+		return a.Unmap().String(), a.Zone() == ""
+	}
+	return host, checkHostName(host) == nil
+}
+
 // AllowsHost reports whether a connection to host:port may go ahead, by
 // name (or address literal). The address dialled must pass AllowsIP too.
 func (p Policy) AllowsHost(host string, port int) bool {
-	if host == "" || port < 1 || port > 65535 {
+	host, ok := NormalizeHost(host)
+	if !ok || port < 1 || port > 65535 {
 		return false
 	}
-	host = normHost(strings.TrimSuffix(strings.TrimPrefix(host, "["), "]"))
 	addr, addrErr := netip.ParseAddr(host)
 	for _, r := range p.rules {
 		if r.port != 0 && r.port != port {
@@ -162,7 +176,7 @@ func (p Policy) AllowsHost(host string, port int) bool {
 		switch {
 		case r.kind == kindAny:
 			return true
-		case r.kind == kindPrefix && addrErr == nil && r.prefix.Contains(addr.Unmap()):
+		case r.kind == kindPrefix && addrErr == nil && r.prefix.Contains(addr):
 			return true
 		case r.kind == kindExact && host == r.host:
 			return true
@@ -173,10 +187,12 @@ func (p Policy) AllowsHost(host string, port int) bool {
 	return false
 }
 
-// AllowsIP reports whether an address may be dialled: any public unicast
-// address, and non-public ones only when an address rule lists them.
-func (p Policy) AllowsIP(a netip.Addr) bool {
-	if !a.IsValid() {
+// AllowsIP reports whether address a may be dialled on port: any public
+// unicast address, and a non-public one only when an address rule lists
+// it for that port. Zoned, unspecified, multicast and broadcast
+// addresses never are.
+func (p Policy) AllowsIP(a netip.Addr, port int) bool {
+	if !a.IsValid() || a.Zone() != "" {
 		return false
 	}
 	a = a.Unmap()
@@ -184,7 +200,7 @@ func (p Policy) AllowsIP(a netip.Addr) bool {
 		return false
 	}
 	for _, r := range p.rules {
-		if r.kind == kindPrefix && r.prefix.Contains(a) {
+		if r.kind == kindPrefix && r.prefix.Contains(a) && (r.port == 0 || r.port == port) {
 			return true
 		}
 	}
