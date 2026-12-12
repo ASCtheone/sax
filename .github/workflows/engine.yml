@@ -140,16 +140,19 @@ jobs:
           echo "${KATA_SHA256}  /tmp/$f" | sha256sum -c
           sudo tar --zstd -xf /tmp/$f -C /
           rm /tmp/$f
-          sudo ln -sf /opt/kata/bin/containerd-shim-kata-v2 /usr/local/bin/containerd-shim-kata-v2
-          /opt/kata/bin/kata-runtime --version || true
-          sudo /opt/kata/bin/kata-runtime check --no-network-checks || true
+          # Kata 4 ships only the Rust runtime (runtime-rs)
+          shim=/opt/kata/runtime-rs/bin/containerd-shim-kata-v2
+          test -x $shim
+          sudo ln -sf $shim /usr/local/bin/containerd-shim-kata-v2
+          $shim --version
+          ls -l /opt/kata/share/defaults/kata-containers/runtime-rs/configuration.toml
       - name: --isolation vm against sax-engine
         run: |
           go build -o /tmp/sax-engine ./cmd/sax-engine
           sudo /tmp/sax-engine --listen /tmp/sax/engine.sock --root /tmp/sax/root --namespace sax-vm > /tmp/sax-engine.log 2>&1 &
           for i in $(seq 50); do sudo test -S /tmp/sax/engine.sock && break; sleep 0.2; done
           sudo chmod 666 /tmp/sax/engine.sock
-          grep -q 'isolation vm: runtime kata' /tmp/sax-engine.log
+          grep -q 'isolation vm: runtime kata' /tmp/sax-engine.log || { echo 'the engine did not find containerd-shim-kata-v2'; exit 1; }
           DOCKER_HOST=unix:///tmp/sax/engine.sock compat/vm-suite.sh
       - name: Engine log
         if: always()
