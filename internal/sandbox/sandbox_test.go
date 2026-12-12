@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -46,7 +45,7 @@ func TestAllowSpec(t *testing.T) {
 }
 
 func TestProxyEnv(t *testing.T) {
-	env := ProxyEnv(netip.MustParseAddr("10.5.0.1"))
+	env := ProxyEnv("10.5.0.1:3128")
 	for _, want := range []string{"HTTPS_PROXY=http://10.5.0.1:3128", "http_proxy=http://10.5.0.1:3128", "NO_PROXY=localhost,127.0.0.1,::1"} {
 		if !slices.Contains(env, want) {
 			t.Errorf("env lacks %s: %v", want, env)
@@ -163,7 +162,13 @@ func TestRunErrors(t *testing.T) {
 		{"foreign network", func(f *fakeEngine, _ *Options) {
 			f.images["alpine"] = true
 			f.networks["sax-sandbox-sb"] = networkOptions(Options{Name: "other"})
-		}, "is not sandbox sb's"},
+		}, "not a sax sandbox"},
+		{"rm with detach", func(_ *fakeEngine, o *Options) { o.Rm, o.Detach = true, true }, "--rm needs an attached run"},
+		{"sandbox exists", func(f *fakeEngine, o *Options) {
+			f.containers["sb"] = createOptions(*o, "sax-sandbox-sb", "10.0.0.1:3128")
+		}, "sandbox rm sb"},
+		{"foreign container", func(f *fakeEngine, _ *Options) { f.foreign = map[string]bool{"sb": true} }, "not a sax sandbox"},
+		{"container inspect", func(f *fakeEngine, _ *Options) { f.ctrInspErr = errors.New("down") }, "inspect container sb"},
 		{"running", func(f *fakeEngine, _ *Options) {
 			f.images["alpine"] = true
 			f.networks["sax-sandbox-sb"] = networkOptions(Options{Name: "sb"})
@@ -194,5 +199,56 @@ func TestRemoveErrors(t *testing.T) {
 	f.netInUse["sax-sandbox-sb"] = true
 	if err := Remove(context.Background(), f, "sb"); err == nil || !strings.Contains(err.Error(), "remove sandbox network") {
 		t.Fatalf("remove = %v", err)
+	}
+}
+
+func TestRemoveLeavesOthersAlone(t *testing.T) {
+	ctx := context.Background()
+	f := newFake()
+	f.foreign = map[string]bool{"db": true}
+	if err := Remove(ctx, f, "db"); !errors.Is(err, ErrNotSandbox) || len(f.log) != 0 {
+		t.Fatalf("a foreign container must not be removed: %v %v", err, f.log)
+	}
+	f = newFake()
+	f.networks["sax-sandbox-x"] = networkOptions(Options{Name: "other"})
+	if err := Remove(ctx, f, "x"); !errors.Is(err, ErrNotSandbox) || len(f.networks) != 1 {
+		t.Fatalf("a foreign network must not be removed: %v", err)
+	}
+	f = newFake()
+	f.ctrInspErr = errors.New("down")
+	if err := Remove(ctx, f, "x"); err == nil || !strings.Contains(err.Error(), "inspect container") {
+		t.Fatalf("remove = %v", err)
+	}
+}
+
+func TestDetachedStartFailureCleansUp(t *testing.T) {
+	f := newFake()
+	f.images["alpine"] = true
+	f.startErr = errors.New("no runtime")
+	o := baseOptions()
+	o.Detach = true
+	if _, err := Run(context.Background(), f, o, nil, &bytes.Buffer{}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "no runtime") {
+		t.Fatalf("run = %v", err)
+	}
+	if len(f.containers) != 0 || len(f.networks) != 0 {
+		t.Fatalf("leaked %v %v", f.containers, f.networks)
+	}
+}
+
+func TestHardeningAndEnginePort(t *testing.T) {
+	f := newFake()
+	f.images["alpine"], f.egressPort = true, "4000"
+	o := baseOptions()
+	o.Detach = true
+	if _, err := Run(context.Background(), f, o, nil, &bytes.Buffer{}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	hc := f.containers["sb"].HostConfig
+	if !slices.Equal(hc.CapDrop, []string{"ALL"}) || slices.Contains(hc.CapAdd, "NET_RAW") || slices.Contains(hc.CapAdd, "NET_ADMIN") ||
+		!slices.Contains(hc.CapAdd, "CHOWN") || !slices.Equal(hc.SecurityOpt, []string{"no-new-privileges"}) {
+		t.Fatalf("hardening: drop %v add %v sec %v", hc.CapDrop, hc.CapAdd, hc.SecurityOpt)
+	}
+	if !slices.Contains(f.containers["sb"].Config.Env, "HTTPS_PROXY=http://172.30.0.1:4000") {
+		t.Fatalf("the engine's recorded port must be used: %v", f.containers["sb"].Config.Env)
 	}
 }

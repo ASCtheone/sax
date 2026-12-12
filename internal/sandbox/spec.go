@@ -7,9 +7,10 @@ package sandbox
 
 import (
 	"fmt"
-	"net/netip"
+	"net"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/moby/moby/api/types/container"
@@ -26,8 +27,11 @@ const (
 	// OptEgressAllow is the engine's network option for the allow-list
 	// (engine/networks.OptEgressAllow).
 	OptEgressAllow = "sax.egress.allow"
-	// ProxyPort is where the engine serves the proxy on the gateway
-	// (engine/egress.DefaultPort).
+	// OptEgressPort is the proxy's port, which the engine records on the
+	// network (engine/networks.OptEgressPort).
+	OptEgressPort = "sax.egress.port"
+	// ProxyPort is the engine's default proxy port, for an engine that
+	// records none (engine/egress.DefaultPort).
 	ProxyPort = "3128"
 	// networkPrefix names a sandbox's network.
 	networkPrefix = "sax-sandbox-"
@@ -112,9 +116,9 @@ func networkOptions(o Options) client.NetworkCreateOptions {
 	}
 }
 
-// ProxyEnv points the usual proxy variables at the gateway's proxy.
-func ProxyEnv(gateway netip.Addr) []string {
-	u := "http://" + gateway.String() + ":" + ProxyPort
+// ProxyEnv points the usual proxy variables at the proxy (host:port).
+func ProxyEnv(proxy string) []string {
+	u := "http://" + proxy
 	noProxy := "localhost,127.0.0.1,::1"
 	return []string{
 		"HTTP_PROXY=" + u, "HTTPS_PROXY=" + u, "ALL_PROXY=" + u,
@@ -123,9 +127,14 @@ func ProxyEnv(gateway netip.Addr) []string {
 	}
 }
 
+// capAdd are the capabilities a sandbox keeps: enough for package
+// managers (file ownership, dropping to a user) but no raw sockets, no
+// network administration and no device nodes.
+var capAdd = []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "SETGID", "SETUID", "NET_BIND_SERVICE"}
+
 // createOptions is the sandbox container on network netName.
-func createOptions(o Options, netName string, gateway netip.Addr) client.ContainerCreateOptions {
-	env := append(ProxyEnv(gateway), "SAX_SANDBOX="+o.Name)
+func createOptions(o Options, netName, proxy string) client.ContainerCreateOptions {
+	env := append(ProxyEnv(proxy), "SAX_SANDBOX="+o.Name)
 	env = append(env, o.Env...)
 	labels := map[string]string{LabelName: o.Name}
 	cfg := &container.Config{
@@ -133,7 +142,12 @@ func createOptions(o Options, netName string, gateway netip.Addr) client.Contain
 		Tty: o.TTY, OpenStdin: !o.Detach, StdinOnce: !o.Detach,
 		AttachStdin: !o.Detach, AttachStdout: !o.Detach, AttachStderr: !o.Detach,
 	}
-	hc := &container.HostConfig{NetworkMode: container.NetworkMode(netName)}
+	hc := &container.HostConfig{
+		NetworkMode: container.NetworkMode(netName),
+		CapDrop:     []string{"ALL"},
+		CapAdd:      slices.Clone(capAdd),
+		SecurityOpt: []string{"no-new-privileges"},
+	}
 	if o.Workspace != "" {
 		cfg.WorkingDir = o.Workspace
 		labels[LabelWorkspace] = o.Workspace
@@ -148,12 +162,17 @@ func createOptions(o Options, netName string, gateway netip.Addr) client.Contain
 	}
 }
 
-// gatewayOf is the first IPv4 gateway of a network.
-func gatewayOf(n network.Inspect) (netip.Addr, error) {
+// proxyAddr is the network's proxy: its first IPv4 gateway, on the port
+// the engine recorded.
+func proxyAddr(n network.Inspect) (string, error) {
+	port := n.Options[OptEgressPort]
+	if port == "" {
+		port = ProxyPort
+	}
 	for _, c := range n.IPAM.Config {
 		if c.Gateway.IsValid() && c.Gateway.Is4() {
-			return c.Gateway, nil
+			return net.JoinHostPort(c.Gateway.String(), port), nil
 		}
 	}
-	return netip.Addr{}, fmt.Errorf("network %s has no gateway", n.Name)
+	return "", fmt.Errorf("network %s has no gateway", n.Name)
 }

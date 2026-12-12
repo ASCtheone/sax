@@ -8,8 +8,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
-	"strings"
 	"text/tabwriter"
 
 	"golang.org/x/term"
@@ -19,16 +17,18 @@ import (
 )
 
 const cmSandboxUsage = `usage: sax cm sandbox run [--machine M] [--name N] [--allow RULE]... [--workspace DIR | --no-workspace]
-                          [-e K=V]... [-u USER] [-d] [--rm] IMAGE [COMMAND [ARG...]]
+                          [--unsafe-workspace] [-e K=V]... [-u USER] [-d | --rm] IMAGE [COMMAND [ARG...]]
        sax cm sandbox ls [--machine M]
        sax cm sandbox rm [--machine M] NAME...
 
 A sandbox is a container for an agent whose only way out is an egress
 proxy that allows just the listed hosts (none by default). It runs on its
-own internal network; HTTP_PROXY and HTTPS_PROXY point at the proxy, which
-the engine serves on the network's gateway. The workspace (default: the
-current directory) is mounted at the same path and is the working
-directory.
+own internal network, walled off from the host; HTTP_PROXY and
+HTTPS_PROXY point at the proxy, which the engine serves on the network's
+gateway. It runs without raw sockets and with no-new-privileges. The
+workspace (default: the current directory) is mounted at the same path
+and is the working directory; /, your home directory and directories
+holding the engine's sockets are refused unless --unsafe-workspace.
 
 RULE: example.com, *.example.com (subdomains), 10.0.0.0/8 or an address,
 each with an optional :port, or * for every public host. Private and
@@ -41,9 +41,9 @@ type sandboxRun struct {
 	opts    sandbox.Options
 }
 
-// parseSandboxRun reads run's flags. cwd is the default workspace; home is
-// what the machine shares (empty: everything, as on Linux).
-func parseSandboxRun(args []string, cwd, home string) (sandboxRun, error) {
+// parseSandboxRun reads run's flags. cwd is the default workspace; env
+// decides which workspaces are allowed.
+func parseSandboxRun(args []string, cwd string, wsEnv workspaceEnv) (sandboxRun, error) {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var r sandboxRun
@@ -53,6 +53,7 @@ func parseSandboxRun(args []string, cwd, home string) (sandboxRun, error) {
 	fs.Var(&allow, "allow", "")
 	ws := fs.String("workspace", cwd, "")
 	noWS := fs.Bool("no-workspace", false, "")
+	unsafe := fs.Bool("unsafe-workspace", false, "")
 	fs.Var(&env, "e", "")
 	fs.Var(&env, "env", "")
 	fs.StringVar(&r.opts.User, "u", "", "")
@@ -66,10 +67,13 @@ func parseSandboxRun(args []string, cwd, home string) (sandboxRun, error) {
 	if fs.NArg() < 1 {
 		return r, errors.New("run needs an image")
 	}
+	if r.opts.Rm && r.opts.Detach {
+		return r, errors.New("--rm and -d don't go together: remove a detached sandbox with sax cm sandbox rm")
+	}
 	r.opts.Image, r.opts.Cmd = fs.Arg(0), fs.Args()[1:]
 	r.opts.Allow, r.opts.Env = allow, resolveEnv(env, os.LookupEnv)
 	if !*noWS {
-		w, err := sandboxWorkspace(*ws, home)
+		w, err := sandboxWorkspace(*ws, wsEnv, *unsafe)
 		if err != nil {
 			return r, err
 		}
@@ -82,22 +86,6 @@ func parseSandboxRun(args []string, cwd, home string) (sandboxRun, error) {
 		}
 	}
 	return r, sandbox.ValidName(r.opts.Name)
-}
-
-// sandboxWorkspace makes dir absolute and checks that the machine can
-// mount it: a machine VM shares only home.
-func sandboxWorkspace(dir, home string) (string, error) {
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return "", fmt.Errorf("workspace %s: %w", dir, err)
-	}
-	if home == "" {
-		return abs, nil
-	}
-	if rel, err := filepath.Rel(home, abs); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("workspace %s is outside %s, the only directory the machine shares (use --workspace or --no-workspace)", abs, home)
-	}
-	return abs, nil
 }
 
 // doCMSandbox is sax cm sandbox.
@@ -140,11 +128,7 @@ func cmSandboxRun(ctx context.Context, args []string, out, errOut io.Writer) (in
 	if err != nil {
 		return 0, err
 	}
-	home := ""
-	if !machine.NativeOnly() {
-		home, _ = os.UserHomeDir()
-	}
-	r, err := parseSandboxRun(args, cwd, home)
+	r, err := parseSandboxRun(args, cwd, currentWorkspaceEnv())
 	if err != nil {
 		return 0, usageError{err}
 	}

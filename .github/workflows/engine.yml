@@ -82,13 +82,27 @@ jobs:
           # the workspace at the same path, and only the allowed host
           /tmp/sax-cli cm sandbox run --rm --allow example.com alpine:3.22 sh -c \
             "test \"\$(cat marker)\" = hi && test \"\$PWD\" = $ws && wget -q -T 10 -O /dev/null http://example.com"
-          ! /tmp/sax-cli cm sandbox run --rm --allow example.com alpine:3.22 wget -q -T 10 -O /dev/null http://example.org || exit 1
-          # deny-all by default, and no route around the proxy
-          ! /tmp/sax-cli cm sandbox run --rm alpine:3.22 wget -q -T 10 -O /dev/null http://example.com || exit 1
+          # the proxy refuses (403) what is off the list; deny-all by default
+          /tmp/sax-cli cm sandbox run --rm --allow example.com alpine:3.22 sh -c \
+            'wget -T 10 -O /dev/null http://example.org 2>&1 || true' | grep -q '403 Forbidden'
+          /tmp/sax-cli cm sandbox run --rm alpine:3.22 sh -c \
+            'wget -T 10 -O /dev/null http://example.com 2>&1 || true' | grep -q '403 Forbidden'
+          # no route around the proxy; no raw sockets; no-new-privileges
           ! /tmp/sax-cli cm sandbox run --rm alpine:3.22 sh -c 'unset http_proxy; wget -q -T 5 -O /dev/null http://1.1.1.1' || exit 1
+          /tmp/sax-cli cm sandbox run --rm alpine:3.22 sh -c \
+            'grep -q "NoNewPrivs:.*1" /proc/self/status && c=$((0x$(awk "/CapEff/{print \$2}" /proc/self/status))) && test $(( (c >> 13) & 1 )) = 0'
+          # workspaces that would hand over the host are refused
+          ! /tmp/sax-cli cm sandbox run --rm --workspace "$HOME" alpine:3.22 true || exit 1
+          ! /tmp/sax-cli cm sandbox run --rm --workspace / alpine:3.22 true || exit 1
+          # detached, listed, removed; rm leaves other containers alone
           /tmp/sax-cli cm sandbox run -d --name ci-sbx alpine:3.22 sleep 300
           /tmp/sax-cli cm sandbox ls | grep -q '^ci-sbx '
+          ! /tmp/sax-cli cm sandbox run -d --name ci-sbx alpine:3.22 sleep 300 || exit 1
           /tmp/sax-cli cm sandbox rm ci-sbx
+          docker run -d --name ci-notsbx alpine:3.22 sleep 300
+          ! /tmp/sax-cli cm sandbox rm ci-notsbx || exit 1
+          docker inspect ci-notsbx >/dev/null
+          docker rm -f ci-notsbx
           test -z "$(docker ps -aq --filter label=sax.sandbox)"
           test -z "$(docker network ls -q --filter name=sax-sandbox-)"
       - name: testcontainers-go against sax-engine

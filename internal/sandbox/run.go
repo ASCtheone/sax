@@ -2,9 +2,9 @@ package sandbox
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
-	"net/netip"
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
@@ -22,36 +22,42 @@ type Engine interface {
 	NetworkCreate(ctx context.Context, name string, o client.NetworkCreateOptions) (client.NetworkCreateResult, error)
 	NetworkRemove(ctx context.Context, id string, o client.NetworkRemoveOptions) (client.NetworkRemoveResult, error)
 	ContainerCreate(ctx context.Context, o client.ContainerCreateOptions) (client.ContainerCreateResult, error)
+	ContainerInspect(ctx context.Context, id string, o client.ContainerInspectOptions) (client.ContainerInspectResult, error)
 	ContainerRemove(ctx context.Context, id string, o client.ContainerRemoveOptions) (client.ContainerRemoveResult, error)
 	ContainerList(ctx context.Context, o client.ContainerListOptions) (client.ContainerListResult, error)
 }
 
 var _ Engine = (*client.Client)(nil)
 
+// ErrNotSandbox is a container or network of the sandbox's name that sax
+// did not make for it.
+var ErrNotSandbox = errors.New("not a sax sandbox")
+
 // Run creates the sandbox's network and container and runs it: attached,
 // it returns the command's exit code; detached, it prints the name.
 func Run(ctx context.Context, e Engine, o Options, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	if err := ValidName(o.Name); err != nil {
+	if err := checkOptions(o); err != nil {
 		return 0, err
 	}
-	if o.Image == "" {
-		return 0, fmt.Errorf("an image is required")
+	if err := checkFree(ctx, e, o.Name); err != nil {
+		return 0, err
 	}
 	if err := ensureImage(ctx, e, o.Image, stderr); err != nil {
 		return 0, err
 	}
-	gw, err := ensureNetwork(ctx, e, o)
+	proxy, err := ensureNetwork(ctx, e, o)
 	if err != nil {
 		return 0, err
 	}
 	netName := NetworkName(o.Name)
-	created, err := e.ContainerCreate(ctx, createOptions(o, netName, gw))
+	created, err := e.ContainerCreate(ctx, createOptions(o, netName, proxy))
 	if err != nil {
 		removeNetwork(ctx, e, netName)
 		return 0, fmt.Errorf("create sandbox %s: %w", o.Name, err)
 	}
 	if o.Detach {
 		if _, err := e.ContainerStart(ctx, created.ID, client.ContainerStartOptions{}); err != nil {
+			_ = Remove(context.WithoutCancel(ctx), e, o.Name)
 			return 0, fmt.Errorf("start sandbox %s: %w", o.Name, err)
 		}
 		fmt.Fprintln(stdout, o.Name)
@@ -65,6 +71,34 @@ func Run(ctx context.Context, e Engine, o Options, stdin io.Reader, stdout, stde
 		}
 	}
 	return code, err
+}
+
+func checkOptions(o Options) error {
+	if err := ValidName(o.Name); err != nil {
+		return err
+	}
+	if o.Image == "" {
+		return errors.New("an image is required")
+	}
+	if o.Rm && o.Detach {
+		return errors.New("--rm needs an attached run: remove a detached sandbox with sax cm sandbox rm")
+	}
+	return nil
+}
+
+// checkFree refuses a name a container already has: a stopped sandbox
+// is removed with sandbox rm, never silently.
+func checkFree(ctx context.Context, e Engine, name string) error {
+	c, err := e.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
+	switch {
+	case cerrdefs.IsNotFound(err):
+		return nil
+	case err != nil:
+		return fmt.Errorf("inspect container %s: %w", name, err)
+	case c.Container.Config != nil && c.Container.Config.Labels[LabelName] == name:
+		return fmt.Errorf("sandbox %s already exists (sax cm sandbox rm %s)", name, name)
+	}
+	return fmt.Errorf("a container named %s exists: %w", name, ErrNotSandbox)
 }
 
 // ensureImage pulls ref when the engine lacks it.
@@ -94,34 +128,35 @@ func ensureImage(ctx context.Context, e Engine, ref string, progress io.Writer) 
 }
 
 // ensureNetwork (re)creates the sandbox's network with the current
-// allow-list and returns its gateway. A leftover network of the same
-// sandbox is replaced; one in use means the sandbox still runs.
-func ensureNetwork(ctx context.Context, e Engine, o Options) (gateway netip.Addr, err error) {
+// allow-list and returns its proxy's address. A leftover network of the
+// same sandbox (its container is gone) is replaced.
+func ensureNetwork(ctx context.Context, e Engine, o Options) (string, error) {
 	name := NetworkName(o.Name)
 	old, err := e.NetworkInspect(ctx, name, client.NetworkInspectOptions{})
 	switch {
 	case err == nil:
 		if old.Network.Labels[LabelName] != o.Name {
-			return gateway, fmt.Errorf("network %s exists and is not sandbox %s's", name, o.Name)
+			return "", fmt.Errorf("network %s exists: %w", name, ErrNotSandbox)
 		}
 		if _, err := e.NetworkRemove(ctx, name, client.NetworkRemoveOptions{}); err != nil {
-			return gateway, fmt.Errorf("sandbox %s still exists (sax cm sandbox rm %s): %w", o.Name, o.Name, err)
+			return "", fmt.Errorf("sandbox %s still exists (sax cm sandbox rm %s): %w", o.Name, o.Name, err)
 		}
 	case !cerrdefs.IsNotFound(err):
-		return gateway, fmt.Errorf("inspect network %s: %w", name, err)
+		return "", fmt.Errorf("inspect network %s: %w", name, err)
 	}
 	if _, err := e.NetworkCreate(ctx, name, networkOptions(o)); err != nil {
-		return gateway, fmt.Errorf("create network %s: %w", name, err)
+		return "", fmt.Errorf("create network %s: %w", name, err)
 	}
 	n, err := e.NetworkInspect(ctx, name, client.NetworkInspectOptions{})
+	var proxy string
 	if err == nil {
-		gateway, err = gatewayOf(n.Network)
+		proxy, err = proxyAddr(n.Network)
 	}
 	if err != nil {
 		removeNetwork(ctx, e, name)
-		return gateway, fmt.Errorf("network %s: %w", name, err)
+		return "", fmt.Errorf("network %s: %w", name, err)
 	}
-	return gateway, nil
+	return proxy, nil
 }
 
 func removeNetwork(ctx context.Context, e Engine, name string) {
@@ -129,13 +164,33 @@ func removeNetwork(ctx context.Context, e Engine, name string) {
 }
 
 // Remove deletes a sandbox's container (forcibly) and network; either may
-// already be gone.
+// already be gone. A container or network of that name that sax did not
+// make for the sandbox is left alone.
 func Remove(ctx context.Context, e Engine, name string) error {
-	if _, err := e.ContainerRemove(ctx, name, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil && !cerrdefs.IsNotFound(err) {
-		return fmt.Errorf("remove sandbox %s: %w", name, err)
+	c, err := e.ContainerInspect(ctx, name, client.ContainerInspectOptions{})
+	switch {
+	case cerrdefs.IsNotFound(err):
+	case err != nil:
+		return fmt.Errorf("inspect container %s: %w", name, err)
+	case c.Container.Config == nil || c.Container.Config.Labels[LabelName] != name:
+		return fmt.Errorf("container %s: %w", name, ErrNotSandbox)
+	default:
+		if _, err := e.ContainerRemove(ctx, c.Container.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); err != nil && !cerrdefs.IsNotFound(err) {
+			return fmt.Errorf("remove sandbox %s: %w", name, err)
+		}
 	}
-	if _, err := e.NetworkRemove(ctx, NetworkName(name), client.NetworkRemoveOptions{}); err != nil && !cerrdefs.IsNotFound(err) {
-		return fmt.Errorf("remove sandbox network %s: %w", NetworkName(name), err)
+	netName := NetworkName(name)
+	n, err := e.NetworkInspect(ctx, netName, client.NetworkInspectOptions{})
+	switch {
+	case cerrdefs.IsNotFound(err):
+		return nil
+	case err != nil:
+		return fmt.Errorf("inspect network %s: %w", netName, err)
+	case n.Network.Labels[LabelName] != name:
+		return fmt.Errorf("network %s: %w", netName, ErrNotSandbox)
+	}
+	if _, err := e.NetworkRemove(ctx, netName, client.NetworkRemoveOptions{}); err != nil && !cerrdefs.IsNotFound(err) {
+		return fmt.Errorf("remove sandbox network %s: %w", netName, err)
 	}
 	return nil
 }

@@ -33,6 +33,10 @@ type fakeEngine struct {
 	pullErr    error
 	streamErr  string
 	createErr  error
+	startErr   error
+	egressPort string          // recorded on created networks, as the engine does
+	foreign    map[string]bool // containers of other owners, by name
+	ctrInspErr error
 	inspectErr error
 	listed     client.ContainerListOptions
 	log        []string
@@ -114,6 +118,9 @@ func (f *fakeEngine) NetworkCreate(_ context.Context, name string, o client.Netw
 	if _, ok := f.networks[name]; ok {
 		return client.NetworkCreateResult{}, cerrdefs.ErrConflict
 	}
+	if f.egressPort != "" {
+		o.Options = map[string]string{OptEgressAllow: o.Options[OptEgressAllow], OptEgressPort: f.egressPort}
+	}
 	f.networks[name] = o
 	f.record("network create " + name)
 	return client.NetworkCreateResult{ID: name}, nil
@@ -147,8 +154,30 @@ func (f *fakeEngine) ContainerCreate(_ context.Context, o client.ContainerCreate
 func (f *fakeEngine) ContainerStart(_ context.Context, id string, _ client.ContainerStartOptions) (client.ContainerStartResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.startErr != nil {
+		return client.ContainerStartResult{}, f.startErr
+	}
 	f.started = append(f.started, id)
 	return client.ContainerStartResult{}, nil
+}
+
+func (f *fakeEngine) ContainerInspect(_ context.Context, id string, _ client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ctrInspErr != nil {
+		return client.ContainerInspectResult{}, f.ctrInspErr
+	}
+	var res client.ContainerInspectResult
+	if f.foreign[id] {
+		res.Container.ID, res.Container.Config = id, &container.Config{}
+		return res, nil
+	}
+	c, ok := f.containers[id]
+	if !ok {
+		return res, cerrdefs.ErrNotFound
+	}
+	res.Container.ID, res.Container.Config = id, c.Config
+	return res, nil
 }
 
 func (f *fakeEngine) ContainerRemove(_ context.Context, id string, _ client.ContainerRemoveOptions) (client.ContainerRemoveResult, error) {
