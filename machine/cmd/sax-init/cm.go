@@ -144,10 +144,14 @@ func startCM() error {
 			env: append(env, "GODEBUG=http2client=0"), sock: buildkitSock, logPath: "/run/buildkitd.log", timeout: 30 * time.Second,
 		},
 	}
+	engineArgs := []string{engineBinary(), "--listen", engineSock, "--containerd", containerdSock,
+		"--namespace", cmNamespace, "--root", "/var/lib/sax/engine", "--buildkit", "unix://" + buildkitSock}
+	if wslMode {
+		engineArgs = append(engineArgs, "--host-paths", "wsl") // the clients are on Windows
+	}
 	daemons = append(daemons, daemon{
 		name: "sax-engine",
-		argv: []string{engineBinary(), "--listen", engineSock, "--containerd", containerdSock,
-			"--namespace", cmNamespace, "--root", "/var/lib/sax/engine", "--buildkit", "unix://" + buildkitSock},
+		argv: engineArgs,
 		env: env, sock: engineSock, logPath: "/run/sax-engine.log", timeout: 30 * time.Second,
 	})
 	for _, d := range daemons {

@@ -90,11 +90,11 @@ func parseMounts(cfg container.Config, hc container.HostConfig, imageVolumes map
 // parseBind parses a -v value: SRC:DST[:MODE], SRC a host path or a
 // volume name.
 func parseBind(spec string) (Mount, error) {
-	parts := strings.Split(spec, ":")
+	parts := splitBind(spec)
 	if len(parts) < 2 || len(parts) > 3 || parts[0] == "" {
 		return Mount{}, errs.Invalid(fmt.Sprintf("invalid volume specification: '%s'", spec))
 	}
-	m := Mount{Type: mount.TypeVolume, Source: parts[0], Destination: parts[1], RW: true}
+	m := Mount{Type: mount.TypeVolume, Source: hostPath(parts[0]), Destination: parts[1], RW: true}
 	if path.IsAbs(m.Source) {
 		m.Type, m.Source, m.Propagation = mount.TypeBind, path.Clean(m.Source), string(mount.PropagationRPrivate)
 	}
@@ -159,6 +159,7 @@ func parseMount(mt mount.Mount) (Mount, error) {
 	m := Mount{Type: mt.Type, Source: mt.Source, Destination: path.Clean(mt.Target), RW: !mt.ReadOnly}
 	switch mt.Type {
 	case mount.TypeBind:
+		mt.Source = hostPath(mt.Source)
 		if mt.VolumeOptions != nil || mt.TmpfsOptions != nil {
 			return Mount{}, bad("only BindOptions apply to a bind mount")
 		}
