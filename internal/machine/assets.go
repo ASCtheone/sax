@@ -36,6 +36,9 @@ func AssetsDir(getenv func(string) string) string {
 // sax executable (exe), else on PATH.
 func FindAssets(getenv func(string) string, exe string) (Assets, error) {
 	dir := AssetsDir(getenv)
+	if goos == "windows" {
+		return findWSLAssets(dir, exe)
+	}
 	a := Assets{
 		Kernel: filepath.Join(dir, "vmlinux"),
 		Initrd: filepath.Join(dir, "initrd.gz"),
@@ -55,6 +58,17 @@ func FindAssets(getenv func(string) string, exe string) (Assets, error) {
 		return a, fmt.Errorf("container machine assets missing:\n  %s\n"+
 			"build them from a sax checkout with machine/build.sh, machine/build-image.sh, then machine/install-dev.sh",
 			strings.Join(missing, "\n  "))
+	}
+	return a, nil
+}
+
+// findWSLAssets: on Windows sax.exe (exe) is the helper and the machine
+// is the WSL distro imported from the tarball in dir.
+func findWSLAssets(dir, exe string) (Assets, error) {
+	a := Assets{Helper: exe, Image: filepath.Join(dir, wslImage())}
+	if !isFile(a.Image) {
+		return a, fmt.Errorf("container machine distro missing: %s\n"+
+			"download it from the sax guest image release, or build it with machine/build-wsl.sh", a.Image)
 	}
 	return a, nil
 }

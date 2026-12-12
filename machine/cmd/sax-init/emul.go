@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -24,7 +25,7 @@ const (
 // x86-64 when the Mac shares it (sax.rosetta=1), QEMU for the rest. It
 // runs before containerd and buildkitd, which look for emulators at start.
 func setupEmulation() error {
-	if cmdlineValue("sax.cm") != "1" && cmdlineValue("sax.docker") != "1" {
+	if !cmEnabled() && cmdlineValue("sax.docker") != "1" {
 		return nil
 	}
 	if err := mountBinfmt(); err != nil {
@@ -42,7 +43,7 @@ func setupEmulation() error {
 			done, errs = append(done, d...), append(errs, err)
 		}
 	}
-	d, err := binfmt.Register(binfmtMount, binfmt.QEMU(imageBinDir, len(done) == 0))
+	d, err := binfmt.Register(binfmtMount, binfmt.QEMUFor(runtime.GOARCH, imageBinDir, len(done) == 0))
 	done, errs = append(done, d...), append(errs, err)
 	names := make([]string, 0, len(done))
 	for _, e := range done {

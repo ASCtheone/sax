@@ -101,11 +101,18 @@ func isDefaultRoute(r netlink.Route) bool {
 	return ones == 0 && r.Dst.IP.IsUnspecified()
 }
 
+// wslMode: sax-init runs in a WSL distro (sax-init wsl), not as a VM's
+// PID 1: the container machine is what it is there for.
+var wslMode bool
+
+// cmEnabled: start the container machine (sax.cm=1 on the VM's cmdline).
+func cmEnabled() bool { return wslMode || cmdlineValue("sax.cm") == "1" }
+
 // startCM runs containerd, buildkitd on its containerd worker, then the
 // sax engine (Docker API), when
 // sax.cm=1. State is on the data disk when there is one, else in RAM.
 func startCM() error {
-	if cmdlineValue("sax.cm") != "1" {
+	if !cmEnabled() {
 		return nil
 	}
 	for _, dir := range []string{"/var/lib/containerd", "/var/lib/buildkit", "/run/containerd", "/run/buildkit"} {
@@ -137,11 +144,17 @@ func startCM() error {
 			env: append(env, "GODEBUG=http2client=0"), sock: buildkitSock, logPath: "/run/buildkitd.log", timeout: 30 * time.Second,
 		},
 	}
+	engineArgs := []string{engineBinary(), "--listen", engineSock, "--containerd", containerdSock,
+		"--namespace", cmNamespace, "--root", "/var/lib/sax/engine", "--buildkit", "unix://" + buildkitSock}
+	if wslMode {
+		// the clients are on Windows; the bridge is the machine's own
+		// (\\wsl.localhost\DISTRO\... paths name this distro by WSL_DISTRO_NAME)
+		engineArgs = append(engineArgs, "--host-paths", "wsl:"+os.Getenv("WSL_DISTRO_NAME"), "--bridge", wslBridge)
+	}
 	daemons = append(daemons, daemon{
 		name: "sax-engine",
-		argv: []string{engineBinary(), "--listen", engineSock, "--containerd", containerdSock,
-			"--namespace", cmNamespace, "--root", "/var/lib/sax/engine", "--buildkit", "unix://" + buildkitSock},
-		env: env, sock: engineSock, logPath: "/run/sax-engine.log", timeout: 30 * time.Second,
+		argv: engineArgs,
+		env:  env, sock: engineSock, logPath: "/run/sax-engine.log", timeout: 30 * time.Second,
 	})
 	for _, d := range daemons {
 		if err := d.start(); err != nil {

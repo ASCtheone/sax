@@ -82,7 +82,7 @@ func machineDockerSock(machinesRoot, name string) (string, error) {
 	if _, err := os.Stat(filepath.Join(machinesRoot, name)); err != nil {
 		return "", fmt.Errorf("no machine %q (sax cm machine start %s)", name, name)
 	}
-	return filepath.Join(machinesRoot, name, "docker.sock"), nil
+	return machine.DockerSocket(filepath.Join(machinesRoot, name), name), nil
 }
 
 func cmContextUse(machinesRoot, cfgDir, name string, out io.Writer) int {
@@ -94,7 +94,7 @@ func cmContextUse(machinesRoot, cfgDir, name string, out io.Writer) int {
 	if machine.Native(name) {
 		desc = "sax engine on this host"
 	}
-	ctx := machine.DockerContext{Name: machine.ContextName(name), Description: desc, Host: "unix://" + sock}
+	ctx := machine.DockerContext{Name: machine.ContextName(name), Description: desc, Host: machine.Endpoint(sock)}
 	if err := machine.WriteDockerContext(cfgDir, ctx); err != nil {
 		return cmContextFail(err)
 	}

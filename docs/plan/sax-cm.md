@@ -499,6 +499,28 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - test-distro installs a unit, starts and stops it (a `--user` unit in rootless runs).
 - **Limits:** SELinux MCS labels reserved with `label=` are not released when the container is removed. The unit doesn't capture the shell's environment (use an env file).
 
+**6.1 (2026-12-13): Windows, the machine in WSL 2.**
+- **The machine is a WSL 2 distro**, `sax-NAME`.
+  - It is imported from `sax-wsl-amd64.tar.gz`: the guest image's root, now built for amd64 too, with QEMU for arm64 images, plus sax-init and sax-engine. It is published with the guest image.
+  - `sax-init wsl NAME` runs containerd, BuildKit and the engine until `sax-init stop`.
+- **`sax.exe` is its own helper** (`sax cm machine wsl-daemon`).
+  - It starts from a terminated distro, so nothing a killed helper left behind survives.
+  - It serves `\\.\pipe\sax-NAME-docker` and `-buildkitd`, open to the user, SYSTEM and administrators only. Each connection is relayed through `wsl.exe … sax-init dial`.
+  - Stop goes through a named event; a kill also terminates the distro. A stale machine.json counts only while its pipe exists.
+- **Bind mounts:** `sax-engine --host-paths=wsl:DISTRO` maps `C:\x` to `/mnt/c/x` and the machine's own `\\wsl.localhost\DISTRO\x` to `/x`. Other distros' paths are refused.
+- **Networking:** WSL distros share one network namespace that outlives them. Each machine has its own bridge (`sax-NAME`), and a stale one is removed at start. Published ports reach Windows' localhost through WSL's forwarding.
+- **Testing:** GitHub's Windows runners can't run WSL 2, so the test bed is a Windows 11 VM with nested virtualization.
+  - `engine/compat/windows-suite.ps1` checks the pipe relay, `C:\` binds, ports, build, sax cm build, compose, sax cmm and a restart.
+  - The Linux CLI suite also passes inside the distro.
+- **Limits:**
+  - `--cpus`, `--mem`, `--disk` and `--no-home` don't apply; WSL's own `.wslconfig` does.
+  - A new distro image needs `sax cm machine rm` and start: data isn't migrated.
+  - Two machines running at once can pick the same default subnet.
+  - Each pipe connection costs a `wsl.exe` start (about 0.1 s).
+  - `sax.exe` can't be replaced while a machine runs.
+  - binfmt entries are global to the WSL VM.
+  - No arm64 Windows distro yet.
+
 ### Phase 1: Core runtime
 
 | # | Milestone | Done when |
