@@ -93,8 +93,9 @@ sgw=$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' ci-sbx)
 docker run --rm --network ci-sbx -e http_proxy=http://$sgw:3128 alpine:3.22 wget -q -T 10 -O /dev/null http://example.com
 ! docker run --rm --network ci-sbx -e http_proxy=http://$sgw:3128 alpine:3.22 wget -q -T 10 -O /dev/null http://example.org || { echo "line $LINENO: expected to fail" >&2; exit 1; }
 ! docker run --rm --network ci-sbx alpine:3.22 wget -q -T 5 -O /dev/null http://1.1.1.1 || { echo "line $LINENO: expected to fail" >&2; exit 1; }
-docker run --rm --network ci-sbx alpine:3.22 sh -c "printf 'CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n' | timeout 5 nc $sgw 3128 | head -1" | grep -q ' 200 '
-docker run --rm --network ci-sbx alpine:3.22 sh -c "printf 'CONNECT example.org:443 HTTP/1.1\r\nHost: example.org:443\r\n\r\n' | timeout 5 nc $sgw 3128 | head -1" | grep -q ' 403 '
+# (busybox nc quits at the end of its input: keep it open for the reply)
+docker run --rm --network ci-sbx alpine:3.22 sh -c "(printf 'CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n'; sleep 3) | timeout 5 nc $sgw 3128 | head -1" | grep -q ' 200 '
+docker run --rm --network ci-sbx alpine:3.22 sh -c "(printf 'CONNECT example.org:443 HTTP/1.1\r\nHost: example.org:443\r\n\r\n'; sleep 3) | timeout 5 nc $sgw 3128 | head -1" | grep -q ' 403 '
 docker network rm ci-sbx
 mkdir -p /tmp/cnet && printf 'services:\n  db:\n    image: alpine:3.22\n    command: sleep 300\n  app:\n    image: alpine:3.22\n    command: sh -c "nslookup db && sleep 300"\n    depends_on: [db]\n' > /tmp/cnet/compose.yaml
 (cd /tmp/cnet && docker compose -p cnet up -d)
