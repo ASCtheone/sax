@@ -36,3 +36,22 @@ jobs:
         run: |
           GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o /tmp/sax-init ./cmd/sax-init
           go build -o /tmp/sax-machine ./cmd/sax-machine
+
+  # sax-init's own tests (linux only), on both architectures it ships for
+  guest:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: machine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: machine/go.mod
+          cache-dependency-path: machine/go.sum
+      - name: Test sax-init
+        run: go test -race -cover ./cmd/sax-init ./binfmt ./proto
+      - name: Build (amd64 for WSL, arm64 for the Mac's VM)
+        run: |
+          CGO_ENABLED=0 go build -o /tmp/sax-init-amd64 ./cmd/sax-init
+          GOARCH=arm64 CGO_ENABLED=0 go build -o /tmp/sax-init-arm64 ./cmd/sax-init

@@ -63,7 +63,7 @@ RUN set -eux; \
 # builds (registered with binfmt_misc by sax-init; on the Mac, Rosetta
 # takes x86-64 when it has it). tonistiigi/binfmt, the image docker uses
 # for this; the image for the target holds the emulators for the others.
-FROM --platform=$TARGETPLATFORM tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 AS qemu
+FROM tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 AS qemu
 
 FROM ${ALPINE} AS rootfs
 # iptables-legacy: the guest kernel has xtables but no nf_tables.
