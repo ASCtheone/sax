@@ -43,6 +43,7 @@ type Manager struct {
 	now      func() time.Time
 	pinPID   func(pid int) (alive func() bool, release func(), err error) // pins a --pid container: target
 	cgroups  Cgroups
+	runtimes Runtimes // --runtime and --isolation vm
 
 	mu    sync.Mutex // guards tasks, notes, ops, hubs and execs
 	tasks map[string]*running
@@ -84,12 +85,17 @@ type Deps struct {
 	Volumes  *volumes.Store
 	Events   *evbus.Bus // nil: no events
 	Cgroups  *Cgroups   // nil: every controller, all CPUs (tests)
+	Runtimes *Runtimes  // nil: runc alone
 }
 
 // NewManager adopts what outlived the engine and serves containers.
 func NewManager(ctx context.Context, d Deps) *Manager {
 	store, rt, nets := d.Store, d.Runtime, d.Networks
-	m := &Manager{store: store, rt: rt, nets: nets, ports: d.Ports, vols: d.Volumes, events: d.Events, now: time.Now, pinPID: pinProcess, cgroups: cgroupsOr(d.Cgroups),
+	runtimes := DefaultRuntimes()
+	if d.Runtimes != nil {
+		runtimes = *d.Runtimes
+	}
+	m := &Manager{runtimes: runtimes, store: store, rt: rt, nets: nets, ports: d.Ports, vols: d.Volumes, events: d.Events, now: time.Now, pinPID: pinProcess, cgroups: cgroupsOr(d.Cgroups),
 		tasks: map[string]*running{}, notes: map[string]*notifier{}, ops: map[string]*sync.Mutex{},
 		hubs: map[string]*hub{}, execs: map[string]*execRec{}, netMu: map[string]*sync.Mutex{},
 		restarts: map[string]*pendingRestart{}, backoff: map[string]time.Duration{}}
@@ -218,6 +224,11 @@ func (m *Manager) CreateContainer(ctx context.Context, o api.CreateOptions) (con
 	if _, err := ParseSecurityOpt(hc.SecurityOpt); err != nil {
 		return container.CreateResponse{}, errs.Invalid(err.Error())
 	}
+	rtName, _, err := m.runtimes.Resolve(hc)
+	if err != nil {
+		return container.CreateResponse{}, err
+	}
+	hc.Runtime = rtName // inspect shows it, as dockerd's
 	eps, err := m.netConfig(&cfg, &hc, o.Req.NetworkingConfig)
 	if err != nil {
 		return container.CreateResponse{}, err
@@ -310,6 +321,7 @@ func (m *Manager) createSpec(r Record) CreateSpec {
 	s.Mounts = m.mountSpecs(r)
 	s.Resources, _ = linuxResources(r.HostConfig.Resources) // checked at create
 	s.Security, _ = ParseSecurityOpt(r.HostConfig.SecurityOpt)
+	_, s.Runtime, _ = m.runtimes.Resolve(r.HostConfig) // checked at create; "": runc
 	s.Security.SetPaths(r.HostConfig.MaskedPaths, r.HostConfig.ReadonlyPaths)
 	return s
 }
