@@ -99,7 +99,6 @@ jobs:
           echo "$out"
           test "$(echo $out)" = "hi yes /tmp/post-created"
       - name: Engine log
-
         if: always()
         run: cat /tmp/sax-engine.log /tmp/buildkitd.log || true
 
