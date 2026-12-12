@@ -71,3 +71,27 @@ func decodedLen(s string) int {
 	n := strings.Count(s, `\x`)
 	return n + len(s) - 4*n
 }
+
+func TestQEMUFor(t *testing.T) {
+	names := func(es []Emulator) map[string]bool {
+		m := map[string]bool{}
+		for _, e := range es {
+			m[e.Name] = true
+		}
+		return m
+	}
+	arm := names(QEMUFor("arm64", "/q", true))
+	if !arm["qemu-x86_64"] || !arm["qemu-i386"] || arm["qemu-aarch64"] {
+		t.Fatalf("arm64 host: %v", arm)
+	}
+	amd := names(QEMUFor("amd64", "/q", true))
+	// an x86-64 host runs x86-64 and i386 binaries itself
+	if amd["qemu-x86_64"] || amd["qemu-i386"] || !amd["qemu-aarch64"] || !amd["qemu-arm"] {
+		t.Fatalf("amd64 host: %v", amd)
+	}
+	for _, e := range QEMUFor("amd64", "/q", true) {
+		if e.Name == "qemu-aarch64" && e.Interpreter != "/q/qemu-aarch64" {
+			t.Fatalf("interpreter %s", e.Interpreter)
+		}
+	}
+}

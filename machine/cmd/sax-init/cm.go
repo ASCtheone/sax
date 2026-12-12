@@ -101,11 +101,18 @@ func isDefaultRoute(r netlink.Route) bool {
 	return ones == 0 && r.Dst.IP.IsUnspecified()
 }
 
+// wslMode: sax-init runs in a WSL distro (sax-init wsl), not as a VM's
+// PID 1: the container machine is what it is there for.
+var wslMode bool
+
+// cmEnabled: start the container machine (sax.cm=1 on the VM's cmdline).
+func cmEnabled() bool { return wslMode || cmdlineValue("sax.cm") == "1" }
+
 // startCM runs containerd, buildkitd on its containerd worker, then the
 // sax engine (Docker API), when
 // sax.cm=1. State is on the data disk when there is one, else in RAM.
 func startCM() error {
-	if cmdlineValue("sax.cm") != "1" {
+	if !cmEnabled() {
 		return nil
 	}
 	for _, dir := range []string{"/var/lib/containerd", "/var/lib/buildkit", "/run/containerd", "/run/buildkit"} {

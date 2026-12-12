@@ -1,0 +1,25 @@
+#!/bin/sh
+# Build the WSL 2 distro for sax cm machine on Windows:
+#   machine/build-wsl.sh [amd64|arm64] [OUTDIR]
+# writes OUTDIR/sax-wsl-ARCH.tar.gz and its .sha256: the guest image's root
+# (image/Dockerfile, target wsl) with sax-init and sax-engine. Needs Go and
+# docker buildx (or a BuildKit with the Dockerfile frontend).
+set -eu
+arch=${1:-amd64}
+out=${2:-out/wsl}
+case $arch in amd64 | arm64) ;; *) echo "build-wsl.sh: unsupported arch $arch" >&2; exit 2 ;; esac
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(dirname "$here")
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+bin=$(mktemp -d)
+trap 'rm -rf "$bin"' EXIT
+export CGO_ENABLED=0 GOOS=linux GOARCH="$arch"
+(cd "$here" && go build -trimpath -ldflags "-s -w" -o "$bin/sax-init" ./cmd/sax-init)
+version=$(git -C "$root" describe --tags --always --dirty 2>/dev/null || echo dev)
+(cd "$root/engine" && go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$bin/sax-engine" ./cmd/sax-engine)
+name=sax-wsl-$arch.tar.gz
+docker buildx build --platform "linux/$arch" --target wsl --build-context "bin=$bin" \
+	--output type=tar,dest=- "$here/image" | gzip -9n >"$out/$name"
+(cd "$out" && sha256sum "$name" >"$name.sha256")
+ls -la "$out/$name"

@@ -34,20 +34,31 @@ func Rosetta(dir string) Emulator {
 	return Emulator{Name: "rosetta", Arch: "x86-64", Interpreter: filepath.Join(dir, "rosetta"), Magic: x86_64Magic, Mask: x86_64Mask, Flags: "CF"}
 }
 
-// QEMU is the QEMU user-mode emulators in dir; x86-64 is left out when
-// Rosetta takes it.
-func QEMU(dir string, withX86_64 bool) []Emulator {
+// QEMU is the QEMU user-mode emulators in dir for an arm64 host; x86-64
+// is left out when Rosetta takes it.
+func QEMU(dir string, withX86_64 bool) []Emulator { return QEMUFor("arm64", dir, withX86_64) }
+
+// QEMUFor is the QEMU user-mode emulators in dir for a host of
+// architecture goarch (arm64: the Mac's VM; amd64: WSL), leaving out what
+// the host runs itself. withX86_64: whether x86-64 needs QEMU (no Rosetta).
+func QEMUFor(goarch, dir string, withX86_64 bool) []Emulator {
 	q := func(name, arch, magic, mask string) Emulator {
 		return Emulator{Name: name, Arch: arch, Interpreter: filepath.Join(dir, name), Magic: magic, Mask: mask, Flags: "PCF"}
 	}
 	var out []Emulator
-	if withX86_64 {
-		out = append(out, q("qemu-x86_64", "x86-64", x86_64Magic, x86_64Mask))
+	if goarch == "amd64" {
+		out = append(out, q("qemu-aarch64", "arm64",
+			`\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\xb7\x00`,
+			`\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff`))
+	} else {
+		if withX86_64 {
+			out = append(out, q("qemu-x86_64", "x86-64", x86_64Magic, x86_64Mask))
+		}
+		out = append(out, q("qemu-i386", "386",
+			`\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x03\x00`,
+			`\xff\xff\xff\xff\xff\xfe\xfe\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff`))
 	}
 	return append(out,
-		q("qemu-i386", "386",
-			`\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x03\x00`,
-			`\xff\xff\xff\xff\xff\xfe\xfe\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff`),
 		q("qemu-arm", "arm",
 			`\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x28\x00`,
 			`\xff\xff\xff\xff\xff\xff\xff\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff`),

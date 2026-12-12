@@ -26,9 +26,16 @@ import (
 const hostCID = 2
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "serve" {
-		serveMain(os.Args[2:])
-		return
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "serve":
+			serveMain(os.Args[2:])
+			return
+		case "wsl":
+			os.Exit(wslMain())
+		case "dial":
+			os.Exit(dialMain(os.Args[2:]))
+		}
 	}
 	logf("sax-init starting (pid %d)", os.Getpid())
 	_ = os.Setenv("PATH", guestPath) // the kernel starts PID 1 without one
