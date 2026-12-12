@@ -94,7 +94,7 @@ func RunWSLDaemon(state, name, image string) error {
 			return err
 		}
 	}
-	agent := wslExe(wslRun(distro, "wsl")...)
+	agent := wslExe(wslRun(distro, "wsl", name)...)
 	agent.Stderr = os.Stderr
 	stdout, err := agent.StdoutPipe()
 	if err != nil {

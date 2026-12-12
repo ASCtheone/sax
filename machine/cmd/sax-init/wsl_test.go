@@ -39,3 +39,13 @@ func TestRelay(t *testing.T) {
 		t.Fatalf("got %q", out.String())
 	}
 }
+
+func TestBridgeName(t *testing.T) {
+	if got := bridgeName("default"); got != "sax-default" {
+		t.Fatal(got)
+	}
+	long := bridgeName("a-very-long-machine-name")
+	if len(long) > 15 || long == bridgeName("a-very-long-machine-nam3") {
+		t.Fatalf("%q", long)
+	}
+}

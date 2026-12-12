@@ -147,12 +147,13 @@ func startCM() error {
 	engineArgs := []string{engineBinary(), "--listen", engineSock, "--containerd", containerdSock,
 		"--namespace", cmNamespace, "--root", "/var/lib/sax/engine", "--buildkit", "unix://" + buildkitSock}
 	if wslMode {
-		engineArgs = append(engineArgs, "--host-paths", "wsl") // the clients are on Windows
+		// the clients are on Windows; the bridge is the machine's own
+		engineArgs = append(engineArgs, "--host-paths", "wsl", "--bridge", wslBridge)
 	}
 	daemons = append(daemons, daemon{
 		name: "sax-engine",
 		argv: engineArgs,
-		env: env, sock: engineSock, logPath: "/run/sax-engine.log", timeout: 30 * time.Second,
+		env:  env, sock: engineSock, logPath: "/run/sax-engine.log", timeout: 30 * time.Second,
 	})
 	for _, d := range daemons {
 		if err := d.start(); err != nil {

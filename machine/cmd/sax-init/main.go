@@ -32,7 +32,7 @@ func main() {
 			serveMain(os.Args[2:])
 			return
 		case "wsl":
-			os.Exit(wslMain())
+			os.Exit(wslMain(os.Args[2:]))
 		case "dial":
 			os.Exit(dialMain(os.Args[2:]))
 		case "stop":

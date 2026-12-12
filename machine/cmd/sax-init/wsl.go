@@ -5,6 +5,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"net"
 	"os"
@@ -13,6 +14,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/vishvananda/netlink"
 )
 
 // wslMain runs the container machine in a WSL 2 distro: WSL's init has
@@ -20,8 +23,21 @@ import (
 // emulation and the daemons are left. It stays in the foreground: the
 // distro lives while it runs (the Windows side keeps wsl.exe open), and
 // stopping it (SIGTERM, or wsl.exe closing) stops the daemons.
-func wslMain() int {
+func wslMain(args []string) int {
 	wslMode = true
+	name := "default"
+	if len(args) > 0 {
+		name = args[0]
+	}
+	// WSL 2 distros share one network namespace, which outlives them: a
+	// bridge per machine, and a stale one (a machine re-created, or killed
+	// with wsl --terminate) is removed before the engine starts.
+	wslBridge = bridgeName(name)
+	if l, err := netlink.LinkByName(wslBridge); err == nil {
+		if err := netlink.LinkDel(l); err != nil {
+			logf("remove stale bridge %s: %v", wslBridge, err)
+		}
+	}
 	_ = os.Setenv("PATH", guestPath)
 	logf("sax-init wsl starting (pid %d)", os.Getpid())
 	if err := os.MkdirAll("/run/sax", 0o755); err != nil {
@@ -72,6 +88,20 @@ func stopTracked() {
 }
 
 const stopGrace = 20 * time.Second
+
+// wslBridge is the engine's default bridge in WSL (bridgeName).
+var wslBridge string
+
+// bridgeName is machine name's bridge: an interface name (at most 15
+// bytes), distinct per machine since WSL distros share their network.
+func bridgeName(name string) string {
+	if b := "sax-" + name; len(b) <= 15 {
+		return b
+	}
+	h := fnv.New32a()
+	h.Write([]byte(name))
+	return fmt.Sprintf("sax-%08x", h.Sum32())
+}
 
 // initPIDFile holds the pid of sax-init wsl, for sax-init stop.
 const initPIDFile = "/run/sax/init.pid"
