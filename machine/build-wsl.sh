@@ -19,7 +19,10 @@ export CGO_ENABLED=0 GOOS=linux GOARCH="$arch"
 version=$(git -C "$root" describe --tags --always --dirty 2>/dev/null || echo dev)
 (cd "$root/engine" && go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$bin/sax-engine" ./cmd/sax-engine)
 name=sax-wsl-$arch.tar.gz
+# (no pipe: sh has no pipefail, and a failed build must not leave a valid
+# empty archive behind)
 docker buildx build --platform "linux/$arch" --target wsl --build-context "bin=$bin" \
-	--output type=tar,dest=- "$here/image" | gzip -9n >"$out/$name"
+	--output "type=tar,dest=$bin/rootfs.tar" "$here/image"
+gzip -9nc "$bin/rootfs.tar" >"$out/$name"
 (cd "$out" && sha256sum "$name" >"$name.sha256")
 ls -la "$out/$name"

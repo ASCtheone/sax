@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 	"unicode/utf16"
 )
 
@@ -22,6 +23,44 @@ const wslDir = "wsl"
 
 // unregisterWSL removes a machine's distro, its disk with it (Windows).
 var unregisterWSL = func(distro string) error { return nil }
+
+// afterKill cleans up after machine name's helper was killed rather than
+// stopped: on Windows its distro keeps running without it, so it is
+// terminated (else the next start collides with its daemons).
+var afterKill = func(name string) {}
+
+// helperServing: on Windows a machine.json counts only while its pipe
+// exists; Windows reuses pids quickly, and a helper killed or lost in a
+// reboot leaves machine.json behind.
+func helperServing(st *Status) bool {
+	if goos != "windows" {
+		return true
+	}
+	sock := st.Sockets["docker"]
+	return sock == "" || Serving(sock)
+}
+
+// StartTimeout is how long sax cm machine start waits for the helper: on
+// Windows a first start imports the distro first.
+func StartTimeout() time.Duration {
+	if goos == "windows" {
+		return wslReadyTimeout + 30*time.Second
+	}
+	return 60 * time.Second
+}
+
+// StopTimeout is how long sax cm machine stop waits before it kills the
+// helper: on Windows sax-init gives its daemons stopGrace (20s), then the
+// distro is terminated.
+func StopTimeout() time.Duration {
+	if goos == "windows" {
+		return 60 * time.Second
+	}
+	return 15 * time.Second
+}
+
+// wslReadyTimeout: how long the Windows helper waits for sax-init.
+const wslReadyTimeout = 3 * time.Minute
 
 // wslInit is sax-init in the distro.
 const wslInit = "/usr/local/bin/sax-init"

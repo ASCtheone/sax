@@ -33,10 +33,6 @@ and containerd.sock and buildkitd.sock reach the runtimes directly.
 --disk applies when the data disk is created. $HOME is shared at the same
 path unless --no-home.`
 
-const (
-	machineStartTimeout = 60 * time.Second
-	machineStopTimeout  = 15 * time.Second
-)
 
 func doCM(args []string) {
 	if len(args) > 0 && args[0] == "build" {
@@ -70,7 +66,7 @@ func doCMMachine(args []string, out io.Writer) int {
 		return cmMachineStart(m, rest, out)
 	case "stop":
 		name, _ := splitMachineName(rest)
-		return cmFail(m.Stop(name, machineStopTimeout))
+		return cmFail(m.Stop(name, machine.StopTimeout()))
 	case "status":
 		return cmMachineStatus(m, rest, out)
 	case "ls", "list":
@@ -159,7 +155,7 @@ func cmMachineStart(m *machine.Manager, args []string, out io.Writer) int {
 		return cmFail(err)
 	}
 	t0 := time.Now()
-	info, err := m.Start(name, cfg, assets, machineStartTimeout)
+	info, err := m.Start(name, cfg, assets, machine.StartTimeout())
 	if err != nil {
 		return cmFail(err)
 	}
@@ -259,7 +255,7 @@ func cmMachineRemove(m *machine.Manager, args []string) int {
 	name, rest := splitMachineName(args)
 	force := len(rest) > 0 && rest[0] == "-f"
 	if force {
-		if err := m.Stop(name, machineStopTimeout); err != nil {
+		if err := m.Stop(name, machine.StopTimeout()); err != nil {
 			return cmFail(err)
 		}
 	}

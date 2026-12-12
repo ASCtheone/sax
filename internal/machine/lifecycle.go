@@ -63,7 +63,7 @@ func (m *Manager) Status(name string) (Info, error) {
 	if err != nil || st == nil {
 		return info, err
 	}
-	if !processAlive(st.PID) {
+	if !processAlive(st.PID) || !helperServing(st) {
 		m.cleanRunFiles(name)
 		return info, nil
 	}
@@ -154,6 +154,7 @@ func (m *Manager) waitRunning(name string, pid int, exited <-chan struct{}, logP
 			return Info{}, fmt.Errorf("machine %s failed to start:\n%s", name, tail(logPath, 20))
 		case <-deadline:
 			_ = terminate(pid, true)
+			afterKill(name)
 			return Info{}, fmt.Errorf("machine %s did not come up in %v:\n%s", name, timeout, tail(logPath, 20))
 		case <-tick.C:
 		}
@@ -174,6 +175,7 @@ func (m *Manager) Stop(name string, timeout time.Duration) error {
 	if !waitExit(pid, timeout) {
 		_ = terminate(pid, true)
 		waitExit(pid, 2*time.Second)
+		afterKill(name)
 	}
 	m.cleanRunFiles(name)
 	return nil

@@ -1,10 +1,13 @@
 package machine
 
 import (
+	"encoding/json"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf16"
 )
 
@@ -134,5 +137,34 @@ func TestDockerSocketAndServing(t *testing.T) {
 	defer OverrideOS("windows")()
 	if got := DockerSocket(dir, "dev"); got != `\\.\pipe\sax-dev-docker` {
 		t.Fatal(got)
+	}
+}
+
+func TestWindowsStaleStatus(t *testing.T) {
+	defer OverrideOS("windows")()
+	m := &Manager{Root: t.TempDir()}
+	if err := m.SaveConfig("dev", DefaultConfig()); err != nil {
+		t.Fatal(err)
+	}
+	// a live pid (this test) but no pipe: a stale machine.json
+	st := Status{PID: os.Getpid(), Sockets: map[string]string{"docker": wslPipe("dev", "docker")}}
+	b, _ := json.Marshal(st)
+	if err := os.WriteFile(filepath.Join(m.Dir("dev"), statusFile), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	info, err := m.Status("dev")
+	if err != nil || info.State == Running {
+		t.Fatalf("%v %v", info.State, err)
+	}
+	if _, err := os.Stat(filepath.Join(m.Dir("dev"), statusFile)); !os.IsNotExist(err) {
+		t.Fatal("stale machine.json kept")
+	}
+}
+
+func TestTimeouts(t *testing.T) {
+	unix, unixStop := StartTimeout(), StopTimeout()
+	defer OverrideOS("windows")()
+	if StartTimeout() <= wslReadyTimeout || StopTimeout() <= 20*time.Second || unix >= StartTimeout() || unixStop >= StopTimeout() {
+		t.Fatal("Windows timeouts must cover the WSL helper's own")
 	}
 }

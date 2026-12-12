@@ -45,7 +45,7 @@ func TestBridgeName(t *testing.T) {
 		t.Fatal(got)
 	}
 	long := bridgeName("a-very-long-machine-name")
-	if len(long) > 15 || long == bridgeName("a-very-long-machine-nam3") {
+	if len(long) > 15 || long[:5] != "saxh-" || long == bridgeName("a-very-long-machine-nam3") {
 		t.Fatalf("%q", long)
 	}
 }

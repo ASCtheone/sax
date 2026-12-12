@@ -15,19 +15,26 @@ func TestWSLHostPath(t *testing.T) {
 		`d:/data`:                           "/mnt/d/data",
 		`C:\`:                               "/mnt/c/",
 		`\\wsl.localhost\sax-default\srv\x`: "/srv/x",
-		`\\wsl$\sax-default\srv`:            "/srv",
+		`\\wsl$\SAX-DEFAULT\srv`:            "/srv",
+		"//wsl.localhost/sax-default/srv":   "/srv",
 		"/var/lib/x":                        "/var/lib/x",
 		"data":                              "data",
-		`\\server\share\x`:                  `\\server\share\x`, // not reachable: left to fail
+		`\\server\share\x`:                  `\\server\share\x`, // not absolute: fails as a volume name
 	} {
-		if got := wslHostPath(in); got != want {
-			t.Errorf("wslHostPath(%q) = %q, want %q", in, got, want)
+		if got, err := wslHostPath(in, "sax-default"); err != nil || got != want {
+			t.Errorf("wslHostPath(%q) = %q %v, want %q", in, got, err, want)
+		}
+	}
+	// another distro's files: an error, not an empty directory
+	for _, in := range []string{`\\wsl.localhost\Ubuntu\home\me`, "//wsl$/Ubuntu/home/me"} {
+		if _, err := wslHostPath(in, "sax-default"); err == nil {
+			t.Errorf("%q: mapped into this distro", in)
 		}
 	}
 }
 
 func TestWindowsBinds(t *testing.T) {
-	defer SetHostPaths("wsl")()
+	defer SetHostPaths("wsl:sax-default")()
 	bind := func(src, dst string, rw bool, mode string) Mount {
 		return Mount{Type: mount.TypeBind, Source: src, Destination: dst, RW: rw, Mode: mode, Propagation: "rprivate"}
 	}
@@ -44,6 +51,12 @@ func TestWindowsBinds(t *testing.T) {
 	}
 	if _, err := parseBind(`C:\only`); errs.Status(err) != 400 {
 		t.Errorf("no destination: %v", err)
+	}
+	if _, err := parseBind(`\\wsl.localhost\Ubuntu\x:/x`); errs.Status(err) != 400 {
+		t.Errorf("other distro: %v", err)
+	}
+	if _, err := parseBind(`\\wsl.localhost\Ubuntu\x:/x`); errs.Status(err) != 400 {
+		t.Errorf("other distro: %v", err)
 	}
 	m, err := parseMount(mount.Mount{Type: mount.TypeBind, Source: `C:\Users\a`, Target: "/a"})
 	if err != nil || m.Source != "/mnt/c/Users/a" {

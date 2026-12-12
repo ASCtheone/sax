@@ -22,12 +22,19 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const (
-	wslReadyTimeout = 3 * time.Minute // first start: import, then containerd's
-	wslStopTimeout  = 30 * time.Second
-)
+const wslStopTimeout = 30 * time.Second
 
-func init() { unregisterWSL = unregisterDistro }
+func init() {
+	unregisterWSL = unregisterDistro
+	afterKill = func(name string) { terminateDistro(WSLDistro(name)) }
+}
+
+// terminateDistro ends every process of distro (its daemons included).
+func terminateDistro(distro string) {
+	if _, err := wslOutput("--terminate", distro); err != nil {
+		log.Print(err)
+	}
+}
 
 // wslExe runs wsl.exe without a console window, with UTF-8 output.
 func wslExe(args ...string) *exec.Cmd {
@@ -47,14 +54,16 @@ func wslOutput(args ...string) (string, error) {
 }
 
 func distroRegistered(distro string) (bool, error) {
-	out, err := wslExe("--list", "--quiet").Output()
+	out, err := wslExe("--list", "--quiet").CombinedOutput()
 	if err != nil {
-		// with no distros at all, wsl --list fails
+		// with no distros at all, wsl --list fails saying so; any other
+		// failure (the service, an update) must not read as "not there"
 		var ee *exec.ExitError
-		if errors.As(err, &ee) {
+		if errors.As(err, &ee) && strings.Contains(strings.ToLower(string(out)), "no installed distributions") {
 			return false, nil
 		}
-		return false, fmt.Errorf("wsl --list: %w (is WSL installed? wsl --install --no-distribution)", err)
+		return false, fmt.Errorf("wsl --list: %w: %s (is WSL installed? wsl --install --no-distribution)",
+			err, strings.TrimSpace(strings.Join(parseWSLList(out), " ")))
 	}
 	return slices.Contains(parseWSLList(out), distro), nil
 }
@@ -84,11 +93,16 @@ func RunWSLDaemon(state, name, image string) error {
 		return err
 	}
 	defer windows.CloseHandle(stop)
+	stopped := make(chan struct{})
+	go func() { _, _ = windows.WaitForSingleObject(stop, windows.INFINITE); close(stopped) }()
 	ok, err := distroRegistered(distro)
 	if err != nil {
 		return err
 	}
-	if !ok {
+	if ok {
+		// a clean start: whatever a killed helper left running goes
+		terminateDistro(distro)
+	} else {
 		log.Printf("importing %s from %s", distro, image)
 		if _, err := wslOutput("--import", distro, filepath.Join(state, wslDir), image, "--version", "2"); err != nil {
 			return err
@@ -104,21 +118,28 @@ func RunWSLDaemon(state, name, image string) error {
 		return fmt.Errorf("start sax-init in %s: %w", distro, err)
 	}
 	exited := make(chan error, 1)
-	if err := waitReady(stdout, exited, agent); err != nil {
+	if err := waitReady(stdout, exited, stopped, agent); err != nil {
 		_ = agent.Process.Kill()
+		terminateDistro(distro)
+		if errors.Is(err, errStopped) {
+			return nil
+		}
 		return err
 	}
 	st := Status{PID: os.Getpid(), Started: time.Now(), BootMS: time.Since(t0).Milliseconds(), Sockets: map[string]string{}}
 	var listeners []net.Listener
-	defer func() {
+	closeListeners := func() { // first when stopping: no relay may start the distro again
 		for _, ln := range listeners {
 			ln.Close()
 		}
-	}()
+		listeners = nil
+	}
+	defer closeListeners()
 	for key, sock := range wslSockets {
 		pipe := wslPipe(name, key)
 		ln, err := listenPipe(pipe)
 		if err != nil {
+			closeListeners()
 			stopDistro(distro, agent, exited)
 			return err
 		}
@@ -128,18 +149,20 @@ func RunWSLDaemon(state, name, image string) error {
 	}
 	statusPath := filepath.Join(state, statusFile)
 	if err := writeStatus(statusPath, st); err != nil {
+		closeListeners()
 		stopDistro(distro, agent, exited)
 		return err
 	}
 	defer os.Remove(statusPath)
 	log.Printf("%s ready in %v", distro, time.Since(t0).Round(time.Millisecond))
-	stopped := make(chan struct{})
-	go func() { _, _ = windows.WaitForSingleObject(stop, windows.INFINITE); close(stopped) }()
 	select {
 	case err := <-exited:
+		closeListeners()
+		terminateDistro(distro) // its daemons may outlive it
 		return fmt.Errorf("sax-init in %s exited: %v", distro, err)
 	case <-stopped:
 		log.Printf("stopping %s", distro)
+		closeListeners()
 		stopDistro(distro, agent, exited)
 		return nil
 	}
@@ -158,8 +181,11 @@ func stopEvent() (windows.Handle, error) {
 	return h, nil
 }
 
+// errStopped: the helper was asked to stop while it started.
+var errStopped = errors.New("stopped")
+
 // waitReady copies sax-init's output to the log until it says ready.
-func waitReady(stdout io.Reader, exited chan error, agent *exec.Cmd) error {
+func waitReady(stdout io.Reader, exited chan error, stopped <-chan struct{}, agent *exec.Cmd) error {
 	ready := make(chan struct{})
 	go func() {
 		sc := bufio.NewScanner(stdout)
@@ -179,6 +205,8 @@ func waitReady(stdout io.Reader, exited chan error, agent *exec.Cmd) error {
 		return nil
 	case err := <-exited:
 		return fmt.Errorf("sax-init exited before it was ready: %v", err)
+	case <-stopped:
+		return errStopped
 	case <-time.After(wslReadyTimeout):
 		return fmt.Errorf("sax-init was not ready in %v", wslReadyTimeout)
 	}
@@ -194,9 +222,7 @@ func stopDistro(distro string, agent *exec.Cmd, exited <-chan error) {
 	case <-time.After(wslStopTimeout):
 		_ = agent.Process.Kill()
 	}
-	if _, err := wslOutput("--terminate", distro); err != nil {
-		log.Print(err)
-	}
+	terminateDistro(distro)
 }
 
 // listenPipe listens on a named pipe only this user (and SYSTEM and the

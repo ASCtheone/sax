@@ -44,6 +44,10 @@ func wslMain(args []string) int {
 		logf("mkdir /run/sax: %v", err)
 		return 1
 	}
+	if pid, ok := runningInit(); ok {
+		logf("already running (pid %d): stop it first (sax-init stop)", pid)
+		return 1
+	}
 	if err := os.WriteFile(initPIDFile, []byte(strconv.Itoa(os.Getpid())), 0o644); err != nil {
 		logf("write %s: %v", initPIDFile, err)
 		return 1
@@ -100,11 +104,24 @@ func bridgeName(name string) string {
 	}
 	h := fnv.New32a()
 	h.Write([]byte(name))
-	return fmt.Sprintf("sax-%08x", h.Sum32())
+	return fmt.Sprintf("saxh-%08x", h.Sum32()) // not a sax-NAME of a short name
 }
 
 // initPIDFile holds the pid of sax-init wsl, for sax-init stop.
 const initPIDFile = "/run/sax/init.pid"
+
+// runningInit: the pid of a sax-init wsl that is still running.
+func runningInit() (int, bool) {
+	b, err := os.ReadFile(initPIDFile)
+	if err != nil {
+		return 0, false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 1 || pid == os.Getpid() {
+		return 0, false
+	}
+	return pid, syscall.Kill(pid, 0) == nil
+}
 
 // stopMain asks a running sax-init wsl to stop its daemons and exit (the
 // Windows side's sax cm machine stop); it does not wait.

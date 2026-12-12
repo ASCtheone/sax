@@ -8,7 +8,7 @@ import (
 // hostPath maps a bind mount's source as the client wrote it to a path the
 // engine can mount. By default it is the path itself; on WSL (sax cm on
 // Windows) the client is Windows and sends C:\... paths.
-var hostPath = func(p string) string { return p }
+var hostPath = func(p string) (string, error) { return p, nil }
 
 // windowsClient: binds may start with a drive letter (C:\x:/app).
 var windowsClient bool
@@ -20,36 +20,47 @@ func SetHostPaths(mode string) (restore func()) {
 	oldPath, oldWin := hostPath, windowsClient
 	switch mode {
 	case "":
-		hostPath, windowsClient = func(p string) string { return p }, false
-	case "wsl":
-		hostPath, windowsClient = wslHostPath, true
+		hostPath, windowsClient = func(p string) (string, error) { return p, nil }, false
 	default:
-		panic(fmt.Sprintf("unknown host path mode %q", mode))
+		distro, ok := strings.CutPrefix(mode, "wsl")
+		if !ok || (distro != "" && distro[0] != ':') {
+			panic(fmt.Sprintf("unknown host path mode %q", mode))
+		}
+		distro = strings.TrimPrefix(distro, ":")
+		hostPath = func(p string) (string, error) { return wslHostPath(p, distro) }
+		windowsClient = true
 	}
 	return func() { hostPath, windowsClient = oldPath, oldWin }
 }
 
-// ValidHostPaths reports whether mode is one SetHostPaths takes.
-func ValidHostPaths(mode string) bool { return mode == "" || mode == "wsl" }
+// ValidHostPaths reports whether mode is one SetHostPaths takes: "",
+// "wsl" or "wsl:DISTRO" (the engine's own distro, for \\wsl.localhost
+// paths).
+func ValidHostPaths(mode string) bool {
+	return mode == "" || mode == "wsl" || strings.HasPrefix(mode, "wsl:")
+}
 
-// wslHostPath maps C:\x and C:/x to /mnt/c/x, and paths in a WSL distro
-// as Windows names them (\\wsl.localhost\DISTRO\x, \\wsl$\DISTRO\x) to /x.
-// Anything else is left as it is.
-func wslHostPath(p string) string {
+// wslHostPath maps C:\x and C:/x to /mnt/c/x, and paths in the engine's
+// own distro as Windows names them (\\wsl.localhost\DISTRO\x,
+// \\wsl$\DISTRO\x, with either slash) to /x. Anything else is left as it
+// is. Another distro's files are not reachable from this one: an error,
+// rather than an empty directory mounted in their place.
+func wslHostPath(p, distro string) (string, error) {
 	if isDrivePath(p) {
-		return "/mnt/" + strings.ToLower(p[:1]) + "/" + strings.ReplaceAll(p[3:], `\`, "/")
+		return "/mnt/" + strings.ToLower(p[:1]) + "/" + strings.ReplaceAll(p[3:], `\`, "/"), nil
 	}
-	for _, prefix := range []string{`\\wsl.localhost\`, `\\wsl$\`} {
-		if len(p) > len(prefix) && strings.EqualFold(p[:len(prefix)], prefix) {
-			rest := p[len(prefix):]
-			i := strings.IndexByte(rest, '\\')
-			if i < 0 {
-				return "/"
-			}
-			return strings.ReplaceAll(rest[i:], `\`, "/")
+	s := strings.ReplaceAll(p, `\`, "/")
+	for _, prefix := range []string{"//wsl.localhost/", "//wsl$/"} {
+		if len(s) <= len(prefix) || !strings.EqualFold(s[:len(prefix)], prefix) {
+			continue
 		}
+		name, rest, _ := strings.Cut(s[len(prefix):], "/")
+		if distro == "" || !strings.EqualFold(name, distro) {
+			return "", fmt.Errorf("%s is in WSL distro %s: only this machine's files (and Windows drives) can be mounted", p, name)
+		}
+		return "/" + rest, nil
 	}
-	return p
+	return p, nil
 }
 
 // isDrivePath: C:\... or C:/...

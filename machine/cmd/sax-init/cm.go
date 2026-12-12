@@ -148,7 +148,8 @@ func startCM() error {
 		"--namespace", cmNamespace, "--root", "/var/lib/sax/engine", "--buildkit", "unix://" + buildkitSock}
 	if wslMode {
 		// the clients are on Windows; the bridge is the machine's own
-		engineArgs = append(engineArgs, "--host-paths", "wsl", "--bridge", wslBridge)
+		// (\\wsl.localhost\DISTRO\... paths name this distro by WSL_DISTRO_NAME)
+		engineArgs = append(engineArgs, "--host-paths", "wsl:"+os.Getenv("WSL_DISTRO_NAME"), "--bridge", wslBridge)
 	}
 	daemons = append(daemons, daemon{
 		name: "sax-engine",
