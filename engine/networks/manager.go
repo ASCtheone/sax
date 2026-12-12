@@ -37,6 +37,8 @@ type Options struct {
 	DNSPort        string
 	EgressPort     string                           // sandbox networks' egress proxy
 	Logf           func(format string, args ...any) // egress proxy decisions
+	Firewall       Firewall                         // walls sandbox networks off; nil: iptables
+	HostAddrs      func() []netip.Prefix            // the host's own addresses; nil: its interfaces
 	DefaultBridge  string                           // interface name of the default bridge
 	Now            func() time.Time
 	DeleteLink     func(name string) error
@@ -77,6 +79,12 @@ func New(o Options) (*Manager, error) {
 	if o.DNSPort == "" {
 		o.DNSPort = "53"
 	}
+	if o.Firewall == nil {
+		o.Firewall = IPTables{}
+	}
+	if o.HostAddrs == nil {
+		o.HostAddrs = hostAddrs
+	}
 	if o.EgressPort == "" {
 		o.EgressPort = egress.DefaultPort
 	}
@@ -95,7 +103,7 @@ func New(o Options) (*Manager, error) {
 	}
 	d := newDNSServer(Upstreams(o.HostResolvConf), o.DNSPort)
 	d.search = searchDomains(o.HostResolvConf)
-	m := &Manager{o: o, store: st, dns: d, egr: newEgressServers(o.EgressPort, o.Logf),
+	m := &Manager{o: o, store: st, dns: d, egr: newEgressServers(o.EgressPort, o.DNSPort, o.Firewall, o.HostAddrs, o.Logf),
 		locks: map[string]*sync.RWMutex{}, members: map[string]int{}}
 	if err := m.predefined(); err != nil {
 		return nil, err
@@ -187,6 +195,9 @@ func (m *Manager) create(req network.CreateRequest) (Network, error) {
 		ID: newID(), Name: req.Name, Driver: DriverBridge, Created: m.o.Now().UTC(),
 		Subnet: subnet, Gateway: gw, IPRange: rng, UserSubnet: user, Internal: req.Internal,
 		Attachable: req.Attachable, Labels: copyMap(req.Labels), Options: copyMap(req.Options),
+	}
+	if _, ok := n.Options[OptEgressAllow]; ok { // where clients find the proxy
+		n.Options[OptEgressPort] = m.o.EgressPort
 	}
 	n.Bridge = n.Options["com.docker.network.bridge.name"]
 	if n.Bridge == "" {
@@ -280,7 +291,9 @@ func (m *Manager) Remove(n Network) error {
 		return errs.Forbidden(fmt.Sprintf("error while removing network: network %s id %s has active endpoints", n.Name, n.ID))
 	}
 	m.dns.stop(n.ID)
-	m.egr.stop(n.ID)
+	if err := m.egr.release(n); err != nil && m.o.Logf != nil {
+		m.o.Logf("remove network %s: %v", n.Name, err)
+	}
 	if err := m.o.DeleteLink(n.Bridge); err != nil {
 		return fmt.Errorf("remove network %s: %w", n.Name, err)
 	}
