@@ -4,7 +4,7 @@
 # paths in bind mounts, ports on Windows' localhost, builds, compose,
 # sax cmm and a machine restart.
 #   powershell -ExecutionPolicy Bypass -File engine\compat\windows-suite.ps1
-# Needs sax.exe and docker.exe on PATH with the compose plugin, and network
+# Needs sax.exe and docker.exe on PATH with the compose and buildx plugins, and network
 # access to Docker Hub. It starts the default machine if it isn't running.
 $ErrorActionPreference = 'Continue'
 $failures = 0
@@ -44,12 +44,12 @@ sax cm machine start | Out-Host
 Cleanup
 New-Item -ItemType Directory -Force $work, "$work\build", "$work\compose\data" | Out-Null
 
-Check 'sax cm context use: docker talks to the machine' {
-	sax cm context use | Out-Null
+Check 'sax cm context: docker talks to the machine' {
+	sax cm context | Out-Null
 	(D context show) -like 'sax*' -and (D version --format '{{.Server.Platform.Name}}') -like '*sax engine*'
 }
 Check 'the endpoint is a named pipe' {
-	(D context inspect --format '{{.Endpoints.docker.Host}}') -like 'npipe://*'
+	(D context inspect --format '{{.Endpoints.docker.Host}}') -eq 'npipe:////./pipe/sax-default-docker'
 }
 Check 'run prints' { (D run --rm alpine:3.22 echo hi) -eq 'hi' }
 Check 'exit codes come back' {
@@ -137,6 +137,7 @@ Check 'images survive a machine restart' {
 }
 
 Cleanup
+sax cm context default | Out-Null
 if ($failures -gt 0) {
 	Write-Host "$failures check(s) FAILED"
 	exit 1
