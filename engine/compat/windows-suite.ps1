@@ -4,7 +4,7 @@
 # paths in bind mounts, ports on Windows' localhost, builds, compose,
 # sax cmm and a machine restart.
 #   powershell -ExecutionPolicy Bypass -File engine\compat\windows-suite.ps1
-# Needs sax.exe and docker.exe on PATH with the compose and buildx plugins, and network
+# Needs sax.exe, sax-build.exe and docker.exe on PATH with the compose and buildx plugins, and network
 # access to Docker Hub. It starts the default machine if it isn't running.
 $ErrorActionPreference = 'Continue'
 $failures = 0
@@ -43,6 +43,10 @@ function Cleanup {
 sax cm machine start | Out-Host
 Cleanup
 New-Item -ItemType Directory -Force $work, "$work\build", "$work\compose\data" | Out-Null
+# (Windows PowerShell 5.1's Set-Content takes its path and value by name here)
+sax cm context | Out-Null
+& docker pull -q alpine:3.22 | Out-Null
+& docker pull -q nginx:alpine | Out-Null
 
 Check 'sax cm context: docker talks to the machine' {
 	sax cm context | Out-Null
@@ -61,7 +65,7 @@ Check 'stdin reaches the container and ends' {
 	"$out".Trim() -eq 'hello'
 }
 Check '-v C:\...: Windows files read and written in the container' {
-	Set-Content -NoNewline "$work\in.txt" 'from windows'
+	Set-Content -NoNewline -Path "$work\in.txt" -Value 'from windows'
 	$out = D run --rm -v "${work}:/w" alpine:3.22 sh -c 'cat /w/in.txt; echo -n from linux > /w/out.txt'
 	$out -eq 'from windows' -and (Get-Content -Raw "$work\out.txt") -eq 'from linux'
 }
@@ -91,7 +95,7 @@ Check 'volumes keep data between containers' {
 	D run --rm -v sax-suite-vol:/v alpine:3.22 sh -c 'echo -n kept > /v/f' | Out-Null
 	(D run --rm -v sax-suite-vol:/v alpine:3.22 cat /v/f) -eq 'kept'
 }
-Set-Content "$work\build\Dockerfile" "FROM alpine:3.22`nCOPY in.txt /in.txt`nRUN test -s /in.txt`nCMD [`"cat`", `"/in.txt`"]"
+Set-Content -Path "$work\build\Dockerfile" -Value "FROM alpine:3.22`nCOPY in.txt /in.txt`nRUN test -s /in.txt`nCMD [`"cat`", `"/in.txt`"]"
 Copy-Item "$work\in.txt" "$work\build\in.txt"
 Check 'docker build from a Windows directory' {
 	D build -q -t sax-suite/img "$work\build" | Out-Null
@@ -101,7 +105,7 @@ Check 'sax cm build (BuildKit over its pipe)' {
 	sax cm build -t sax-suite/img2 "$work\build" 2>&1 | Out-Host
 	$LASTEXITCODE -eq 0 -and (D run --rm sax-suite/img2) -eq 'from windows'
 }
-Set-Content "$work\compose\compose.yaml" "services:`n  app:`n    image: alpine:3.22`n    command: sh -c 'echo -n up > /data/state; sleep 300'`n    volumes:`n      - ./data:/data"
+Set-Content -Path "$work\compose\compose.yaml" -Value "services:`n  app:`n    image: alpine:3.22`n    command: sh -c 'echo -n up > /data/state; sleep 300'`n    volumes:`n      - ./data:/data"
 Check 'docker compose: relative bind mounts from a Windows project' {
 	Push-Location "$work\compose"
 	try {
