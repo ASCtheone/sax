@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	v1 "github.com/containerd/cgroups/v3/cgroup1/stats"
 	v2 "github.com/containerd/cgroups/v3/cgroup2/stats"
 	"github.com/containerd/typeurl/v2"
 	"github.com/moby/moby/api/types/container"
@@ -34,11 +35,13 @@ func decodeMetrics(data typeurl.Any) (container.StatsResponse, error) {
 	if err != nil {
 		return container.StatsResponse{}, fmt.Errorf("decode metrics: %w", err)
 	}
-	m, ok := v.(*v2.Metrics)
-	if !ok {
-		return container.StatsResponse{}, fmt.Errorf("unexpected metrics type %T", v)
+	switch m := v.(type) {
+	case *v2.Metrics:
+		return statsFromV2(m), nil
+	case *v1.Metrics: // Kata Containers' shim
+		return statsFromV1(m), nil
 	}
-	return statsFromV2(m), nil
+	return container.StatsResponse{}, fmt.Errorf("unexpected metrics type %T", v)
 }
 
 // statsFromV2 is dockerd's statsV2: CPU in nanoseconds, memory.stat
@@ -141,6 +144,11 @@ func oomKills(data typeurl.Any) bool {
 	if err != nil {
 		return false
 	}
-	m, ok := v.(*v2.Metrics)
-	return ok && m.MemoryEvents != nil && m.MemoryEvents.OomKill > 0
+	switch m := v.(type) {
+	case *v2.Metrics:
+		return m.MemoryEvents != nil && m.MemoryEvents.OomKill > 0
+	case *v1.Metrics:
+		return m.MemoryOomControl != nil && m.MemoryOomControl.OomKill > 0
+	}
+	return false
 }

@@ -17,9 +17,10 @@ import (
 type Config struct {
 	Version   string // sax engine version
 	GitCommit string
-	ID        string   // stable engine ID
-	RootDir   string   // engine state directory
-	BuildKit  BuildKit // the builder behind /grpc and /session; nil: none
+	ID        string            // stable engine ID
+	RootDir   string            // engine state directory
+	BuildKit  BuildKit          // the builder behind /grpc and /session; nil: none
+	Runtimes  map[string]string // name: containerd shim type; nil: runc
 }
 
 // SystemInfo is what the backend reports for /version and /info.

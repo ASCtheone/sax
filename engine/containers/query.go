@@ -133,6 +133,9 @@ func (m *Manager) InspectContainer(_ context.Context, ref string) (container.Ins
 		return container.InspectResponse{}, err
 	}
 	cfg, hc := r.Config, r.HostConfig
+	if hc.Runtime == "" { // made before runtimes were recorded
+		hc.Runtime = DefaultRuntime
+	}
 	st := r.State
 	return container.InspectResponse{
 		ID: r.ID, Created: r.Created.Format(time.RFC3339Nano), Path: r.Path, Args: nonNilSlice(r.Args),

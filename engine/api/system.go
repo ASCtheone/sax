@@ -87,6 +87,7 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		Name:              f.Hostname,
 		ServerVersion:     s.cfg.Version,
 		DefaultRuntime:    "runc",
+		Runtimes:          runtimesInfo(s.cfg.Runtimes),
 		ContainerdCommit:  system.Commit{ID: si.ContainerdRevision},
 		SecurityOptions:   securityOptions(si),
 		Swarm:             swarm.Info{LocalNodeState: swarm.LocalNodeStateInactive},
@@ -105,4 +106,13 @@ func securityOptions(si SystemInfo) []string {
 		return si.SecurityOptions
 	}
 	return []string{"name=cgroupns"}
+}
+
+// runtimesInfo is /info's Runtimes: runc, and those the engine was given.
+func runtimesInfo(rt map[string]string) map[string]system.RuntimeWithStatus {
+	out := map[string]system.RuntimeWithStatus{"runc": {Runtime: system.Runtime{Type: "io.containerd.runc.v2"}}}
+	for name, shim := range rt {
+		out[name] = system.RuntimeWithStatus{Runtime: system.Runtime{Type: shim}}
+	}
+	return out
 }

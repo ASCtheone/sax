@@ -47,6 +47,9 @@ func (m *Manager) ContainerTop(ctx context.Context, ref, psArgs string) (contain
 	if task == nil {
 		return container.TopResponse{}, errs.Conflict(fmt.Sprintf("container %s is not running", r.ID))
 	}
+	if m.runtimes.IsVM(r.HostConfig.Runtime) { // the machine sees only the VM
+		return container.TopResponse{}, errs.Conflict("top is not supported for a container in its own VM (isolation vm): use docker exec ps")
+	}
 	pids, err := task.Pids(ctx)
 	if err != nil {
 		return container.TopResponse{}, fmt.Errorf("list processes: %w", err)

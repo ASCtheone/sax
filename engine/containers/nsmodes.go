@@ -41,6 +41,9 @@ func (m *Manager) joinPID(ctx context.Context, r Record) (alive func() bool, rel
 	if err != nil {
 		return nil, nil, err
 	}
+	if m.runtimes.IsVM(target.HostConfig.Runtime) { // its pid is the VM's, on the machine
+		return nil, nil, errs.Invalid(vmJoinError("PID namespace", target.ID))
+	}
 	task := m.liveTask(target.ID)
 	if task == nil {
 		return nil, nil, errs.Conflict("cannot join PID of a non running container: " + target.ID)
@@ -54,4 +57,52 @@ func (m *Manager) joinPID(ctx context.Context, r Record) (alive func() bool, rel
 		return nil, nil, fmt.Errorf("join PID namespace: %w", err)
 	}
 	return alive, release, nil
+}
+
+// checkJoins refuses joining a namespace of a container in its own VM:
+// what the machine sees of it is the VM's process and network namespace,
+// not the container's.
+func (m *Manager) checkJoins(hc container.HostConfig) error {
+	for _, j := range []struct{ what, ref string }{
+		{"PID namespace", pidTarget(hc)},
+		{"network namespace", netTarget(hc)},
+		{"IPC namespace", ipcTarget(hc)},
+	} {
+		if j.ref == "" {
+			continue
+		}
+		t, err := m.store.Get(j.ref)
+		if err != nil {
+			continue // checked where the mode is
+		}
+		if m.runtimes.IsVM(t.HostConfig.Runtime) {
+			return errs.Invalid(vmJoinError(j.what, t.ID))
+		}
+	}
+	return nil
+}
+
+func vmJoinError(what, id string) string {
+	return fmt.Sprintf("can't join the %s of container %.12s: it runs in its own VM (isolation vm)", what, id)
+}
+
+func pidTarget(hc container.HostConfig) string {
+	if hc.PidMode.IsContainer() {
+		return hc.PidMode.Container()
+	}
+	return ""
+}
+
+func netTarget(hc container.HostConfig) string {
+	if hc.NetworkMode.IsContainer() {
+		return hc.NetworkMode.ConnectedContainer()
+	}
+	return ""
+}
+
+func ipcTarget(hc container.HostConfig) string {
+	if hc.IpcMode.IsContainer() {
+		return hc.IpcMode.Container()
+	}
+	return ""
 }

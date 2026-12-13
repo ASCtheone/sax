@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"os/user"
 	"path/filepath"
@@ -46,6 +47,48 @@ type options struct {
 	buildkit                            string // buildkitd address; "" for no builder
 	group                               string // the socket's group; "" keeps root's
 	hostPaths                           string // "wsl": clients send Windows paths
+	addRuntimes                         runtimeFlags
+	vmRuntime                           string // --isolation vm's runtime; "": kata when installed
+}
+
+// runtimeFlags is --add-runtime NAME=SHIM, repeatable.
+type runtimeFlags []string
+
+func (r *runtimeFlags) String() string     { return strings.Join(*r, ",") }
+func (r *runtimeFlags) Set(v string) error { *r = append(*r, v); return nil }
+
+// kataShim is Kata Containers' containerd shim: each container in its own
+// VM. Found on PATH, it is the kata runtime and --isolation vm's.
+const kataShim = "containerd-shim-kata-v2"
+
+// runtimes builds the engine's runtime table from the flags.
+func runtimes(o options, lookPath func(string) (string, error)) (containers.Runtimes, error) {
+	rt := containers.DefaultRuntimes()
+	if _, err := lookPath(kataShim); err == nil {
+		if err := rt.Add("kata", "io.containerd.kata.v2"); err != nil {
+			return rt, err
+		}
+	}
+	for _, a := range o.addRuntimes {
+		name, shim, ok := strings.Cut(a, "=")
+		if !ok {
+			return rt, fmt.Errorf("--add-runtime %q: want NAME=SHIM (io.containerd.kata.v2)", a)
+		}
+		if err := rt.Add(name, shim); err != nil {
+			return rt, fmt.Errorf("--add-runtime: %w", err)
+		}
+	}
+	vm := o.vmRuntime
+	if vm == "" {
+		if !rt.IsVM("kata") {
+			return rt, nil
+		}
+		vm = "kata"
+	}
+	if err := rt.SetVM(vm); err != nil {
+		return rt, fmt.Errorf("--vm-runtime: %w", err)
+	}
+	return rt, nil
 }
 
 func main() {
@@ -61,6 +104,8 @@ func main() {
 	flag.StringVar(&o.group, "group", "", "group that may use the socket, as dockerd's docker group (sax); empty: the owner's")
 	flag.StringVar(&o.buildkit, "buildkit", "", "buildkitd address (unix:///run/buildkit/buildkitd.sock) behind docker build; empty: none")
 	flag.StringVar(&o.hostPaths, "host-paths", "", "how clients name bind mount sources: \"\" (paths here) or wsl (Windows paths, C:\\x is /mnt/c/x)")
+	flag.Var(&o.addRuntimes, "add-runtime", "an OCI runtime for --runtime, NAME=SHIM (kata=io.containerd.kata.v2); repeatable")
+	flag.StringVar(&o.vmRuntime, "vm-runtime", "", "the runtime --isolation vm uses; empty: kata when "+kataShim+" is installed")
 	flag.Parse()
 	if !containers.ValidHostPaths(o.hostPaths) {
 		log.Fatalf("sax-engine: --host-paths %q: want \"\" or wsl", o.hostPaths)
@@ -109,13 +154,20 @@ func run(o options) error {
 	if err != nil {
 		return err
 	}
-	mgr := containers.NewManager(context.Background(), containers.Deps{Store: store, Runtime: b.Runtime(), Networks: nets, Ports: proxy, Volumes: vols, Events: bus, Cgroups: cgroupsOf()})
+	rts, err := runtimes(o, exec.LookPath)
+	if err != nil {
+		return err
+	}
+	if rts.VM() != "" {
+		log.Printf("isolation vm: runtime %s", rts.VM())
+	}
+	mgr := containers.NewManager(context.Background(), containers.Deps{Store: store, Runtime: b.Runtime(), Networks: nets, Ports: proxy, Volumes: vols, Events: bus, Cgroups: cgroupsOf(), Runtimes: &rts})
 	ln, err := listenUnix(o.listen, o.group)
 	if err != nil {
 		return err
 	}
 	images := newImageBackend(b, bus)
-	cfg := api.Config{Version: version, GitCommit: commit, ID: id, RootDir: o.root}
+	cfg := api.Config{Version: version, GitCommit: commit, ID: id, RootDir: o.root, Runtimes: rts.List()}
 	if o.buildkit != "" {
 		bk, err := buildkit.New(o.buildkit)
 		if err != nil {

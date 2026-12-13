@@ -50,7 +50,7 @@ func TestDecodeMetrics(t *testing.T) {
 	}
 	other, _ := typeurl.MarshalAny(&v2.PidsStat{Current: 1})
 	if _, err := decodeMetrics(other); err == nil {
-		t.Fatal("cgroup v1 or other metrics accepted")
+		t.Fatal("other metrics accepted")
 	}
 }
 

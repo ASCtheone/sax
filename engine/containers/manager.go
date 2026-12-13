@@ -43,6 +43,7 @@ type Manager struct {
 	now      func() time.Time
 	pinPID   func(pid int) (alive func() bool, release func(), err error) // pins a --pid container: target
 	cgroups  Cgroups
+	runtimes Runtimes // --runtime and --isolation vm
 
 	mu    sync.Mutex // guards tasks, notes, ops, hubs and execs
 	tasks map[string]*running
@@ -84,12 +85,17 @@ type Deps struct {
 	Volumes  *volumes.Store
 	Events   *evbus.Bus // nil: no events
 	Cgroups  *Cgroups   // nil: every controller, all CPUs (tests)
+	Runtimes *Runtimes  // nil: runc alone
 }
 
 // NewManager adopts what outlived the engine and serves containers.
 func NewManager(ctx context.Context, d Deps) *Manager {
 	store, rt, nets := d.Store, d.Runtime, d.Networks
-	m := &Manager{store: store, rt: rt, nets: nets, ports: d.Ports, vols: d.Volumes, events: d.Events, now: time.Now, pinPID: pinProcess, cgroups: cgroupsOr(d.Cgroups),
+	runtimes := DefaultRuntimes()
+	if d.Runtimes != nil {
+		runtimes = *d.Runtimes
+	}
+	m := &Manager{runtimes: runtimes, store: store, rt: rt, nets: nets, ports: d.Ports, vols: d.Volumes, events: d.Events, now: time.Now, pinPID: pinProcess, cgroups: cgroupsOr(d.Cgroups),
 		tasks: map[string]*running{}, notes: map[string]*notifier{}, ops: map[string]*sync.Mutex{},
 		hubs: map[string]*hub{}, execs: map[string]*execRec{}, netMu: map[string]*sync.Mutex{},
 		restarts: map[string]*pendingRestart{}, backoff: map[string]time.Duration{}}
@@ -222,6 +228,15 @@ func (m *Manager) CreateContainer(ctx context.Context, o api.CreateOptions) (con
 	if err != nil {
 		return container.CreateResponse{}, err
 	}
+	// after netConfig: --network <host network's ID> is "host" by now
+	rtName, _, err := m.runtimes.Resolve(hc)
+	if err != nil {
+		return container.CreateResponse{}, err
+	}
+	hc.Runtime = rtName // inspect shows it, as dockerd's
+	if err := m.checkJoins(hc); err != nil {
+		return container.CreateResponse{}, err
+	}
 	img, err := m.rt.ResolveImage(ctx, cfg.Image, o.Platform)
 	if err != nil {
 		return container.CreateResponse{}, err
@@ -249,7 +264,12 @@ func (m *Manager) CreateContainer(ctx context.Context, o api.CreateOptions) (con
 		m.unstore(r.ID, undoVolumes)
 		return container.CreateResponse{}, err
 	}
-	if err := m.rt.Create(ctx, m.createSpec(r)); err != nil {
+	spec, err := m.createSpec(r)
+	if err != nil {
+		m.unstore(r.ID, undoVolumes)
+		return container.CreateResponse{}, err
+	}
+	if err := m.rt.Create(ctx, spec); err != nil {
 		m.unstore(r.ID, undoVolumes)
 		return container.CreateResponse{}, fmt.Errorf("create container: %w", err)
 	}
@@ -297,7 +317,7 @@ func (m *Manager) nameTaken(n string) bool {
 	return err == nil
 }
 
-func (m *Manager) createSpec(r Record) CreateSpec {
+func (m *Manager) createSpec(r Record) (CreateSpec, error) {
 	s := CreateSpec{
 		ID: r.ID, ImageName: r.ImageName, Platform: r.Platform, Path: r.Path, Args: r.Args, Env: r.Config.Env,
 		WorkingDir: r.Config.WorkingDir, User: r.Config.User, Hostname: r.Config.Hostname, Domainname: r.Config.Domainname,
@@ -311,7 +331,15 @@ func (m *Manager) createSpec(r Record) CreateSpec {
 	s.Resources, _ = linuxResources(r.HostConfig.Resources) // checked at create
 	s.Security, _ = ParseSecurityOpt(r.HostConfig.SecurityOpt)
 	s.Security.SetPaths(r.HostConfig.MaskedPaths, r.HostConfig.ReadonlyPaths)
-	return s
+	shim, err := m.runtimes.Shim(r.HostConfig.Runtime)
+	if err != nil {
+		return CreateSpec{}, err
+	}
+	s.Runtime = shim
+	if m.runtimes.IsVM(r.HostConfig.Runtime) && s.HostNetwork { // never a VM in the machine's network
+		return CreateSpec{}, errs.Invalid("a container in its own VM (isolation vm) can't use the host network")
+	}
+	return s, nil
 }
 
 // StartContainer implements api.ContainerBackend.

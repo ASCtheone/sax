@@ -51,12 +51,15 @@ func (m *Manager) ContainerStats(ctx context.Context, ref string, o api.StatsOpt
 	}
 	tick := time.NewTicker(statsInterval)
 	defer tick.Stop()
-	for primed := o.Stream; ; {
+	for primed, failed := o.Stream, 0; ; {
 		// like dockerd's collector, a failed sample sends nothing and
 		// keeps the previous figures for the next delta
 		if s, err := next(r); err != nil {
 			if ctx.Err() == nil {
 				log.Printf("container %s: stats: %v", r.ID[:12], err)
+			}
+			if failed++; !o.Stream && failed >= statsAttempts { // --no-stream must end
+				return err
 			}
 		} else {
 			if primed {
@@ -77,6 +80,10 @@ func (m *Manager) ContainerStats(ctx context.Context, ref string, o api.StatsOpt
 	}
 }
 
+// statsAttempts is how many failed samples a --no-stream request takes
+// before it gives up.
+const statsAttempts = 3
+
 // sample reads the container's figures now. A container that is not
 // running has only its ID and name; one that is running but whose
 // figures cannot be read is an error.
@@ -88,7 +95,10 @@ func (m *Manager) sample(ctx context.Context, r Record) (container.StatsResponse
 	}
 	s, err := task.Metrics(ctx)
 	if err == nil {
-		err = addHostStats(&s, task.Pid(), r.HostConfig.NetworkMode.IsHost())
+		// a VM's pid is its VMM on the machine: its network figures come
+		// with the shim's metrics, from inside the VM
+		skipNet := r.HostConfig.NetworkMode.IsHost() || m.runtimes.IsVM(r.HostConfig.Runtime)
+		err = addHostStats(&s, task.Pid(), skipNet)
 	}
 	if err != nil {
 		if !m.isRunning(r.ID) { // it exited meanwhile
@@ -103,7 +113,7 @@ func (m *Manager) sample(ctx context.Context, r Record) (container.StatsResponse
 // addHostStats completes the cgroup figures with what the machine knows:
 // its CPU time and count, its memory as the limit of an unlimited
 // container, and the interfaces of the container's network namespace.
-func addHostStats(s *container.StatsResponse, pid int, hostNet bool) error {
+func addHostStats(s *container.StatsResponse, pid int, skipNet bool) error {
 	data, err := readProc("stat")
 	if err != nil {
 		return err
@@ -121,7 +131,7 @@ func addHostStats(s *container.StatsResponse, pid int, hostNet bool) error {
 	if s.MemoryStats.Limit > total {
 		s.MemoryStats.Limit = total
 	}
-	if hostNet { // dockerd reports no networks for host networking
+	if skipNet { // host networking: dockerd reports none; a VM: the shim's
 		return nil
 	}
 	if data, err = readProc(strconv.Itoa(pid) + "/net/dev"); err != nil {

@@ -521,6 +521,14 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - binfmt entries are global to the WSL VM.
   - No arm64 Windows distro yet.
 
+**7.1 part 1 (2026-12-13): `--isolation vm` through Kata Containers.**
+- **The engine has a runtime table**, as dockerd's `--add-runtime`: `runc`, `kata` when `containerd-shim-kata-v2` is on the engine's PATH, and `--add-runtime NAME=SHIM`. `docker run --runtime NAME` picks one, `--isolation vm` the VM runtime (`--vm-runtime`, else `kata`). Inspect shows the runtime; `/info` lists them.
+- **Every Kata runtime (`io.containerd.kata*`) is a VM runtime** and refuses what a VM can't share: `--network host` (also by the host network's ID), `--network`/`--ipc`/`--pid` `container:`, `--pid host`, `--ipc host`, `--privileged`. Nothing joins a VM container's namespaces either: the machine sees only its VMM.
+- **Fails closed:** the shim comes from the container's stored runtime name; a name the engine no longer has is an error, never runc.
+- **What differs in a VM:** `docker top` is refused (use `docker exec ps`); network connect/disconnect needs the container stopped; `docker stats` reads the cgroup v1 figures Kata reports from inside the VM.
+- **Checked:** `engine/compat/vm-suite.sh` on a KVM runner with Kata 4.4.0: the guest kernel differs from the host's, exec, stdin, exit codes, bind mounts both ways, a published port, outbound network, logs, `--memory`, the refusals and their messages, stop/start/restart, VM-to-VM DNS, and a start-to-exit time.
+- **Next:** Kata in the Linux packages (or `sax cm vm-runtime install`), the Mac machine (nested virtualization on M3 and later, or a VZ VM per container), WSL, and the 300 ms boot target.
+
 **7.2 plan (2026-12-12): agent sandboxes, in three PRs.**
 - **Where the proxy runs: in the engine, per network.** Like the embedded DNS, the engine serves a proxy on the gateway of each network created with `-o sax.egress.allow=...`. That's the host side of the container on every platform (the Mac's VM, a Linux host, rootlesskit's namespace) with no sidecar image to ship, and any Docker client (compose, `docker run`) gets the same sandbox. Only `--internal` networks may carry it, so the proxy is the only way out.
 - **Part 1 (this PR): egress policy and `sax cm sandbox`.**
