@@ -160,7 +160,7 @@ func Run(ctx context.Context, addr string, o Options, out io.Writer) (Result, er
 	if err != nil {
 		return Result{}, err
 	}
-	c, err := client.New(ctx, addr)
+	c, err := client.New(ctx, addr, dialOpts(addr)...)
 	if err != nil {
 		return Result{}, fmt.Errorf("connect to buildkit at %s: %w", addr, err)
 	}

@@ -107,7 +107,7 @@ func buildkitAddr(m *machine.Manager, name string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("machine %s has no BuildKit socket (was it started with containers enabled?)", name)
 	}
-	return "unix://" + sock, nil
+	return machine.Endpoint(sock), nil
 }
 
 // splitBuildMachine takes --machine NAME (or --machine=NAME) out of args;

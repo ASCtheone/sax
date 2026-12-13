@@ -45,6 +45,7 @@ type options struct {
 	cniBin, bridge, runDir, egressPort  string
 	buildkit                            string // buildkitd address; "" for no builder
 	group                               string // the socket's group; "" keeps root's
+	hostPaths                           string // "wsl": clients send Windows paths
 }
 
 func main() {
@@ -59,7 +60,12 @@ func main() {
 	flag.StringVar(&o.egressPort, "egress-port", "3128", "port of sandbox networks' egress proxy on their gateway")
 	flag.StringVar(&o.group, "group", "", "group that may use the socket, as dockerd's docker group (sax); empty: the owner's")
 	flag.StringVar(&o.buildkit, "buildkit", "", "buildkitd address (unix:///run/buildkit/buildkitd.sock) behind docker build; empty: none")
+	flag.StringVar(&o.hostPaths, "host-paths", "", "how clients name bind mount sources: \"\" (paths here) or wsl (Windows paths, C:\\x is /mnt/c/x)")
 	flag.Parse()
+	if !containers.ValidHostPaths(o.hostPaths) {
+		log.Fatalf("sax-engine: --host-paths %q: want \"\" or wsl", o.hostPaths)
+	}
+	containers.SetHostPaths(o.hostPaths)
 	if err := run(o); err != nil {
 		log.Fatalf("sax-engine: %v", err)
 	}

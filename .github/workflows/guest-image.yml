@@ -2,10 +2,11 @@ name: Guest image
 
 # Builds the container-machine guest root filesystem (machine/image/Dockerfile).
 # Pull requests that touch it get a build check. A guest-v* tag publishes
-# rootfs.erofs + rootfs.erofs.sha256 as a GitHub release.
+# rootfs.erofs + rootfs.erofs.sha256 (the Mac's VM) and sax-wsl-amd64.tar.gz
+# (the WSL 2 distro for Windows) as a GitHub release.
 on:
   pull_request:
-    paths: ["machine/image/**", ".github/workflows/guest-image.yml"]
+    paths: ["machine/image/**", "machine/build-wsl.sh", "machine/cmd/sax-init/**", ".github/workflows/guest-image.yml"]
   push:
     tags: ["guest-v*"]
   workflow_dispatch:
@@ -31,9 +32,36 @@ jobs:
           name: guest-image
           path: out/image/
 
+  wsl:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # git describe for the engine's version
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: |
+            machine/go.sum
+            engine/go.sum
+      - uses: docker/setup-buildx-action@v3
+      - name: Build sax-wsl-amd64.tar.gz
+        run: machine/build-wsl.sh amd64 out/wsl
+      - name: Check the distro
+        working-directory: out/wsl
+        run: |
+          sha256sum -c sax-wsl-amd64.tar.gz.sha256
+          tar -tzf sax-wsl-amd64.tar.gz | grep -q 'usr/local/bin/sax-init$'
+          tar -tzf sax-wsl-amd64.tar.gz | grep -q 'usr/local/bin/qemu-aarch64'
+          tar -tzf sax-wsl-amd64.tar.gz | grep -q 'etc/wsl.conf'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wsl-distro
+          path: out/wsl/
+
   release:
     if: startsWith(github.ref, 'refs/tags/guest-v')
-    needs: build
+    needs: [build, wsl]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -42,11 +70,16 @@ jobs:
         with:
           name: guest-image
           path: out/image
+      - uses: actions/download-artifact@v4
+        with:
+          name: wsl-distro
+          path: out/wsl
       - name: Publish release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --title "Guest image $GITHUB_REF_NAME" \
-            --notes "Container-machine guest root filesystem (arm64, erofs lz4hc). Verify with: sha256sum -c rootfs.erofs.sha256" \
-            out/image/rootfs.erofs out/image/rootfs.erofs.sha256
+            --notes "Container-machine guest root filesystem (arm64, erofs lz4hc) and the WSL 2 distro for Windows (amd64). Verify with: sha256sum -c *.sha256" \
+            out/image/rootfs.erofs out/image/rootfs.erofs.sha256 \
+            out/wsl/sax-wsl-amd64.tar.gz out/wsl/sax-wsl-amd64.tar.gz.sha256
