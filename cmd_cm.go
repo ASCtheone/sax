@@ -18,6 +18,7 @@ import (
 const cmUsage = `usage: sax cm build [--machine name] [docker build flags] PATH
                                              build a Dockerfile on the machine's BuildKit
        sax cm context [name|ls|rm|default]  point the docker CLI at a machine
+       sax cm sandbox run|ls|rm ...         agent sandboxes: egress allow-list, workspace at the same path
        sax cm machine <command> [name]      container machines (Linux VMs for containers)
        sax cm machine start [name] [--cpus N] [--mem MiB] [--disk GiB] [--no-home]
        sax cm machine stop [name]
@@ -37,6 +38,9 @@ path unless --no-home.`
 func doCM(args []string) {
 	if len(args) > 0 && args[0] == "build" {
 		os.Exit(cmBuild(args[1:]))
+	}
+	if len(args) > 0 && args[0] == "sandbox" {
+		os.Exit(doCMSandbox(args[1:], os.Stdout, os.Stderr))
 	}
 	if len(args) > 0 && args[0] == "context" {
 		os.Exit(doCMContext(args[1:], os.Stdout))

@@ -85,6 +85,32 @@ docker network inspect ci-app --format '{{len .Containers}}' | grep -qx 1
 docker rm -f ci-web ci-other
 docker network rm ci-app
 ! docker network rm bridge || { echo "line $LINENO: expected to fail" >&2; exit 1; }
+# sandbox networks (7.2): internal and walled off from the host; the
+# engine's egress proxy on the gateway is the only way out, to the allowed
+# hosts and ports only
+docker network create --internal -o sax.egress.allow=example.com:80,example.com:443 ci-sbx
+! docker network create -o sax.egress.allow=example.com ci-sbx-open || { echo "line $LINENO: expected to fail" >&2; exit 1; }
+sgw=$(docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' ci-sbx)
+sport=$(docker network inspect -f '{{index .Options "sax.egress.port"}}' ci-sbx)
+test -n "$sport"
+docker run --rm --network ci-sbx -e http_proxy=http://$sgw:$sport alpine:3.22 wget -q -T 10 -O /dev/null http://example.com
+docker run --rm --network ci-sbx -e http_proxy=http://$sgw:$sport alpine:3.22 sh -c 'wget -T 10 -O /dev/null http://example.org 2>&1 || true' | grep -q '403 Forbidden'
+! docker run --rm --network ci-sbx alpine:3.22 wget -q -T 5 -O /dev/null http://1.1.1.1 || { echo "line $LINENO: expected to fail" >&2; exit 1; }
+# (busybox nc quits at the end of its input: keep it open for the reply)
+sbx_connect() { docker run --rm --network ci-sbx alpine:3.22 sh -c "(printf 'CONNECT $1 HTTP/1.1\r\nHost: $1\r\n\r\n'; sleep 3) | timeout 5 nc $sgw $sport" | tr -d '\r'; }
+sbx_connect example.com:443 | head -1 | grep -q ' 200 '
+sbx_connect example.org:443 > /tmp/sbx.out || true
+grep -q '^HTTP/1.1 403 ' /tmp/sbx.out && grep -qi '^X-Sax-Egress: denied' /tmp/sbx.out
+sbx_connect example.com:22 > /tmp/sbx.out || true
+grep -q '^HTTP/1.1 403 ' /tmp/sbx.out && grep -qi '^X-Sax-Egress: denied' /tmp/sbx.out
+# a port published on the host answers, but not to the sandbox, which sees
+# only the proxy and DNS on the gateway
+docker run -d --name ci-hostport -p 18099:80 alpine:3.22 sh -c 'while true; do echo reachable | nc -l -p 80; done'
+sleep 1
+curl -s --http0.9 -m5 http://127.0.0.1:18099/ | grep -q reachable
+test -z "$(docker run --rm --network ci-sbx alpine:3.22 sh -c "sleep 3 | timeout 5 nc $sgw 18099" || true)"
+docker rm -f ci-hostport
+docker network rm ci-sbx
 mkdir -p /tmp/cnet && printf 'services:\n  db:\n    image: alpine:3.22\n    command: sleep 300\n  app:\n    image: alpine:3.22\n    command: sh -c "nslookup db && sleep 300"\n    depends_on: [db]\n' > /tmp/cnet/compose.yaml
 (cd /tmp/cnet && docker compose -p cnet up -d)
 sleep 3

@@ -95,7 +95,8 @@ func newTestNets(t *testing.T, hostNets ...string) (*Manager, *fakeCNI) {
 	}
 	m, err := New(Options{Dir: t.TempDir(), NetNSDir: "/run/sax/netns", CNIDir: "/run/sax/cni", CNI: cni, NS: &fakeNS{},
 		HostResolvConf: []byte("search lan\nnameserver 127.0.0.53\nnameserver 192.168.64.1\n"),
-		HostPrefixes:   func() []netip.Prefix { return hp }, DNSPort: "0"})
+		HostPrefixes:   func() []netip.Prefix { return hp }, DNSPort: "0", EgressPort: "0",
+		Firewall: &fakeFirewall{}, HostAddrs: func() []netip.Prefix { return nil }})
 	if err != nil {
 		t.Fatal(err)
 	}

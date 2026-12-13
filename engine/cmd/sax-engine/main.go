@@ -42,7 +42,7 @@ var (
 
 type options struct {
 	listen, containerd, namespace, root string
-	cniBin, bridge, runDir              string
+	cniBin, bridge, runDir, egressPort  string
 	buildkit                            string // buildkitd address; "" for no builder
 	group                               string // the socket's group; "" keeps root's
 	hostPaths                           string // "wsl": clients send Windows paths
@@ -57,6 +57,7 @@ func main() {
 	flag.StringVar(&o.runDir, "run", "/run/sax", "runtime state directory (network namespaces, IP leases): tmpfs")
 	flag.StringVar(&o.cniBin, "cni-bin", "/opt/cni/bin", "CNI plugin directory")
 	flag.StringVar(&o.bridge, "bridge", "sax0", "interface name of the default bridge network")
+	flag.StringVar(&o.egressPort, "egress-port", "3128", "port of sandbox networks' egress proxy on their gateway")
 	flag.StringVar(&o.group, "group", "", "group that may use the socket, as dockerd's docker group (sax); empty: the owner's")
 	flag.StringVar(&o.buildkit, "buildkit", "", "buildkitd address (unix:///run/buildkit/buildkitd.sock) behind docker build; empty: none")
 	flag.StringVar(&o.hostPaths, "host-paths", "", "how clients name bind mount sources: \"\" (paths here) or wsl (Windows paths, C:\\x is /mnt/c/x)")
@@ -93,7 +94,7 @@ func run(o options) error {
 	resolv := hostResolvConf("/etc/resolv.conf", "/run/systemd/resolve/resolv.conf")
 	nets, err := networks.New(networks.Options{
 		Dir: filepath.Join(o.root, "networks"), NetNSDir: filepath.Join(o.runDir, "netns"), CNIDir: filepath.Join(o.runDir, "cni"),
-		BinDir: o.cniBin, HostResolvConf: resolv, DefaultBridge: o.bridge,
+		BinDir: o.cniBin, HostResolvConf: resolv, DefaultBridge: o.bridge, EgressPort: o.egressPort, Logf: log.Printf,
 	})
 	if err != nil {
 		return err

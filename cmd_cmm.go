@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/moby/moby/client"
+
 	"github.com/asc/sax/internal/cmm"
 	"github.com/asc/sax/internal/machine"
 )
@@ -304,22 +306,32 @@ func cmmRunner(ctx context.Context, g cmmGlobal, out io.Writer) (*cmm.Runner, er
 	if err != nil {
 		return nil, err
 	}
-	sock, err := cmmSocket(g.machine)
+	c, err := cmmConnect(g.machine)
 	if err != nil {
 		return nil, err
 	}
-	if machine.Native(g.machine) {
+	return &cmm.Runner{Engine: c, Project: p, Out: out, Builder: cmmBuilder(g.machine)}, nil
+}
+
+// cmmConnect is a client for machine name's Docker API; errMachineDown
+// marks a machine or engine that is not running.
+func cmmConnect(name string) (*client.Client, error) {
+	sock, err := cmmSocket(name)
+	if err != nil {
+		return nil, err
+	}
+	if machine.Native(name) {
 		if err := machine.CheckSocket(sock, "sax-engine"); errors.Is(err, machine.ErrNotRunning) {
 			return nil, fmt.Errorf("%w: %w", errMachineDown, err) // view tabs wait for it
 		} else if err != nil {
 			return nil, err // no access: waiting does not help
 		}
 	} else if !machine.Serving(sock) {
-		return nil, fmt.Errorf("%w: %q is not running (sax cm machine start %s)", errMachineDown, g.machine, g.machine)
+		return nil, fmt.Errorf("%w: %q is not running (sax cm machine start %s)", errMachineDown, name, name)
 	}
 	c, err := cmm.Connect(machine.Endpoint(sock))
 	if err != nil {
-		return nil, fmt.Errorf("%w: connect to %s: %w", errMachineDown, g.machine, err)
+		return nil, fmt.Errorf("%w: connect to %s: %w", errMachineDown, name, err)
 	}
-	return &cmm.Runner{Engine: c, Project: p, Out: out, Builder: cmmBuilder(g.machine)}, nil
+	return c, nil
 }
