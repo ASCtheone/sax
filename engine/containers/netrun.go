@@ -192,6 +192,12 @@ func (m *Manager) disconnect(ctx context.Context, r Record, n networks.Network) 
 	if err != nil {
 		return err
 	}
+	if m.runtimes.IsVM(r.HostConfig.Runtime) && m.isRunning(r.ID) { // its VM sees interfaces only at start
+		return errs.Conflict("a running container in its own VM (isolation vm) can't change networks: stop it first")
+	}
+	if m.runtimes.IsVM(r.HostConfig.Runtime) && m.isRunning(r.ID) { // its VM sees interfaces only at start
+		return errs.Conflict("a running container in its own VM (isolation vm) can't change networks: stop it first")
+	}
 	if mode := modeOf(r.HostConfig); mode == modeHost || mode == modeContainer {
 		return errs.Forbidden("container cannot be disconnected from host network or connected to host network")
 	}

@@ -78,13 +78,15 @@ func runtimes(o options, lookPath func(string) (string, error)) (containers.Runt
 			return rt, fmt.Errorf("--add-runtime: %w", err)
 		}
 	}
-	rt.VM = o.vmRuntime
-	if rt.VM == "" {
-		if _, ok := rt.List()["kata"]; ok {
-			rt.VM = "kata"
+	vm := o.vmRuntime
+	if vm == "" {
+		if !rt.IsVM("kata") {
+			return rt, nil
 		}
-	} else if _, ok := rt.List()[rt.VM]; !ok || rt.VM == containers.DefaultRuntime {
-		return rt, fmt.Errorf("--vm-runtime %s: not a VM runtime this engine has (--add-runtime it)", rt.VM)
+		vm = "kata"
+	}
+	if err := rt.SetVM(vm); err != nil {
+		return rt, fmt.Errorf("--vm-runtime: %w", err)
 	}
 	return rt, nil
 }
@@ -155,8 +157,8 @@ func run(o options) error {
 	if err != nil {
 		return err
 	}
-	if rts.VM != "" {
-		log.Printf("isolation vm: runtime %s", rts.VM)
+	if rts.VM() != "" {
+		log.Printf("isolation vm: runtime %s", rts.VM())
 	}
 	mgr := containers.NewManager(context.Background(), containers.Deps{Store: store, Runtime: b.Runtime(), Networks: nets, Ports: proxy, Volumes: vols, Events: bus, Cgroups: cgroupsOf(), Runtimes: &rts})
 	ln, err := listenUnix(o.listen, o.group)

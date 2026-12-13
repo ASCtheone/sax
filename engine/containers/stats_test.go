@@ -195,6 +195,19 @@ func TestStatsSampleErrors(t *testing.T) {
 	if _, err := collectStats(t, m, "web", api.StatsOptions{OneShot: true}, 0); err == nil {
 		t.Fatal("one-shot failure hidden")
 	}
+	// --no-stream (neither stream nor one-shot) gives up, never hangs
+	done := make(chan error, 1)
+	go func() {
+		done <- m.ContainerStats(context.Background(), "web", api.StatsOptions{}, func(container.StatsResponse) error { return nil })
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("--no-stream failure hidden")
+		}
+	case <-time.After(time.Duration(statsAttempts+2) * statsInterval):
+		t.Fatal("--no-stream kept retrying a failing sample")
+	}
 	// a failed sample mid-stream sends nothing and keeps the CPU delta
 	setErr(nil)
 	n := 0

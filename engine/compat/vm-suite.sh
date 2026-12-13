@@ -7,7 +7,17 @@
 set -euo pipefail
 : "${DOCKER_HOST:?DOCKER_HOST must name the sax engine}"
 fail() { echo "line ${BASH_LINENO[0]}: $*" >&2; exit 1; }
-cleanup() { docker rm -f sax-vm-web >/dev/null 2>&1 || true; rm -rf "$work"; }
+cleanup() {
+	docker rm -f sax-vm-web sax-vm-a sax-vm-b >/dev/null 2>&1 || true
+	docker network rm sax-vm-net >/dev/null 2>&1 || true
+	rm -rf "$work"
+}
+# refused RUN-ARGS... MESSAGE: the run fails with the engine's message
+refused() {
+	local want=${*: -1} out
+	if out=$(docker run --rm "${@:1:$#-1}" 2>&1); then fail "accepted: ${*:1:$#-1}"; fi
+	grep -qF "$want" <<<"$out" || fail "${*:1:$#-1}: want \"$want\", got: $out"
+}
 work=$(mktemp -d)
 trap cleanup EXIT
 
@@ -37,8 +47,46 @@ docker logs sax-vm-web 2>&1 | grep -q 'GET / ' || fail "logs"
 docker rm -f sax-vm-web >/dev/null
 [ "$(docker run --rm --isolation vm --memory 256m alpine:3.22 sh -c 'free -m | awk "/Mem:/ {print \$2}"')" -le 512 ] || fail "--memory sizes the VM"
 
-# what a VM can't share is refused
-! docker run --rm --isolation vm --network host alpine:3.22 true 2>/dev/null || fail "network host accepted"
-! docker run --rm --isolation vm --privileged alpine:3.22 true 2>/dev/null || fail "privileged accepted"
-! docker run --rm --isolation hyperv alpine:3.22 true 2>/dev/null || fail "hyperv accepted"
+# what a VM can't share is refused, with the engine's reason
+refused --isolation vm --network host alpine:3.22 true "can't use --network host"
+hostid=$(docker network inspect -f '{{.Id}}' host)
+refused --isolation vm --network "$hostid" alpine:3.22 true "can't use"
+refused --isolation vm --privileged alpine:3.22 true "can't use --privileged"
+refused --runtime kata --pid host alpine:3.22 true "can't use --pid host"
+refused --isolation hyperv alpine:3.22 true "invalid isolation"
+refused --runtime nope alpine:3.22 true "unknown or invalid runtime name: nope"
+
+# nothing joins a VM container's namespaces: the machine sees only its VM
+docker run -d --name sax-vm-a --isolation vm alpine:3.22 sleep 300 >/dev/null
+refused --pid container:sax-vm-a alpine:3.22 ps "its own VM"
+refused --network container:sax-vm-a alpine:3.22 true "its own VM"
+out=$(docker top sax-vm-a 2>&1) && fail "top: $out"
+grep -q "exec ps" <<<"$out" || fail "top: $out"
+docker stats --no-stream --format '{{.MemUsage}}' sax-vm-a | grep -q / || fail "stats --no-stream"
+
+# stop, start and restart keep the VM
+docker stop -t 1 sax-vm-a >/dev/null
+docker start sax-vm-a >/dev/null
+[ "$(docker exec sax-vm-a uname -r)" = "$guest" ] || fail "start after stop"
+docker restart -t 1 sax-vm-a >/dev/null
+[ "$(docker exec sax-vm-a uname -r)" = "$guest" ] || fail "restart"
+docker rm -f sax-vm-a >/dev/null
+
+# two VM containers on a user network find each other by name
+docker network create sax-vm-net >/dev/null
+docker run -d --name sax-vm-a --network sax-vm-net --isolation vm nginx:alpine >/dev/null
+for i in $(seq 60); do docker run --rm --network sax-vm-net --isolation vm alpine:3.22 wget -q -T 3 -O /dev/null http://sax-vm-a/ 2>/dev/null && break; sleep 1; done
+docker run --rm --network sax-vm-net --isolation vm alpine:3.22 wget -q -T 5 -O /dev/null http://sax-vm-a/ || fail "VM to VM by name"
+docker rm -f sax-vm-a >/dev/null
+
+# start to exit of a VM container (the roadmap's target is a boot under 300 ms)
+docker create --name sax-vm-b --isolation vm alpine:3.22 true >/dev/null
+best=
+for i in 1 2 3; do
+	t0=$(date +%s%N); docker start -a sax-vm-b >/dev/null; t1=$(date +%s%N)
+	ms=$(( (t1 - t0) / 1000000 ))
+	[ -z "$best" ] || [ "$ms" -lt "$best" ] && best=$ms
+done
+echo "VM container start to exit: best ${best} ms of 3"
+docker rm -f sax-vm-b >/dev/null
 echo "vm suite passed"

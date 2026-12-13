@@ -12,23 +12,29 @@ import (
 
 // Runtimes is the engine's table of OCI runtimes, as dockerd's
 // --add-runtime: a name (docker run --runtime NAME) for each containerd
-// shim. VM names the one --isolation vm uses: a shim that runs each
-// container in its own virtual machine (Kata Containers), "" when there is
-// none.
+// shim. A runtime whose shim runs each container in its own virtual
+// machine (Kata Containers: io.containerd.kata*) is a VM runtime, and gets
+// the VM restrictions however it is picked; the one named by SetVM is what
+// --isolation vm uses.
 type Runtimes struct {
 	shims map[string]string
-	VM    string
+	vm    string
 }
 
 // DefaultRuntime is runc, as dockerd's.
 const DefaultRuntime = "runc"
 
+const runcShim = "io.containerd.runc.v2"
+
 var runtimeName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 
 // DefaultRuntimes is runc alone.
 func DefaultRuntimes() Runtimes {
-	return Runtimes{shims: map[string]string{DefaultRuntime: "io.containerd.runc.v2"}}
+	return Runtimes{shims: map[string]string{DefaultRuntime: runcShim}}
 }
+
+// vmShim reports whether a containerd shim type runs containers in VMs.
+func vmShim(shim string) bool { return strings.HasPrefix(shim, "io.containerd.kata") }
 
 // Add registers name for containerd shim type shim (io.containerd.NAME.vN).
 func (r *Runtimes) Add(name, shim string) error {
@@ -38,7 +44,7 @@ func (r *Runtimes) Add(name, shim string) error {
 	if shim == "" {
 		return fmt.Errorf("runtime %s: no shim type", name)
 	}
-	if name == DefaultRuntime && shim != r.shims[DefaultRuntime] {
+	if name == DefaultRuntime && shim != runcShim {
 		return fmt.Errorf("runtime %s is built in", name)
 	}
 	m := make(map[string]string, len(r.shims)+1)
@@ -50,6 +56,18 @@ func (r *Runtimes) Add(name, shim string) error {
 	return nil
 }
 
+// SetVM makes name --isolation vm's runtime; it must be a VM runtime.
+func (r *Runtimes) SetVM(name string) error {
+	if !r.IsVM(name) {
+		return fmt.Errorf("runtime %q is not a VM runtime this engine has (a Kata shim, io.containerd.kata*)", name)
+	}
+	r.vm = name
+	return nil
+}
+
+// VM is --isolation vm's runtime; "" when there is none.
+func (r Runtimes) VM() string { return r.vm }
+
 // List is the runtimes by name, for /info.
 func (r Runtimes) List() map[string]string {
 	m := make(map[string]string, len(r.shims))
@@ -59,25 +77,48 @@ func (r Runtimes) List() map[string]string {
 	return m
 }
 
-// IsVM reports whether runtime name is the VM runtime.
-func (r Runtimes) IsVM(name string) bool { return r.VM != "" && name == r.VM }
+// IsVM reports whether runtime name runs containers in VMs.
+func (r Runtimes) IsVM(name string) bool {
+	if name == "" {
+		return false
+	}
+	shim, ok := r.shims[name]
+	return ok && vmShim(shim)
+}
+
+// Shim is the containerd shim of a container's stored runtime name; ""
+// (made before runtimes were recorded) is runc. An unknown name is an
+// error, never a quiet fallback to runc.
+func (r Runtimes) Shim(name string) (string, error) {
+	if name == "" {
+		return runcShim, nil
+	}
+	shim, ok := r.shims[name]
+	if !ok {
+		return "", errs.Invalid(fmt.Sprintf("runtime %s is not available on this engine", name))
+	}
+	return shim, nil
+}
 
 // Resolve picks a container's runtime from its --runtime and --isolation:
-// the runtime's name (what inspect shows) and its shim.
+// the runtime's name (what inspect shows) and its shim. hc must be the
+// final HostConfig, its network mode already normalised.
 func (r Runtimes) Resolve(hc container.HostConfig) (name, shim string, err error) {
 	name = hc.Runtime
 	switch iso := strings.ToLower(string(hc.Isolation)); iso {
 	case "", "default":
 	case "vm":
-		if r.VM == "" {
+		if r.vm == "" {
 			return "", "", errs.Invalid("isolation vm: this engine has no VM runtime (install Kata Containers: containerd-shim-kata-v2)")
 		}
-		if name != "" && name != r.VM {
-			return "", "", errs.Invalid(fmt.Sprintf("isolation vm conflicts with --runtime %s (the VM runtime is %s)", name, r.VM))
+		if name != "" && !r.IsVM(name) {
+			return "", "", errs.Invalid(fmt.Sprintf("isolation vm conflicts with --runtime %s (not a VM runtime)", name))
 		}
-		name = r.VM
+		if name == "" {
+			name = r.vm
+		}
 	default:
-		return "", "", errs.Invalid(fmt.Sprintf("Invalid isolation: %q - linux only supports 'default' (and sax's 'vm')", iso))
+		return "", "", errs.Invalid(fmt.Sprintf("invalid isolation '%s' on linux (sax supports 'default' and 'vm')", iso))
 	}
 	if name == "" {
 		name = DefaultRuntime
@@ -95,7 +136,7 @@ func (r Runtimes) Resolve(hc container.HostConfig) (name, shim string, err error
 }
 
 // vmCompatible refuses what a container in its own VM can't share with
-// the machine: its network, PIDs, or all of its devices.
+// the machine or another container: a network, PIDs, or all devices.
 func vmCompatible(hc container.HostConfig) error {
 	bad := func(what string) error {
 		return errs.Invalid("a container in its own VM (isolation vm) can't use " + what)
@@ -103,10 +144,12 @@ func vmCompatible(hc container.HostConfig) error {
 	switch {
 	case hc.NetworkMode.IsHost():
 		return bad("--network host")
+	case hc.NetworkMode.IsContainer():
+		return bad("--network " + string(hc.NetworkMode))
 	case hc.PidMode.IsHost() || hc.PidMode.IsContainer():
 		return bad("--pid " + string(hc.PidMode))
-	case hc.IpcMode.IsHost():
-		return bad("--ipc host")
+	case hc.IpcMode.IsHost() || hc.IpcMode.IsContainer():
+		return bad("--ipc " + string(hc.IpcMode))
 	case hc.Privileged:
 		return bad("--privileged")
 	}

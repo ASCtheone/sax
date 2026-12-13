@@ -2,6 +2,7 @@ package containerd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"syscall"
 	"time"
@@ -105,7 +106,7 @@ func (r runtime) Create(ctx context.Context, s containers.CreateSpec) error {
 	opts := append([]oci.SpecOpts{oci.WithImageConfig(img)}, specOpts(s)...)
 	shim := s.Runtime
 	if shim == "" {
-		shim = runcRuntime
+		return errors.New("create container: no runtime")
 	}
 	c, err := r.b.client.NewContainer(ctx, s.ID,
 		client.WithImage(img),

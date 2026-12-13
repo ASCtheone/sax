@@ -15,7 +15,12 @@ func TestRuntimesResolve(t *testing.T) {
 	if err := withKata.Add("kata", "io.containerd.kata.v2"); err != nil {
 		t.Fatal(err)
 	}
-	withKata.VM = "kata"
+	if err := withKata.SetVM("kata"); err != nil {
+		t.Fatal(err)
+	}
+	if err := withKata.Add("fc", "io.containerd.kata-fc.v2"); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		rt         Runtimes
 		hc         container.HostConfig
@@ -27,12 +32,20 @@ func TestRuntimesResolve(t *testing.T) {
 		{rt: plain, hc: container.HostConfig{Runtime: "runc"}, name: "runc", shim: "io.containerd.runc.v2"},
 		{rt: plain, hc: container.HostConfig{Runtime: "nope"}, bad: "unknown or invalid runtime name: nope"},
 		{rt: plain, hc: container.HostConfig{Isolation: "vm"}, bad: "no VM runtime"},
-		{rt: plain, hc: container.HostConfig{Isolation: "hyperv"}, bad: "Invalid isolation"},
+		{rt: plain, hc: container.HostConfig{Isolation: "hyperv"}, bad: "invalid isolation 'hyperv' on linux"},
 		{rt: withKata, hc: container.HostConfig{Isolation: "vm"}, name: "kata", shim: "io.containerd.kata.v2"},
 		{rt: withKata, hc: container.HostConfig{Isolation: "VM"}, name: "kata", shim: "io.containerd.kata.v2"},
 		{rt: withKata, hc: container.HostConfig{Runtime: "kata"}, name: "kata", shim: "io.containerd.kata.v2"},
 		{rt: withKata, hc: container.HostConfig{Isolation: "vm", Runtime: "kata"}, name: "kata", shim: "io.containerd.kata.v2"},
 		{rt: withKata, hc: container.HostConfig{Isolation: "vm", Runtime: "runc"}, bad: "conflicts"},
+		{rt: withKata, hc: container.HostConfig{Isolation: "vm", Runtime: "fc"}, name: "fc", shim: "io.containerd.kata-fc.v2"},
+		// every VM runtime gets the restrictions, not only --isolation vm's
+		{rt: withKata, hc: container.HostConfig{Runtime: "fc", Privileged: true}, bad: "privileged"},
+		{rt: withKata, hc: container.HostConfig{Runtime: "kata", NetworkMode: "host"}, bad: "network host"},
+		{rt: withKata, hc: container.HostConfig{Isolation: "vm", NetworkMode: "container:abc"}, bad: "network container:abc"},
+		{rt: withKata, hc: container.HostConfig{Isolation: "vm", IpcMode: "container:abc"}, bad: "ipc container:abc"},
+		// runc keeps them all
+		{rt: withKata, hc: container.HostConfig{Privileged: true, NetworkMode: "host"}, name: "runc", shim: "io.containerd.runc.v2"},
 		// what a VM can't share with the machine
 		{rt: withKata, hc: container.HostConfig{Isolation: "vm", NetworkMode: "host"}, bad: "network host"},
 		{rt: withKata, hc: container.HostConfig{Isolation: "vm", PidMode: "host"}, bad: "pid host"},
@@ -61,14 +74,39 @@ func TestRuntimesAdd(t *testing.T) {
 	if err := r.Add("kata", "io.containerd.kata.v2"); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.List(); len(got) != 2 || got["kata"] != "io.containerd.kata.v2" || got["runc"] != "io.containerd.runc.v2" {
+	if err := r.SetVM("runc"); err == nil {
+		t.Fatal("runc accepted as the VM runtime")
+	}
+	if err := r.Add("r2", "io.containerd.runc.v2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.SetVM("r2"); err == nil || r.IsVM("r2") {
+		t.Fatal("a runc shim under another name accepted as the VM runtime")
+	}
+	if got := r.List(); len(got) != 3 || got["kata"] != "io.containerd.kata.v2" || got["runc"] != "io.containerd.runc.v2" {
 		t.Fatalf("%v", got)
 	}
-	if r.IsVM("kata") || r.IsVM("runc") {
-		t.Fatal("VM before VM is set")
+	if !r.IsVM("kata") || r.IsVM("runc") || r.IsVM("") || r.IsVM("nope") {
+		t.Fatal("IsVM")
 	}
-	r.VM = "kata"
-	if !r.IsVM("kata") {
-		t.Fatal("kata not VM")
+	if r.VM() != "" {
+		t.Fatal("a VM runtime before SetVM")
+	}
+	if err := r.SetVM("kata"); err != nil || r.VM() != "kata" {
+		t.Fatal(err)
+	}
+}
+
+func TestRuntimesShim(t *testing.T) {
+	r := DefaultRuntimes()
+	if s, err := r.Shim(""); err != nil || s != "io.containerd.runc.v2" {
+		t.Fatalf("old record: %s %v", s, err)
+	}
+	if s, err := r.Shim("runc"); err != nil || s != "io.containerd.runc.v2" {
+		t.Fatalf("runc: %s %v", s, err)
+	}
+	// a kata container on an engine started without kata: an error, never runc
+	if _, err := r.Shim("kata"); err == nil || !strings.Contains(err.Error(), "not available") {
+		t.Fatalf("missing runtime: %v", err)
 	}
 }

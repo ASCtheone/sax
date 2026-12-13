@@ -224,13 +224,17 @@ func (m *Manager) CreateContainer(ctx context.Context, o api.CreateOptions) (con
 	if _, err := ParseSecurityOpt(hc.SecurityOpt); err != nil {
 		return container.CreateResponse{}, errs.Invalid(err.Error())
 	}
+	eps, err := m.netConfig(&cfg, &hc, o.Req.NetworkingConfig)
+	if err != nil {
+		return container.CreateResponse{}, err
+	}
+	// after netConfig: --network <host network's ID> is "host" by now
 	rtName, _, err := m.runtimes.Resolve(hc)
 	if err != nil {
 		return container.CreateResponse{}, err
 	}
 	hc.Runtime = rtName // inspect shows it, as dockerd's
-	eps, err := m.netConfig(&cfg, &hc, o.Req.NetworkingConfig)
-	if err != nil {
+	if err := m.checkJoins(hc); err != nil {
 		return container.CreateResponse{}, err
 	}
 	img, err := m.rt.ResolveImage(ctx, cfg.Image, o.Platform)
@@ -260,7 +264,12 @@ func (m *Manager) CreateContainer(ctx context.Context, o api.CreateOptions) (con
 		m.unstore(r.ID, undoVolumes)
 		return container.CreateResponse{}, err
 	}
-	if err := m.rt.Create(ctx, m.createSpec(r)); err != nil {
+	spec, err := m.createSpec(r)
+	if err != nil {
+		m.unstore(r.ID, undoVolumes)
+		return container.CreateResponse{}, err
+	}
+	if err := m.rt.Create(ctx, spec); err != nil {
 		m.unstore(r.ID, undoVolumes)
 		return container.CreateResponse{}, fmt.Errorf("create container: %w", err)
 	}
@@ -308,7 +317,7 @@ func (m *Manager) nameTaken(n string) bool {
 	return err == nil
 }
 
-func (m *Manager) createSpec(r Record) CreateSpec {
+func (m *Manager) createSpec(r Record) (CreateSpec, error) {
 	s := CreateSpec{
 		ID: r.ID, ImageName: r.ImageName, Platform: r.Platform, Path: r.Path, Args: r.Args, Env: r.Config.Env,
 		WorkingDir: r.Config.WorkingDir, User: r.Config.User, Hostname: r.Config.Hostname, Domainname: r.Config.Domainname,
@@ -321,9 +330,16 @@ func (m *Manager) createSpec(r Record) CreateSpec {
 	s.Mounts = m.mountSpecs(r)
 	s.Resources, _ = linuxResources(r.HostConfig.Resources) // checked at create
 	s.Security, _ = ParseSecurityOpt(r.HostConfig.SecurityOpt)
-	_, s.Runtime, _ = m.runtimes.Resolve(r.HostConfig) // checked at create; "": runc
 	s.Security.SetPaths(r.HostConfig.MaskedPaths, r.HostConfig.ReadonlyPaths)
-	return s
+	shim, err := m.runtimes.Shim(r.HostConfig.Runtime)
+	if err != nil {
+		return CreateSpec{}, err
+	}
+	s.Runtime = shim
+	if m.runtimes.IsVM(r.HostConfig.Runtime) && s.HostNetwork { // never a VM in the machine's network
+		return CreateSpec{}, errs.Invalid("a container in its own VM (isolation vm) can't use the host network")
+	}
+	return s, nil
 }
 
 // StartContainer implements api.ContainerBackend.
