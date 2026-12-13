@@ -10,8 +10,6 @@ import (
 	"strings"
 
 	"github.com/compose-spec/compose-go/v2/types"
-	"github.com/moby/moby/api/pkg/stdcopy"
-	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 )
 
@@ -96,7 +94,7 @@ func (r *Runner) Run(ctx context.Context, o RunOptions, stdin io.Reader, stdout,
 		fmt.Fprintln(stdout, opts.Name)
 		return 0, nil
 	}
-	code, err := r.runAttached(ctx, created.ID, o, stdin, stdout, stderr)
+	code, err := RunAttached(ctx, r.Engine, created.ID, AttachOptions{TTY: o.TTY, Interactive: o.Interactive, BeforeAttach: o.BeforeAttach}, stdin, stdout, stderr)
 	if o.Rm {
 		if _, rmErr := r.Engine.ContainerRemove(context.WithoutCancel(ctx), created.ID, client.ContainerRemoveOptions{Force: true, RemoveVolumes: true}); rmErr != nil && err == nil {
 			err = fmt.Errorf("remove %s: %w", opts.Name, rmErr)
@@ -168,53 +166,6 @@ func (r *Runner) runCreateOptions(ctx context.Context, s types.ServiceConfig, o 
 		opts.HostConfig.ConsoleSize = [2]uint{o.Height, o.Width}
 	}
 	return opts, nil
-}
-
-// runAttached attaches before starting, so no output is missed, and
-// returns the exit code.
-func (r *Runner) runAttached(ctx context.Context, id string, o RunOptions, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
-	if o.BeforeAttach != nil {
-		restore, err := o.BeforeAttach()
-		if err != nil {
-			return 0, err
-		}
-		defer restore()
-	}
-	att, err := r.Engine.ContainerAttach(ctx, id, client.ContainerAttachOptions{Stream: true, Stdin: o.Interactive, Stdout: true, Stderr: true})
-	if err != nil {
-		return 0, fmt.Errorf("attach: %w", err)
-	}
-	defer att.Close()
-	wait := r.Engine.ContainerWait(ctx, id, client.ContainerWaitOptions{Condition: container.WaitConditionNextExit})
-	if _, err := r.Engine.ContainerStart(ctx, id, client.ContainerStartOptions{}); err != nil {
-		return 0, fmt.Errorf("start: %w", err)
-	}
-	if o.Interactive && stdin != nil {
-		go func() {
-			_, _ = io.Copy(att.Conn, stdin)
-			_ = att.CloseWrite()
-		}()
-	}
-	done := make(chan error, 1)
-	go func() {
-		var err error
-		if o.TTY {
-			_, err = io.Copy(stdout, att.Reader)
-		} else {
-			_, err = stdcopy.StdCopy(stdout, stderr, att.Reader)
-		}
-		done <- err
-	}()
-	select {
-	case res := <-wait.Result:
-		<-done // the rest of the output
-		if res.Error != nil {
-			return int(res.StatusCode), fmt.Errorf("wait: %s", res.Error.Message)
-		}
-		return int(res.StatusCode), nil
-	case err := <-wait.Error:
-		return 0, fmt.Errorf("wait: %w", err)
-	}
 }
 
 // mergeEnv overrides base's KEY=VALUE entries with extra's, by key.
