@@ -140,6 +140,11 @@ jobs:
   # --isolation vm (roadmap 7.1): Kata Containers on the runner's KVM
   vm:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        hypervisor: [qemu, clh, dragonball]
+    name: vm (${{ matrix.hypervisor }})
     defaults:
       run:
         working-directory: engine
@@ -180,7 +185,16 @@ jobs:
           test -x $shim
           sudo ln -sf $shim /usr/local/bin/containerd-shim-kata-v2
           $shim --version
-          ls -l /opt/kata/share/defaults/kata-containers/runtime-rs/configuration.toml
+          defaults=/opt/kata/share/defaults/kata-containers/runtime-rs
+          ls -l $defaults/configuration.toml
+          case "${{ matrix.hypervisor }}" in
+            qemu) conf=configuration-qemu-runtime-rs.toml ;;
+            clh) conf=configuration-clh-runtime-rs.toml ;;
+            dragonball) conf=configuration-dragonball.toml ;;
+          esac
+          sudo mkdir -p /etc/kata-containers/runtime-rs
+          sudo cp $defaults/$conf /etc/kata-containers/runtime-rs/configuration.toml
+          grep -E '^\[hypervisor\.' /etc/kata-containers/runtime-rs/configuration.toml
       - name: --isolation vm against sax-engine
         run: |
           go build -o /tmp/sax-engine ./cmd/sax-engine
@@ -188,6 +202,7 @@ jobs:
           for i in $(seq 50); do sudo test -S /tmp/sax/engine.sock && break; sleep 0.2; done
           sudo chmod 666 /tmp/sax/engine.sock
           grep -q 'isolation vm: runtime kata' /tmp/sax-engine.log || { echo 'the engine did not find containerd-shim-kata-v2'; exit 1; }
+          DOCKER_HOST=unix:///tmp/sax/engine.sock compat/vm-boot.sh
           DOCKER_HOST=unix:///tmp/sax/engine.sock compat/vm-suite.sh
       - name: Engine log
         if: always()
