@@ -25,11 +25,11 @@ case $arch in
 amd64)
 	clh=cloud-hypervisor-static
 	clh_sha=ce7133bf535ed5a4e2a63ea1f26025445a5b1241f73ddfb81ff2fbcb2e803a59
-	ktarget=vmlinux kimage=vmlinux ;;
+	ktarget=vmlinux kimage=vmlinux rtarget=x86_64-unknown-linux-musl ;;
 arm64)
 	clh=cloud-hypervisor-static-aarch64
 	clh_sha=446de7552dacc83bc86d1137e7ffa7c2d204cdda4850eac4f2d2666d63c0f697
-	ktarget=Image kimage=arch/arm64/boot/Image ;;
+	ktarget=Image kimage=arch/arm64/boot/Image rtarget=aarch64-unknown-linux-musl ;;
 *) echo "build-assets.sh: unsupported arch $arch" >&2; exit 2 ;;
 esac
 
@@ -68,18 +68,18 @@ docker run --rm --platform "linux/$arch" -v "$work:/w" -w /w "$debian" sh -euc "
 "
 install -m 0644 "$work/vmlinux" "$out/vmlinux"
 
-# --- virtiofsd
+# --- virtiofsd (Rust's musl targets link statically)
 fetch "https://static.crates.io/crates/virtiofsd/virtiofsd-$virtiofsd_version.crate" "$work/virtiofsd.crate" "$virtiofsd_sha"
 docker run --rm --platform "linux/$arch" -v "$work:/w" -w /w "$rust" sh -euc "
 	trap 'cd /w && rm -rf virtiofsd-$virtiofsd_version; chown -R $owner /w' EXIT
-	apk add -q musl-dev libseccomp-dev libseccomp-static libcap-ng-dev libcap-ng-static
+	apk add -q binutils musl-dev libseccomp-dev libseccomp-static libcap-ng-dev libcap-ng-static
 	tar -xzf virtiofsd.crate
 	cd virtiofsd-$virtiofsd_version
 	LIBSECCOMP_LINK_TYPE=static LIBSECCOMP_LIB_PATH=/usr/lib \
 	LIBCAPNG_LINK_TYPE=static LIBCAPNG_LIB_PATH=/usr/lib \
-	RUSTFLAGS='-C target-feature=+crt-static' \
-		cargo build -q --release --locked
-	cp target/release/virtiofsd /w/virtiofsd
+		cargo build -q --release --locked --target $rtarget
+	cp target/$rtarget/release/virtiofsd /w/virtiofsd
+	! readelf -l /w/virtiofsd | grep -q 'program interpreter' || { echo 'virtiofsd is not static'; exit 1; }
 "
 install -m 0755 "$work/virtiofsd" "$out/virtiofsd"
 

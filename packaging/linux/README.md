@@ -74,8 +74,34 @@ sudo loginctl enable-linger $USER                               # optional: star
   containers. Containers get no AppArmor profile (an unprivileged engine
   can't load one); seccomp applies as usual.
 
+## Containers in their own VM (saxvm)
+
+`docker run --isolation vm` (or `--runtime saxvm`) runs a container in its
+own lightweight VM, with its own kernel, for code you don't trust. It needs
+KVM (`/dev/kvm`: the `kvm_intel` or `kvm_amd` module) and runs on the
+rootful engine.
+
+- **Packages:** install `sax-vm` next to `sax` (`apt install ./sax-vm_*.deb`,
+  `dnf install ./sax-vm-*.rpm`). It restarts the engine, which then lists
+  the `saxvm` runtime (`docker info`).
+- **Tarball:** `install.sh` installs it when the tarball carries `vm/`.
+
+It ships a guest kernel built for it (Linux 6.18 LTS), Cloud Hypervisor and
+virtiofsd, in `libexec/sax`, with the shim `containerd-shim-saxvm-v1` in
+`bin`. `/etc/sax/saxvm.json` overrides any of them and the VM's size:
+`{"kernel": "...", "cpus": 2, "memory_mib": 512, "max_cpus": 8, "max_memory_mib": 8192}`.
+
 ## Build the tarball
 
 ```
 packaging/linux/build-tarball.sh amd64 dist   # or arm64
+```
+
+With saxvm: build its kernel, virtiofsd and Cloud Hypervisor first (in
+Docker; every source is pinned by version and checksum), then pass them in.
+`--packages` also makes the `sax-vm` deb and rpm.
+
+```
+packaging/saxvm/build-assets.sh amd64 dist/saxvm-amd64
+SAXVM_ASSETS=dist/saxvm-amd64 packaging/linux/build-tarball.sh --packages amd64 dist
 ```
