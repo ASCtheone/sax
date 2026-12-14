@@ -1,0 +1,37 @@
+# The sax-vm package: saxvm, sax's own VM runtime (docker run --isolation vm,
+# --runtime saxvm): its containerd shim and agent, a guest kernel, Cloud
+# Hypervisor and virtiofsd. A template, filled in like nfpm.yaml.
+name: sax-vm
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+version_schema: semver
+section: admin
+priority: optional
+maintainer: sax maintainers <noreply@github.com>
+description: |
+  saxvm: runs each sax container in its own lightweight VM (Cloud
+  Hypervisor, KVM), for docker run --isolation vm. Needs /dev/kvm.
+vendor: sax
+homepage: https://github.com/ASCtheone/sax
+license: Apache-2.0 AND GPL-2.0-only
+depends:
+  - sax
+
+contents:
+  - src: ${STAGE}/vm/bin/containerd-shim-saxvm-v1
+    dst: /usr/bin/containerd-shim-saxvm-v1
+  - src: ${STAGE}/vm/libexec/saxvm-agent
+    dst: /usr/libexec/sax/saxvm-agent
+  - src: ${STAGE}/vm/libexec/cloud-hypervisor
+    dst: /usr/libexec/sax/cloud-hypervisor
+  - src: ${STAGE}/vm/libexec/virtiofsd
+    dst: /usr/libexec/sax/virtiofsd
+  - src: ${STAGE}/vm/libexec/vmlinux
+    dst: /usr/libexec/sax/vmlinux
+    file_info:
+      mode: 0644
+
+scripts:
+  postinstall: ${PKGDIR}/vm-postinstall.sh
+  postremove: ${PKGDIR}/vm-postinstall.sh

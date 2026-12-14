@@ -34,8 +34,9 @@ const (
 	defaultMemoryMiB = 1024
 )
 
-// assetDirs are searched, after the shim's own directory, for assets the
-// config leaves out.
+// assetDirs are searched, after the shim's own directory and
+// ../libexec/sax next to it (a tarball's prefix), for assets the config
+// leaves out.
 var assetDirs = []string{"/opt/sax/vm", "/usr/libexec/sax"}
 
 // LoadConfig reads path (missing is fine) and fills what it leaves out from
@@ -51,7 +52,7 @@ func LoadConfig(path, selfDir string) (Config, error) {
 	case !errors.Is(err, os.ErrNotExist):
 		return Config{}, err
 	}
-	dirs := append([]string{selfDir}, assetDirs...)
+	dirs := append([]string{selfDir, filepath.Join(selfDir, "..", "libexec", "sax")}, assetDirs...)
 	for _, f := range []struct {
 		dst  *string
 		name string

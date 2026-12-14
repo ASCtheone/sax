@@ -9,6 +9,9 @@ import (
 
 func touch(t *testing.T, p string) {
 	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(p, nil, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -24,6 +27,23 @@ func TestLoadConfigFromSelfDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Kernel != filepath.Join(dir, "vmlinux") || c.CPUs != defaultCPUs || c.MemoryMiB != defaultMemoryMiB {
+		t.Fatalf("%+v", c)
+	}
+}
+
+// The shim in PREFIX/bin finds the parts in PREFIX/libexec/sax (the
+// tarball installs in /usr/local).
+func TestLoadConfigFromPrefix(t *testing.T) {
+	prefix := t.TempDir()
+	parts := filepath.Join(prefix, "libexec", "sax")
+	for _, n := range []string{"cloud-hypervisor", "virtiofsd", "vmlinux", "saxvm-agent"} {
+		touch(t, filepath.Join(parts, n))
+	}
+	c, err := LoadConfig(filepath.Join(prefix, "none.json"), filepath.Join(prefix, "bin"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Kernel != filepath.Join(parts, "vmlinux") || c.Agent != filepath.Join(parts, "saxvm-agent") {
 		t.Fatalf("%+v", c)
 	}
 }

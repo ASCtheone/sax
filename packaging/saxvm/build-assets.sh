@@ -51,7 +51,10 @@ install -m 0755 "$work/cloud-hypervisor" "$out/cloud-hypervisor"
 # --- kernel
 fetch "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$kernel_version.tar.xz" "$work/linux.tar.xz" "$kernel_sha"
 cat "$here/kernel.config" "$here/kernel-$arch.config" >"$work/fragment.config"
+# (each build hands its files back to the caller, even when it fails)
+owner="$(id -u):$(id -g)"
 docker run --rm --platform "linux/$arch" -v "$work:/w" -w /w "$debian" sh -euc "
+	trap 'cd /w && rm -rf linux-$kernel_version; chown -R $owner /w' EXIT
 	apt-get -qq update >/dev/null
 	apt-get -qq install -y --no-install-recommends build-essential bc bison flex libelf-dev xz-utils >/dev/null
 	tar -xJf linux.tar.xz
@@ -62,13 +65,13 @@ docker run --rm --platform "linux/$arch" -v "$work:/w" -w /w "$debian" sh -euc "
 	make -s -j\$(nproc) $ktarget
 	cp $kimage /w/vmlinux
 	cp .config /w/kernel.config.full
-	cd /w && rm -rf linux-$kernel_version && chown -R $(id -u):$(id -g) /w
 "
 install -m 0644 "$work/vmlinux" "$out/vmlinux"
 
 # --- virtiofsd
 fetch "https://static.crates.io/crates/virtiofsd/virtiofsd-$virtiofsd_version.crate" "$work/virtiofsd.crate" "$virtiofsd_sha"
 docker run --rm --platform "linux/$arch" -v "$work:/w" -w /w "$rust" sh -euc "
+	trap 'cd /w && rm -rf virtiofsd-$virtiofsd_version; chown -R $owner /w' EXIT
 	apk add -q musl-dev libseccomp-dev libseccomp-static libcap-ng-dev libcap-ng-static
 	tar -xzf virtiofsd.crate
 	cd virtiofsd-$virtiofsd_version
@@ -77,7 +80,6 @@ docker run --rm --platform "linux/$arch" -v "$work:/w" -w /w "$rust" sh -euc "
 	RUSTFLAGS='-C target-feature=+crt-static' \
 		cargo build -q --release --locked
 	cp target/release/virtiofsd /w/virtiofsd
-	cd /w && rm -rf virtiofsd-$virtiofsd_version && chown -R $(id -u):$(id -g) /w
 "
 install -m 0755 "$work/virtiofsd" "$out/virtiofsd"
 
