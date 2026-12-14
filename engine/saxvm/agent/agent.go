@@ -143,6 +143,7 @@ func (a *agent) serveProcess(c *os.File) {
 		p.fail(err)
 		return
 	}
+	p.init = req.ID == "init"
 	p.run(req)
 }
 

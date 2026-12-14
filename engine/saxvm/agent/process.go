@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/asc/sax/engine/saxvm/proto"
 	"github.com/containerd/console"
@@ -28,8 +29,15 @@ const defaultPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bi
 type process struct {
 	conn io.ReadWriter
 	root string
+	// init is the container's first process: when it exits, everything
+	// else in the VM is killed, as the kernel does to a PID namespace
+	init bool
 	wmu  sync.Mutex
 }
+
+// drainTimeout bounds reading output after the process has exited: a child
+// it left running may hold the pipe.
+const drainTimeout = 2 * time.Second
 
 func (p *process) send(typ byte, b []byte) {
 	p.wmu.Lock()
@@ -134,26 +142,49 @@ func (p *process) runPipes(cmd *exec.Cmd) error {
 	if err != nil {
 		return err
 	}
-	stdout, err := cmd.StdoutPipe()
+	outR, outW, err := os.Pipe()
 	if err != nil {
 		return err
 	}
-	stderr, err := cmd.StderrPipe()
+	errR, errW, err := os.Pipe()
 	if err != nil {
+		outR.Close()
+		outW.Close()
 		return err
 	}
-	if err := startTracked(cmd); err != nil {
+	defer outR.Close()
+	defer errR.Close()
+	cmd.Stdout, cmd.Stderr = outW, errW
+	err = startTracked(cmd)
+	outW.Close()
+	errW.Close()
+	if err != nil {
 		return fmt.Errorf("start %s: %w", cmd.Args[0], err)
 	}
 	p.started(cmd)
 	go p.pumpInput(cmd, stdin, nil)
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() { defer wg.Done(); p.copyOut(stdout, proto.TypeStdout) }()
-	go func() { defer wg.Done(); p.copyOut(stderr, proto.TypeStderr) }()
+	go func() { defer wg.Done(); p.copyOut(outR, proto.TypeStdout) }()
+	go func() { defer wg.Done(); p.copyOut(errR, proto.TypeStderr) }()
+	status := p.reap(cmd)
+	deadline := time.Now().Add(drainTimeout)
+	_ = outR.SetReadDeadline(deadline)
+	_ = errR.SetReadDeadline(deadline)
 	wg.Wait()
-	p.wait(cmd)
+	p.send(proto.TypeExit, codeBytes(int32(status)))
 	return nil
+}
+
+// reap waits for cmd and, for the init, ends the rest of the VM's
+// processes; it returns the exit code.
+func (p *process) reap(cmd *exec.Cmd) int {
+	_ = cmd.Wait()
+	untrack(cmd)
+	if p.init {
+		_ = unix.Kill(-1, unix.SIGKILL)
+	}
+	return exitCode(cmd.ProcessState)
 }
 
 func (p *process) runTTY(cmd *exec.Cmd, size proto.Size) error {
@@ -183,18 +214,17 @@ func (p *process) runTTY(cmd *exec.Cmd, size proto.Size) error {
 	})
 	done := make(chan struct{})
 	go func() { defer close(done); p.copyOut(pty, proto.TypeStdout) }()
-	p.wait(cmd)
-	// the pty reads EIO once every holder of the slave is gone; a
-	// background child keeping it bounds nothing, so stop reading here
+	status := p.reap(cmd)
+	// the pty reads EIO once every holder of the slave is gone; a child
+	// left holding it would keep it open, so stop reading after a drain
+	select {
+	case <-done:
+	case <-time.After(drainTimeout):
+	}
 	_ = pty.Close()
 	<-done
+	p.send(proto.TypeExit, codeBytes(int32(status)))
 	return nil
-}
-
-func (p *process) wait(cmd *exec.Cmd) {
-	_ = cmd.Wait()
-	untrack(cmd)
-	p.send(proto.TypeExit, codeBytes(int32(exitCode(cmd.ProcessState))))
 }
 
 // pumpInput relays the host's frames: stdin, resize, signals.

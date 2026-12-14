@@ -97,6 +97,18 @@ func TestRunEnvAndCwd(t *testing.T) {
 	}
 }
 
+// A child left holding stdout must not keep the exit from being reported.
+func TestRunBackgroundChildHoldsPipe(t *testing.T) {
+	start := time.Now()
+	r := runReq(t, proto.Request{Args: []string{"sh", "-c", "sleep 30 & echo up"}}, nil)
+	if r.stdout != "up\n" || r.exit != 0 {
+		t.Fatalf("%+v", r)
+	}
+	if d := time.Since(start); d > drainTimeout+3*time.Second {
+		t.Fatalf("exit reported after %v", d)
+	}
+}
+
 func TestRunNotFound(t *testing.T) {
 	if r := runReq(t, proto.Request{Args: []string{"no-such-command"}}, nil); !strings.Contains(r.errText, "not found") {
 		t.Fatalf("%+v", r)
