@@ -9,7 +9,8 @@ VM=$PWD
 tmp=$(mktemp -d); trap 'exec 7>&- 2>/dev/null || true; rm -rf "$tmp"' EXIT
 mkfifo "$tmp/in"
 # Keep the VM up on a shell that reads the fifo; it exits when the fifo closes.
-./out/sax-machine -cm -image none -mem 4096 -- /bin/ss < "$tmp/in" > "$tmp/vm.log" 2>&1 &
+# BuildKit's data is on tmpfs in this VM: memory is its disk
+./out/sax-machine -cm -image none -mem "${BUILD_MEM:-8192}" -- /bin/ss < "$tmp/in" > "$tmp/vm.log" 2>&1 &
 vmpid=$!
 exec 7>"$tmp/in"
 for _ in $(seq 1 100); do [ -S out/buildkitd.sock ] && grep -q "booted" "$tmp/vm.log" && break; sleep 0.1; done

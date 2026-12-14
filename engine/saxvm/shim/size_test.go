@@ -1,6 +1,7 @@
 package shim
 
 import (
+	"strings"
 	"testing"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
@@ -57,5 +58,18 @@ func TestResizeTo(t *testing.T) {
 	}
 	if _, _, err := resizeTo(vmm.Config{CPUs: 1, MemoryMiB: 512}, res(1024, 0)); err == nil {
 		t.Error("growth with no room accepted")
+	}
+}
+
+// Without CPU hotplug (arm64: Cloud Hypervisor gives the guest no ACPI), a
+// VM keeps the CPUs it booted with; its memory still grows.
+func TestResizeToNoCPUHotplug(t *testing.T) {
+	boot := vmm.Config{CPUs: 2, MaxCPUs: 8, MemoryMiB: 512, MaxMemoryMiB: 4096, NoCPUHotplug: true}
+	if cpus, mem, err := resizeTo(boot, res(1024, 200000)); err != nil || cpus != 2 || mem != 1024 {
+		t.Errorf("same CPUs, more memory: %d %d %v", cpus, mem, err)
+	}
+	_, _, err := resizeTo(boot, res(1024, 400000))
+	if err == nil || !strings.Contains(err.Error(), "arm64") {
+		t.Errorf("4 CPUs accepted: %v", err)
 	}
 }

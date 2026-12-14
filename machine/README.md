@@ -35,13 +35,23 @@ Not done yet:
 - `mkinitrd/` is a root-free newc cpio+gzip writer. The initrd holds `/init` (sax-init) and `/bin/ss` (the sax shell, linux/arm64).
 
 ## Kernel
-`out/vmlinux` is the Kata Containers 3.17.0 arm64 kernel 6.12.28 (`vmlinux-6.12.28-153` from `kata-static-3.17.0-arm64.tar.xz`), the same fallback Apple's containerization uses. It has virtio-pci, vsock, virtio-fs and devtmpfs built in. `out/` is gitignored.
+`out/vmlinux` is the machine's own arm64 kernel, built by `kernel/build.sh arm64 out` in Docker. It builds Linux 6.18.68 from the pinned source (`packaging/saxvm/pins.sh`) with `kernel/arm64.config`. That config is the Kata Containers 3.17.0 kernel's (which the machine used before), moved to 6.18 with `olddefconfig`, plus:
+- **KVM**, so saxvm runs containers in VMs inside the machine (nested virtualization: an M3 or later, macOS 15 or later);
+- **the legacy iptables tables**, which 6.17 made optional and the image's iptables-legacy needs;
+- **tmpfs xattrs**: overlayfs on tmpfs needs them, and BuildKit runs on tmpfs in `build-image.sh`.
+
+The build fails if `olddefconfig` would change the config. The guest-v* release publishes it as `vmlinux`.
 
 ```
-curl -LO https://github.com/kata-containers/kata-containers/releases/download/3.17.0/kata-static-3.17.0-arm64.tar.xz
-tar -xJf kata-static-3.17.0-arm64.tar.xz ./opt/kata/share/kata-containers/vmlinux-6.12.28-153
-cp opt/kata/share/kata-containers/vmlinux-6.12.28-153 out/vmlinux
+machine/kernel/build.sh arm64 machine/out   # TMPDIR must be in a folder Docker's VM shares (macOS)
 ```
+
+## saxvm in the machine
+With nested virtualization (`sax-machine -nested`, on by default for `-cm` where the Mac supports it), `/dev/kvm` exists in the machine, and `docker run --isolation vm` runs the container in its own Cloud Hypervisor VM inside it:
+- **Initrd:** the shim and agent ship in it next to the engine (`build.sh`), and sax-init copies them into the image's root.
+- **Image:** Cloud Hypervisor, virtiofsd and the guest kernel ship in it, from `packaging/saxvm/build-assets.sh arm64`, given as `SAXVM_ASSETS=DIR ./build-image.sh` (the `saxvm` build context).
+
+**Clock:** the guest's clock stands still while the Mac sleeps. The daemon checks every 30 s: when the Mac's wall clock has run ahead of its monotonic clock (it slept), and every 10 minutes, it sets the guest's clock with `sax-init settime`.
 
 ## Run
 ```
@@ -77,7 +87,7 @@ TCP only. Measured: 100 MB in 0.38 s (~275 MB/s), 20 parallel requests OK. A gue
 - `ss` is a proof-of-concept shell: no `-c`, no redirection. A real image needs busybox or an OCI rootfs.
 - No network device yet (that's milestone 3: gvisor-tap-vsock).
 - PID 1 does not reap orphans (TODO in `init/main.go`).
-- The guest clock isn't synced and there's no cgroups setup.
+- No cgroups setup (spike).
 
 ## Docker inside the VM (`-docker`)
 `-docker` turns on `-net` (Apple NAT card, DHCP in sax-init), shares `out/docker` read-only at `/opt/docker`, defaults to 2 GiB RAM,

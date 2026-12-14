@@ -5,6 +5,7 @@ package agent
 import (
 	"fmt"
 	"os"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -19,10 +20,21 @@ func vsockFile(fd int, name string) (*os.File, error) {
 	return os.NewFile(uintptr(fd), name), nil
 }
 
+// dialTimeout bounds the agent's connect to the host (the shim waits as
+// long for its hello). Linux's default, 2 s, is too short when the VM runs
+// nested (saxvm in the Mac's machine): the host accepts, the guest gives
+// up, and the shim writes the setup into a connection nobody reads.
+const dialTimeout = 10 * time.Second
+
 func vsockDial(port uint32) (*os.File, error) {
 	fd, err := unix.Socket(unix.AF_VSOCK, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
 	if err != nil {
 		return nil, fmt.Errorf("vsock socket: %w", err)
+	}
+	tv := unix.NsecToTimeval(dialTimeout.Nanoseconds())
+	if err := unix.SetsockoptTimeval(fd, unix.AF_VSOCK, unix.SO_VM_SOCKETS_CONNECT_TIMEOUT, &tv); err != nil {
+		unix.Close(fd)
+		return nil, fmt.Errorf("vsock connect timeout: %w", err)
 	}
 	if err := unix.Connect(fd, &unix.SockaddrVM{CID: hostCID, Port: port}); err != nil {
 		unix.Close(fd)

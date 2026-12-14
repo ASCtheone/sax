@@ -106,7 +106,7 @@ func createVM(ctx context.Context, cfg vmm.Config, dir string, r *taskAPI.Create
 	writePids(dir, vm)
 	g.cg = joinCgroup(ctx, sp, vm)
 	if err := sendSetup(ctl, setup); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w%s", err, vmm.ConsoleTail(dir))
 	}
 	go g.readControl()
 	return g, nil

@@ -21,20 +21,29 @@ refused() {
 }
 # the VM runtime under test: saxvm (sax's own) or kata
 rt=${VM_RUNTIME:-kata}
-work=$(mktemp -d)
+# bind mounts: on a Mac, TMPDIR must be in a folder the machine shares
+work=$(mktemp -d "${TMPDIR:-/tmp}/sax-vm-suite.XXXXXX")
 trap cleanup EXIT
 
 docker info --format '{{json .Runtimes}}' | grep -q "\"$rt\"" || fail "$rt not in /info's runtimes"
-host=$(uname -r)
+# Each kernel boot has its own boot_id: a container in a VM has another
+# one than the engine's host (a runc container's). Versions can't tell them
+# apart: the Mac machine's kernel and saxvm's guest kernel are both 6.18.
+boot='cat /proc/sys/kernel/random/boot_id'
+host_boot=$(docker run --rm alpine:3.22 sh -c "$boot")
+# with the engine on this host, runc shares this kernel
+if [ "$(uname -s)" = Linux ] && [ "${DOCKER_HOST#unix://}" != "$DOCKER_HOST" ]; then
+	[ "$host_boot" = "$(sh -c "$boot")" ] || fail "the default runtime is not runc"
+fi
+in_vm() { [ "$1" != "$host_boot" ]; } # in_vm BOOT_ID
 guest=$(docker run --rm --isolation vm alpine:3.22 uname -r)
-echo "host kernel $host, container kernel $guest"
-[ "$guest" != "$host" ] || fail "--isolation vm ran on the host kernel"
+echo "engine host kernel $(docker run --rm alpine:3.22 uname -r), container kernel $guest"
+in_vm "$(docker run --rm --isolation vm alpine:3.22 sh -c "$boot")" || fail "--isolation vm ran on the host kernel"
 [ -z "${GUEST_KERNEL:-}" ] || [ "$guest" = "$GUEST_KERNEL" ] || fail "guest kernel $guest, want $GUEST_KERNEL"
-[ "$(docker run --rm --runtime "$rt" alpine:3.22 uname -r)" = "$guest" ] || fail "--runtime $rt"
-[ "$(docker run --rm alpine:3.22 uname -r)" = "$host" ] || fail "the default runtime is not runc"
+in_vm "$(docker run --rm --runtime "$rt" alpine:3.22 sh -c "$boot")" || fail "--runtime $rt"
 docker run -d --name sax-vm-web --isolation vm alpine:3.22 sleep 300 >/dev/null
 [ "$(docker inspect -f '{{.HostConfig.Runtime}} {{.HostConfig.Isolation}}' sax-vm-web)" = "$rt vm" ] || fail "inspect"
-[ "$(docker exec sax-vm-web uname -r)" = "$guest" ] || fail "exec in the VM"
+in_vm "$(docker exec sax-vm-web sh -c "$boot")" || fail "exec in the VM"
 docker rm -f sax-vm-web >/dev/null
 
 # the things a container is used for, through the VM boundary
@@ -71,9 +80,9 @@ docker stats --no-stream --format '{{.MemUsage}}' sax-vm-a | grep -q / || fail "
 # stop, start and restart keep the VM
 docker stop -t 1 sax-vm-a >/dev/null
 docker start sax-vm-a >/dev/null
-[ "$(docker exec sax-vm-a uname -r)" = "$guest" ] || fail "start after stop"
+in_vm "$(docker exec sax-vm-a sh -c "$boot")" || fail "start after stop"
 docker restart -t 1 sax-vm-a >/dev/null
-[ "$(docker exec sax-vm-a uname -r)" = "$guest" ] || fail "restart"
+in_vm "$(docker exec sax-vm-a sh -c "$boot")" || fail "restart"
 docker rm -f sax-vm-a >/dev/null
 
 # two VM containers on a user network find each other by name
@@ -92,9 +101,16 @@ if [ "$rt" = saxvm ]; then
 	docker unpause sax-vm-a >/dev/null
 	docker exec sax-vm-a true || fail "exec after unpause"
 	[ "$(docker exec sax-vm-a nproc)" = 1 ] || fail "--cpus 1 boots one CPU"
-	docker update --memory 1g --memory-swap 2g --cpus 2 sax-vm-a >/dev/null
-	for i in $(seq 20); do [ "$(docker exec sax-vm-a nproc)" = 2 ] && break; sleep 0.25; done
-	[ "$(docker exec sax-vm-a nproc)" = 2 ] || fail "update --cpus 2 hotplugs a CPU"
+	if [ "$(docker exec sax-vm-a uname -m)" = aarch64 ]; then
+		# arm64: no CPU hotplug (no ACPI in the guest), memory only
+		out=$(docker update --cpus 2 sax-vm-a 2>&1) && fail "update --cpus 2 accepted on arm64"
+		grep -q "keeps the 1 CPUs it booted with" <<<"$out" || fail "update --cpus 2: $out"
+		docker update --memory 1g --memory-swap 2g sax-vm-a >/dev/null
+	else
+		docker update --memory 1g --memory-swap 2g --cpus 2 sax-vm-a >/dev/null
+		for i in $(seq 20); do [ "$(docker exec sax-vm-a nproc)" = 2 ] && break; sleep 0.25; done
+		[ "$(docker exec sax-vm-a nproc)" = 2 ] || fail "update --cpus 2 hotplugs a CPU"
+	fi
 	mem=$(docker exec sax-vm-a sh -c 'free -m | awk "/Mem:/ {print \$2}"')
 	[ "$mem" -ge 800 ] || fail "update --memory 1g hotplugs memory (have $mem MiB)"
 	docker rm -f sax-vm-a >/dev/null
