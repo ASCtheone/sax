@@ -56,13 +56,30 @@ func readonlyPaths(root string, paths []string) error {
 		}
 		err = unix.MountSetattr(-1, dest, unix.AT_RECURSIVE|unix.AT_SYMLINK_NOFOLLOW, &unix.MountAttr{Attr_set: unix.MOUNT_ATTR_RDONLY})
 		if errors.Is(err, unix.ENOSYS) {
-			err = unix.Mount("", dest, "", unix.MS_BIND|unix.MS_REMOUNT|unix.MS_RDONLY, "")
+			err = remountReadonly(dest)
 		}
 		if err != nil {
 			return fmt.Errorf("read-only %s: %w", p, err)
 		}
 	}
 	return nil
+}
+
+// remountReadonly makes a bind read-only on kernels without
+// mount_setattr, keeping its nosuid, nodev and noexec (a bind remount
+// replaces the flags).
+func remountReadonly(dest string) error {
+	var st unix.Statfs_t
+	if err := unix.Statfs(dest, &st); err != nil {
+		return err
+	}
+	flags := uintptr(unix.MS_BIND | unix.MS_REMOUNT | unix.MS_RDONLY)
+	for _, f := range [][2]int64{{unix.ST_NOSUID, unix.MS_NOSUID}, {unix.ST_NODEV, unix.MS_NODEV}, {unix.ST_NOEXEC, unix.MS_NOEXEC}} {
+		if st.Flags&f[0] != 0 {
+			flags |= uintptr(f[1])
+		}
+	}
+	return unix.Mount("", dest, "", flags, "")
 }
 
 // newRootDir is where the container's root waits while the share is

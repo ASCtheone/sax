@@ -74,14 +74,21 @@ func TestDefaultAndNames(t *testing.T) {
 				t.Errorf("%s %s: %#x, want %#x", a.Name, name, got, want)
 			}
 		}
-		// another ABI gets the default
-		if got := run(t, f, 0x40000003, nr(t, a, "read")); got != retErrno|38 {
+		// another ABI is killed
+		if got := run(t, f, 0x40000003, nr(t, a, "read")); got != retKillProcess {
 			t.Errorf("%s foreign arch: %#x", a.Name, got)
 		}
 	}
-	f := compile(t, &specs.LinuxSeccomp{DefaultAction: specs.ActErrno, Syscalls: []specs.LinuxSyscall{{Names: []string{"read"}, Action: specs.ActAllow}}}, AMD64)
-	if got := run(t, f, AMD64.Audit, 0x40000000|nr(t, AMD64, "read")); got != retErrno|errnoEPERM {
-		t.Errorf("x32 read: %#x", got)
+	// even with a deny-list profile (default ALLOW)
+	f := compile(t, &specs.LinuxSeccomp{DefaultAction: specs.ActAllow, Syscalls: []specs.LinuxSyscall{{Names: []string{"unshare"}, Action: specs.ActErrno}}}, AMD64)
+	if got := run(t, f, AMD64.Audit, 0x40000000|nr(t, AMD64, "unshare")); got != retKillProcess {
+		t.Errorf("x32 unshare: %#x", got)
+	}
+	if got := run(t, f, 0x40000003, 310); got != retKillProcess {
+		t.Errorf("i386 under an allow default: %#x", got)
+	}
+	if got := run(t, f, AMD64.Audit, nr(t, AMD64, "unshare")); got != retErrno|errnoEPERM {
+		t.Errorf("unshare: %#x", got)
 	}
 }
 
@@ -151,8 +158,7 @@ func TestRules(t *testing.T) {
 }
 
 // A profile allowing every syscall by name (Docker's default is about
-// this size) still assembles: the arch checks reach the default return
-// through a nearby copy.
+// this size) assembles: no jump is long.
 func TestLargeProfile(t *testing.T) {
 	for _, a := range []Arch{AMD64, ARM64} {
 		var names []string
@@ -168,7 +174,7 @@ func TestLargeProfile(t *testing.T) {
 		if len(f.Program) < 600 {
 			t.Fatalf("%s: %d instructions", a.Name, len(f.Program))
 		}
-		if got := run(t, f, 0xdead, nr(t, a, "read")); got != retErrno|errnoEPERM {
+		if got := run(t, f, 0xdead, nr(t, a, "read")); got != retKillProcess {
 			t.Errorf("%s foreign: %#x", a.Name, got)
 		}
 		if got := run(t, f, a.Audit, nr(t, a, "ptrace")); got != retErrno|errnoEPERM {

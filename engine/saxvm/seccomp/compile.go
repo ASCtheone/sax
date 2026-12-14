@@ -41,7 +41,10 @@ type Filter struct {
 
 // Compile turns s into a filter for arch. Syscalls arch doesn't have are
 // skipped, as libseccomp does; so are rules whose action is the default.
-// Syscalls from another ABI than arch's get the default action.
+// A syscall from another ABI than arch's (i386, x32, arm32) kills the
+// process whatever the default, as libseccomp's bad-arch action: the
+// profile's names and numbers are arch's, and a deny-list profile must not
+// be bypassed through a compat ABI.
 func Compile(s *specs.LinuxSeccomp, arch Arch) (*Filter, error) {
 	def, err := action(s.DefaultAction, s.DefaultErrnoRet)
 	if err != nil {
@@ -53,10 +56,12 @@ func Compile(s *specs.LinuxSeccomp, arch Arch) (*Filter, error) {
 	}
 	a := &asm{}
 	a.emit(bpf.LoadAbsolute{Off: offArch, Size: 4})
-	a.jump(bpf.JumpEqual, arch.Audit, "", "default")
+	a.jump(bpf.JumpEqual, arch.Audit, "+1", "")
+	a.emit(bpf.RetConstant{Val: retKillProcess})
 	a.emit(bpf.LoadAbsolute{Off: offNr, Size: 4})
 	if arch.x32 != 0 {
-		a.jump(bpf.JumpBitsSet, arch.x32, "default", "")
+		a.jump(bpf.JumpBitsSet, arch.x32, "", "+1")
+		a.emit(bpf.RetConstant{Val: retKillProcess})
 	}
 	for i, r := range s.Syscalls {
 		ret, err := action(r.Action, r.ErrnoRet)
@@ -73,7 +78,6 @@ func Compile(s *specs.LinuxSeccomp, arch Arch) (*Filter, error) {
 			}
 		}
 	}
-	a.label("default")
 	a.emit(bpf.RetConstant{Val: def})
 	prog, err := a.assemble()
 	if err != nil {

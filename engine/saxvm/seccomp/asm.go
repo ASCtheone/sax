@@ -59,12 +59,9 @@ func (a *asm) target(at int, to string) (uint8, error) {
 	return uint8(d), nil
 }
 
-// assemble resolves the jumps. A jump too far for BPF's 8-bit offsets
-// to the shared default return goes through a nearer copy of it instead.
+// assemble resolves the jumps. All of them are short (within one rule),
+// which BPF's 8-bit offsets need.
 func (a *asm) assemble() ([]bpf.RawInstruction, error) {
-	if err := a.relayDefault(); err != nil {
-		return nil, err
-	}
 	for at, j := range a.jumps {
 		ji := a.ins[at].(bpf.JumpIf)
 		var err error
@@ -77,46 +74,4 @@ func (a *asm) assemble() ([]bpf.RawInstruction, error) {
 		a.ins[at] = ji
 	}
 	return bpf.Assemble(a.ins)
-}
-
-// relayDefault: the jumps to "default" are only the arch checks at the
-// start, which can be far from the end; they jump to a return of the
-// default placed right after them instead.
-func (a *asm) relayDefault() error {
-	end, ok := a.labels["default"]
-	if !ok {
-		return nil
-	}
-	ret := a.ins[end]
-	var first int = -1
-	for at, j := range a.jumps {
-		if j[0] == "default" || j[1] == "default" {
-			if at > first {
-				first = at
-			}
-		}
-	}
-	if first < 0 || end-first-1 <= 255 {
-		return nil
-	}
-	// after the last check: an always-taken jump over a copy of the return
-	at := first + 1
-	rest := append([]bpf.Instruction{bpf.Jump{Skip: 1}, ret}, a.ins[at:]...)
-	a.ins = append(a.ins[:at:at], rest...)
-	shift := func(p int) int {
-		if p >= at {
-			return p + 2
-		}
-		return p
-	}
-	jumps := map[int][2]string{}
-	for p, j := range a.jumps {
-		jumps[shift(p)] = j
-	}
-	a.jumps = jumps
-	for name, p := range a.labels {
-		a.labels[name] = shift(p)
-	}
-	a.labels["default"] = at + 1
-	return nil
 }

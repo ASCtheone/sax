@@ -7,6 +7,7 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -75,6 +76,7 @@ func boot() error {
 type agent struct {
 	root     string
 	filter   *seccomp.Filter
+	lastCap  int
 	mu       sync.Mutex
 	ready    bool
 	initSeen bool
@@ -102,6 +104,9 @@ func (a *agent) control(ctl io.ReadWriter) {
 			if err := a.setup(b); err != nil {
 				logf("setup: %v", err)
 				send(proto.TypeError, []byte(err.Error()))
+				if errors.As(err, new(fatal)) {
+					return
+				}
 				continue
 			}
 			send(proto.TypeOK, nil)
@@ -146,11 +151,16 @@ func (a *agent) setup(b []byte) error {
 	if err := readonlyPaths(a.root, s.ReadonlyPaths); err != nil {
 		return err
 	}
+	a.lastCap = lastCap() // the VM's /proc, before the switch
 	sys, err := switchRoot(a.root)
 	if err != nil {
-		return err
+		return fatal{err}
 	}
-	a.root, sysDir = "", sys
+	if err := checkProc(); err != nil {
+		return fatal{err}
+	}
+	a.root = ""
+	setSysDir(sys)
 	a.ready = true
 	return nil
 }
@@ -178,7 +188,7 @@ func (a *agent) serveProcess(c *os.File) {
 		p.fail(err)
 		return
 	}
-	if p.root, p.filter, err = a.admit(req.ID); err != nil {
+	if p.root, p.filter, p.lastCap, err = a.admit(req.ID); err != nil {
 		p.fail(err)
 		return
 	}
@@ -189,20 +199,26 @@ func (a *agent) serveProcess(c *os.File) {
 // admit lets a process start once the root is ready, and the init only once.
 // admit lets a process run once the container is set up (the init only
 // once), and gives its root and seccomp filter.
-func (a *agent) admit(id string) (string, *seccomp.Filter, error) {
+func (a *agent) admit(id string) (string, *seccomp.Filter, int, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.ready {
-		return "", nil, fmt.Errorf("the container is not set up")
+		return "", nil, 0, fmt.Errorf("the container is not set up")
 	}
 	if id == "init" {
 		if a.initSeen {
-			return "", nil, fmt.Errorf("the container's process has already run")
+			return "", nil, 0, fmt.Errorf("the container's process has already run")
 		}
 		a.initSeen = true
 	}
-	return a.root, a.filter, nil
+	return a.root, a.filter, a.lastCap, nil
 }
+
+// fatal is a setup error the VM can't recover from (a half-switched
+// root): the agent reports it and powers off.
+type fatal struct{ error }
+
+func (f fatal) Unwrap() error { return f.error }
 
 func powerOff() {
 	unix.Sync()

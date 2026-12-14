@@ -4,10 +4,12 @@ package agent
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
+	"golang.org/x/net/bpf"
 
 	"github.com/asc/sax/engine/saxvm/proto"
 	"github.com/asc/sax/engine/saxvm/seccomp"
@@ -102,5 +104,32 @@ func TestExecSeccomp(t *testing.T) {
 	}
 	if r := runReq(t, proto.Request{Args: []string{"mkdir", dir + "/y"}}, nil); r.exit != 0 {
 		t.Fatalf("without a filter: %+v", r)
+	}
+}
+
+// A missing working directory is created, as runc does.
+func TestExecCreatesCwd(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "new", "wd")
+	r := runReq(t, proto.Request{Args: []string{"pwd"}, Cwd: dir}, nil)
+	if r.exit != 0 || strings.TrimSpace(r.stdout) != dir {
+		t.Fatalf("%+v", r)
+	}
+}
+
+// A seccomp program larger than an environment variable may be still
+// reaches the helper (it is sent over a pipe).
+func TestExecLargeFilter(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("installing a filter without no_new_privs needs root")
+	}
+	prog := make([]bpf.RawInstruction, 0, 3900)
+	for len(prog) < 3899 {
+		prog = append(prog, bpf.RawInstruction{Op: 0x20}) // ld [0]
+	}
+	prog = append(prog, bpf.RawInstruction{Op: 0x06, K: 0x7fff0000}) // ret allow
+	p := &process{filter: &seccomp.Filter{Program: prog}}
+	r := runWith(t, p, proto.Request{Args: []string{"echo", "ok"}})
+	if r.exit != 0 || r.stdout != "ok\n" {
+		t.Fatalf("%+v", r)
 	}
 }
