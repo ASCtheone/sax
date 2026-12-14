@@ -31,9 +31,17 @@ docker info --format '{{json .Runtimes}}' | grep -q "\"$rt\"" || fail "$rt not i
 # apart: the Mac machine's kernel and saxvm's guest kernel are both 6.18.
 boot='cat /proc/sys/kernel/random/boot_id'
 host_boot=$(docker run --rm alpine:3.22 sh -c "$boot")
-# with the engine on this host, runc shares this kernel
-if [ "$(uname -s)" = Linux ] && [ "${DOCKER_HOST#unix://}" != "$DOCKER_HOST" ]; then
+# with the engine on this host (DOCKER_HOST unset or a unix socket), runc
+# shares this kernel; elsewhere (a Mac's machine) a runc container's
+# kernel is the engine's: the same boot every time, unlike a VM's
+case "${DOCKER_HOST:-unix://}" in
+unix://*) local_engine=1 ;;
+*) local_engine= ;;
+esac
+if [ "$(uname -s)" = Linux ] && [ -n "$local_engine" ]; then
 	[ "$host_boot" = "$(sh -c "$boot")" ] || fail "the default runtime is not runc"
+else
+	[ "$host_boot" = "$(docker run --rm alpine:3.22 sh -c "$boot")" ] || fail "the default runtime is not runc (a new kernel each run)"
 fi
 in_vm() { [ "$1" != "$host_boot" ]; } # in_vm BOOT_ID
 guest=$(docker run --rm --isolation vm alpine:3.22 uname -r)

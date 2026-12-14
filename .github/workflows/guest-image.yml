@@ -8,7 +8,7 @@ name: Guest image
 # Windows) as a GitHub release.
 on:
   pull_request:
-    paths: ["machine/image/**", "machine/kernel/**", "machine/build-wsl.sh", "machine/cmd/sax-init/**", "packaging/saxvm/**", ".github/workflows/guest-image.yml"]
+    paths: ["machine/image/**", "machine/kernel/**", "machine/build-wsl.sh", "machine/build-image.sh", "machine/cmd/sax-init/**", "packaging/saxvm/**", "engine/saxvm/**", "engine/cmd/containerd-shim-saxvm-v1/**", "engine/cmd/saxvm-agent/**", ".github/workflows/guest-image.yml"]
   push:
     tags: ["guest-v*"]
   workflow_dispatch:

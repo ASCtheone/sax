@@ -20,10 +20,12 @@ func vsockFile(fd int, name string) (*os.File, error) {
 	return os.NewFile(uintptr(fd), name), nil
 }
 
-// dialTimeout bounds the agent's connect to the host (the shim waits as
-// long for its hello). Linux's default, 2 s, is too short when the VM runs
-// nested (saxvm in the Mac's machine): the host accepts, the guest gives
-// up, and the shim writes the setup into a connection nobody reads.
+// dialTimeout bounds the agent's connect to the host. The shim's own wait
+// (helloTimeout, from before the VM boots) ends first and kills the VM, so
+// this only has to outlast a slow accept. Linux's default, 2 s, is too
+// short when the VM runs nested (saxvm in the Mac's machine): the host
+// accepts, the guest gives up, and the shim writes the setup into a
+// connection nobody reads.
 const dialTimeout = 10 * time.Second
 
 func vsockDial(port uint32) (*os.File, error) {

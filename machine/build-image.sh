@@ -3,6 +3,8 @@
 # BuildKit running in the spike VM itself (needs out/cm from the -cm setup).
 # CI builds the same Dockerfile with: docker buildx build --output type=local,dest=out/image image
 set -euo pipefail
+# a relative SAXVM_ASSETS is from where the script was run
+[ -z "${SAXVM_ASSETS:-}" ] || SAXVM_ASSETS=$(cd "$SAXVM_ASSETS" && pwd)
 cd "$(dirname "$0")"
 VM=$PWD
 [ -x out/buildctl ] || { echo "missing out/buildctl (see README.md, -cm)"; exit 1; }
@@ -19,7 +21,7 @@ mkdir -p out/image
 saxvm=()
 [ -z "${SAXVM_ASSETS:-}" ] || saxvm=(--opt context:saxvm=local:saxvm --local "saxvm=$SAXVM_ASSETS")
 ./out/buildctl --addr "unix://$VM/out/buildkitd.sock" build --progress=plain \
-  --frontend dockerfile.v0 --local context=image --local dockerfile=image "${saxvm[@]}" \
+  --frontend dockerfile.v0 --local context=image --local dockerfile=image ${saxvm[@]+"${saxvm[@]}"} \
   --output type=local,dest=out/image
 echo exit >&7; exec 7>&-; wait $vmpid || true
 (cd out/image && shasum -a 256 -c rootfs.erofs.sha256)

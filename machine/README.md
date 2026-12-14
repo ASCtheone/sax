@@ -51,7 +51,7 @@ With nested virtualization (`sax-machine -nested`, on by default for `-cm` where
 - **Initrd:** the shim and agent ship in it next to the engine (`build.sh`), and sax-init copies them into the image's root.
 - **Image:** Cloud Hypervisor, virtiofsd and the guest kernel ship in it, from `packaging/saxvm/build-assets.sh arm64`, given as `SAXVM_ASSETS=DIR ./build-image.sh` (the `saxvm` build context).
 
-**Clock:** the guest's clock stands still while the Mac sleeps. The daemon checks every 30 s: when the Mac's wall clock has run ahead of its monotonic clock (it slept), and every 10 minutes, it sets the guest's clock with `sax-init settime`.
+**Clock:** the guest's clock stands still while the Mac sleeps. The daemon checks every 30 s: when the Mac's wall clock has run ahead of its monotonic clock (it slept), and every 10 minutes, it sets the guest's clock with `sax-init settime` (a sync after sleep is retried until it works). A saxvm VM inside the machine keeps its own clock: a VM container that lives through a sleep has stale time until it restarts.
 
 ## Run
 ```
