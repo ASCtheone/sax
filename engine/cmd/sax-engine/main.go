@@ -61,9 +61,18 @@ func (r *runtimeFlags) Set(v string) error { *r = append(*r, v); return nil }
 // VM. Found on PATH, it is the kata runtime and --isolation vm's.
 const kataShim = "containerd-shim-kata-v2"
 
+// saxvmShim is sax's own VM runtime (engine/saxvm): each container in its
+// own Cloud Hypervisor VM, booting in well under a second.
+const saxvmShim = "containerd-shim-saxvm-v1"
+
 // runtimes builds the engine's runtime table from the flags.
 func runtimes(o options, lookPath func(string) (string, error)) (containers.Runtimes, error) {
 	rt := containers.DefaultRuntimes()
+	if _, err := lookPath(saxvmShim); err == nil {
+		if err := rt.Add("saxvm", "io.containerd.saxvm.v1"); err != nil {
+			return rt, err
+		}
+	}
 	if _, err := lookPath(kataShim); err == nil {
 		if err := rt.Add("kata", "io.containerd.kata.v2"); err != nil {
 			return rt, err
@@ -80,10 +89,16 @@ func runtimes(o options, lookPath func(string) (string, error)) (containers.Runt
 	}
 	vm := o.vmRuntime
 	if vm == "" {
-		if !rt.IsVM("kata") {
+		// sax's own first: it boots far faster than Kata
+		for _, name := range []string{"saxvm", "kata"} {
+			if rt.IsVM(name) {
+				vm = name
+				break
+			}
+		}
+		if vm == "" {
 			return rt, nil
 		}
-		vm = "kata"
 	}
 	if err := rt.SetVM(vm); err != nil {
 		return rt, fmt.Errorf("--vm-runtime: %w", err)

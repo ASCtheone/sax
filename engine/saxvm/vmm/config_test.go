@@ -1,0 +1,72 @@
+package vmm
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func touch(t *testing.T, p string) {
+	t.Helper()
+	if err := os.WriteFile(p, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoadConfigFromSelfDir(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"cloud-hypervisor", "virtiofsd", "vmlinux", "saxvm-agent"} {
+		touch(t, filepath.Join(dir, n))
+	}
+	c, err := LoadConfig(filepath.Join(dir, "none.json"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Kernel != filepath.Join(dir, "vmlinux") || c.CPUs != defaultCPUs || c.MemoryMiB != defaultMemoryMiB {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestLoadConfigFile(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"clh", "vfsd", "k", "a"} {
+		touch(t, filepath.Join(dir, n))
+	}
+	cfg := filepath.Join(dir, "saxvm.json")
+	body := `{"cloud_hypervisor":"` + dir + `/clh","virtiofsd":"` + dir + `/vfsd","kernel":"` + dir + `/k","agent":"` + dir + `/a","cpus":4,"memory_mib":512}`
+	touch(t, cfg)
+	_ = os.WriteFile(cfg, []byte(body), 0o644)
+	c, err := LoadConfig(cfg, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.CloudHypervisor != dir+"/clh" || c.CPUs != 4 || c.MemoryMiB != 512 {
+		t.Fatalf("%+v", c)
+	}
+}
+
+func TestLoadConfigErrors(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "saxvm.json")
+	_ = os.WriteFile(cfg, []byte("{"), 0o644)
+	if _, err := LoadConfig(cfg, dir); err == nil {
+		t.Fatal("bad json accepted")
+	}
+	_ = os.WriteFile(cfg, []byte(`{"kernel":"`+dir+`/missing"}`), 0o644)
+	for _, n := range []string{"cloud-hypervisor", "virtiofsd", "saxvm-agent"} {
+		touch(t, filepath.Join(dir, n))
+	}
+	if _, err := LoadConfig(cfg, dir); err == nil {
+		t.Fatal("missing kernel accepted")
+	}
+	_ = os.Remove(cfg)
+	_ = os.Remove(filepath.Join(dir, "saxvm-agent"))
+	t.Setenv("PATH", "")
+	saved := assetDirs
+	assetDirs = nil
+	defer func() { assetDirs = saved }()
+	if _, err := LoadConfig(cfg, dir); err == nil || !strings.Contains(err.Error(), "vmlinux") {
+		t.Fatalf("want vmlinux not found, got %v", err)
+	}
+}

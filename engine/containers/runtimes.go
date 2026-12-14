@@ -13,7 +13,8 @@ import (
 // Runtimes is the engine's table of OCI runtimes, as dockerd's
 // --add-runtime: a name (docker run --runtime NAME) for each containerd
 // shim. A runtime whose shim runs each container in its own virtual
-// machine (Kata Containers: io.containerd.kata*) is a VM runtime, and gets
+// machine (sax's own io.containerd.saxvm*, Kata Containers'
+// io.containerd.kata*) is a VM runtime, and gets
 // the VM restrictions however it is picked; the one named by SetVM is what
 // --isolation vm uses.
 type Runtimes struct {
@@ -34,7 +35,9 @@ func DefaultRuntimes() Runtimes {
 }
 
 // vmShim reports whether a containerd shim type runs containers in VMs.
-func vmShim(shim string) bool { return strings.HasPrefix(shim, "io.containerd.kata") }
+func vmShim(shim string) bool {
+	return strings.HasPrefix(shim, "io.containerd.saxvm") || strings.HasPrefix(shim, "io.containerd.kata")
+}
 
 // Add registers name for containerd shim type shim (io.containerd.NAME.vN).
 func (r *Runtimes) Add(name, shim string) error {
@@ -59,7 +62,7 @@ func (r *Runtimes) Add(name, shim string) error {
 // SetVM makes name --isolation vm's runtime; it must be a VM runtime.
 func (r *Runtimes) SetVM(name string) error {
 	if !r.IsVM(name) {
-		return fmt.Errorf("runtime %q is not a VM runtime this engine has (a Kata shim, io.containerd.kata*)", name)
+		return fmt.Errorf("runtime %q is not a VM runtime this engine has (io.containerd.saxvm* or a Kata shim, io.containerd.kata*)", name)
 	}
 	r.vm = name
 	return nil
@@ -109,7 +112,7 @@ func (r Runtimes) Resolve(hc container.HostConfig) (name, shim string, err error
 	case "", "default":
 	case "vm":
 		if r.vm == "" {
-			return "", "", errs.Invalid("isolation vm: this engine has no VM runtime (install Kata Containers: containerd-shim-kata-v2)")
+			return "", "", errs.Invalid("isolation vm: this engine has no VM runtime (install sax's containerd-shim-saxvm-v1, or Kata Containers' containerd-shim-kata-v2)")
 		}
 		if name != "" && !r.IsVM(name) {
 			return "", "", errs.Invalid(fmt.Sprintf("isolation vm conflicts with --runtime %s (not a VM runtime)", name))

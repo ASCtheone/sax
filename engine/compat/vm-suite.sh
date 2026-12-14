@@ -18,18 +18,20 @@ refused() {
 	if out=$(docker run --rm "${@:1:$#-1}" 2>&1); then fail "accepted: ${*:1:$#-1}"; fi
 	grep -qF "$want" <<<"$out" || fail "${*:1:$#-1}: want \"$want\", got: $out"
 }
+# the VM runtime under test: saxvm (sax's own) or kata
+rt=${VM_RUNTIME:-kata}
 work=$(mktemp -d)
 trap cleanup EXIT
 
-docker info --format '{{json .Runtimes}}' | grep -q '"kata"' || fail "kata not in /info's runtimes"
+docker info --format '{{json .Runtimes}}' | grep -q "\"$rt\"" || fail "$rt not in /info's runtimes"
 host=$(uname -r)
 guest=$(docker run --rm --isolation vm alpine:3.22 uname -r)
 echo "host kernel $host, container kernel $guest"
 [ "$guest" != "$host" ] || fail "--isolation vm ran on the host kernel"
-[ "$(docker run --rm --runtime kata alpine:3.22 uname -r)" = "$guest" ] || fail "--runtime kata"
+[ "$(docker run --rm --runtime "$rt" alpine:3.22 uname -r)" = "$guest" ] || fail "--runtime $rt"
 [ "$(docker run --rm alpine:3.22 uname -r)" = "$host" ] || fail "the default runtime is not runc"
 docker run -d --name sax-vm-web --isolation vm alpine:3.22 sleep 300 >/dev/null
-[ "$(docker inspect -f '{{.HostConfig.Runtime}} {{.HostConfig.Isolation}}' sax-vm-web)" = "kata vm" ] || fail "inspect"
+[ "$(docker inspect -f '{{.HostConfig.Runtime}} {{.HostConfig.Isolation}}' sax-vm-web)" = "$rt vm" ] || fail "inspect"
 [ "$(docker exec sax-vm-web uname -r)" = "$guest" ] || fail "exec in the VM"
 docker rm -f sax-vm-web >/dev/null
 
@@ -52,7 +54,7 @@ refused --isolation vm --network host alpine:3.22 true "can't use --network host
 hostid=$(docker network inspect -f '{{.Id}}' host)
 refused --isolation vm --network "$hostid" alpine:3.22 true "can't use"
 refused --isolation vm --privileged alpine:3.22 true "can't use --privileged"
-refused --runtime kata --pid host alpine:3.22 true "can't use --pid host"
+refused --runtime "$rt" --pid host alpine:3.22 true "can't use --pid host"
 refused --isolation hyperv alpine:3.22 true "invalid isolation"
 refused --runtime nope alpine:3.22 true "unknown or invalid runtime name: nope"
 
