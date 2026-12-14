@@ -11,6 +11,9 @@
 # host must allow unprivileged user namespaces (on Ubuntu 24.04 and later:
 # sysctl kernel.apparmor_restrict_unprivileged_userns=0, or sax's AppArmor
 # profile for rootlesskit loaded on the host).
+# VM=1 also checks saxvm (docker run --isolation vm) as installed: from the
+# tarball, or from the sax-vm package next to PACKAGE; GUEST_KERNEL=VERSION
+# checks the VM's kernel. Needs /dev/kvm on the host.
 set -eu
 
 distro=${1:?usage: test-distro.sh ubuntu|fedora|arch PACKAGE}
@@ -121,6 +124,27 @@ rootless_up() {
 	inside 'runuser -u saxuser -- sh -c "cd /tmp && nohup nsenter -U --preserve-credentials -m -n -t \$(cat /run/user/\$(id -u)/sax/rootlesskit/child_pid) /usr/local/bin/registry serve /tmp/registry-rootless.yml >/tmp/registry.log 2>&1 &"'
 }
 
+# vm_check installs saxvm (unless the tarball did) and runs a container in
+# its own VM on the distribution's containerd
+vm_check() {
+	case $pkg in
+	*.deb) vmpkg=$(ls "$(dirname "$pkg")"/sax-vm_*.deb) && docker cp "$vmpkg" "$name:/root/sax-vm.deb" && inside 'apt-get install -y /root/sax-vm.deb >/dev/null' ;;
+	*.rpm) vmpkg=$(ls "$(dirname "$pkg")"/sax-vm-[0-9]*.rpm) && docker cp "$vmpkg" "$name:/root/sax-vm.rpm" && inside 'dnf install -y /root/sax-vm.rpm >/dev/null' ;;
+	esac
+	inside 'export DOCKER_HOST=unix:///run/sax/engine.sock; i=0; until docker info --format "{{json .Runtimes}}" 2>/dev/null | grep -q saxvm || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done' || true
+	if guest=$(inside 'DOCKER_HOST=unix:///run/sax/engine.sock docker run --rm --isolation vm alpine:3.22 uname -r' 2>/tmp/vm-$$.log) &&
+		{ [ -z "${GUEST_KERNEL:-}" ] || [ "$guest" = "$GUEST_KERNEL" ]; }; then
+		echo "== $distro: saxvm works (guest kernel $guest)"
+		rm -f /tmp/vm-$$.log
+	else
+		echo "== $distro: saxvm FAILED (guest kernel '${guest:-}', want '${GUEST_KERNEL:-any}')"
+		cat /tmp/vm-$$.log
+		rm -f /tmp/vm-$$.log
+		inside 'journalctl -u sax-engine -n 20 --no-pager; journalctl -u containerd -n 30 --no-pager'
+		exit 1
+	fi
+}
+
 mode=
 suite='DOCKER_HOST=unix:///run/sax/engine.sock BUILDKIT_ADDR=unix:///run/sax/buildkit/buildkitd.sock SAX_BUILD=$(command -v sax-build) bash -x /usr/local/bin/cli-suite.sh > /tmp/suite.log 2>&1'
 if [ "${ROOTLESS:-}" = 1 ]; then
@@ -171,6 +195,7 @@ UNIT
 		exit 1
 	fi
 	rm -f /tmp/unit-$$.log
+	[ "${VM:-}" != 1 ] || vm_check
 else
 	echo "== $distro: suite FAILED; last lines:"
 	inside 'tail -25 /tmp/suite.log; journalctl -u sax-engine -n 20 --no-pager; journalctl _UID=$(id -u saxuser) -n 30 --no-pager'

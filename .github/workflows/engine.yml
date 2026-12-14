@@ -4,10 +4,10 @@ name: Engine
 # the runner's containerd with the real docker CLI as the client.
 on:
   pull_request:
-    paths: ["engine/**", "internal/sandbox/**", "cmd_cm_sandbox*.go", ".github/workflows/engine.yml"]
+    paths: ["engine/**", "internal/sandbox/**", "cmd_cm_sandbox*.go", "packaging/saxvm/**", ".github/workflows/engine.yml"]
   push:
     branches: [main]
-    paths: ["engine/**", "internal/sandbox/**", "cmd_cm_sandbox*.go"]
+    paths: ["engine/**", "internal/sandbox/**", "cmd_cm_sandbox*.go", "packaging/saxvm/**"]
 
 permissions:
   contents: read
@@ -234,17 +234,24 @@ jobs:
           (cd /tmp && sha256sum -c $f.sha256)
           sudo mkdir -p /opt/cni/bin
           sudo tar -xzf /tmp/$f -C /opt/cni/bin ./bridge ./host-local ./loopback ./firewall
-      - name: Cloud Hypervisor, virtiofsd and a kernel (from Kata's release)
-        env:
-          KATA_VERSION: "4.4.0"
-          KATA_SHA256: ccbc0cbc591089d0c57012b78da64b23ef43e0bac0f869dc7bfebe8588c33986
+      - name: saxvm's kernel, Cloud Hypervisor and virtiofsd (cached build)
+        id: assets
+        uses: actions/cache@v4
+        with:
+          path: dist/saxvm-amd64
+          key: saxvm-assets-amd64-${{ hashFiles('packaging/saxvm/**') }}
+      - name: Build saxvm's assets
+        if: steps.assets.outputs.cache-hit != 'true'
+        working-directory: .
+        run: packaging/saxvm/build-assets.sh amd64 dist/saxvm-amd64
+      - name: Install saxvm's assets
+        working-directory: .
         run: |
-          f=kata-static-${KATA_VERSION}-amd64.tar.zst
-          curl -fsSLo /tmp/$f https://github.com/kata-containers/kata-containers/releases/download/${KATA_VERSION}/$f
-          echo "${KATA_SHA256}  /tmp/$f" | sha256sum -c
-          sudo tar --zstd -xf /tmp/$f -C /
-          rm /tmp/$f
-          sudo /opt/kata/bin/cloud-hypervisor --version
+          sudo install -d /usr/local/libexec/sax
+          sudo install -m 755 dist/saxvm-amd64/cloud-hypervisor dist/saxvm-amd64/virtiofsd /usr/local/libexec/sax/
+          sudo install -m 644 dist/saxvm-amd64/vmlinux /usr/local/libexec/sax/
+          sudo /usr/local/libexec/sax/cloud-hypervisor --version
+          cat dist/saxvm-amd64/VERSIONS
       - name: saxvm unit tests as root
         run: sudo env "PATH=$PATH" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" go test -race -cover ./saxvm/...
       - name: saxvm shim and agent
@@ -252,9 +259,8 @@ jobs:
           go build -o /tmp/containerd-shim-saxvm-v1 ./cmd/containerd-shim-saxvm-v1
           CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /tmp/saxvm-agent ./cmd/saxvm-agent
           sudo install -m 755 /tmp/containerd-shim-saxvm-v1 /usr/local/bin/
-          sudo install -D -m 755 /tmp/saxvm-agent /opt/sax/vm/saxvm-agent
-          sudo mkdir -p /etc/sax
-          echo '{"cloud_hypervisor":"/opt/kata/bin/cloud-hypervisor","virtiofsd":"/opt/kata/libexec/virtiofsd","kernel":"/opt/kata/share/kata-containers/vmlinux.container"}' | sudo tee /etc/sax/saxvm.json
+          # the shim finds its parts in ../libexec/sax: no /etc/sax/saxvm.json
+          sudo install -m 755 /tmp/saxvm-agent /usr/local/libexec/sax/saxvm-agent
       - name: --isolation vm on saxvm against sax-engine
         run: |
           go build -o /tmp/sax-engine ./cmd/sax-engine
@@ -263,7 +269,8 @@ jobs:
           sudo chmod 666 /tmp/sax/engine.sock
           grep -q 'isolation vm: runtime saxvm' /tmp/sax-engine.log || { echo 'the engine did not find containerd-shim-saxvm-v1'; exit 1; }
           DOCKER_HOST=unix:///tmp/sax/engine.sock compat/vm-boot.sh
-          DOCKER_HOST=unix:///tmp/sax/engine.sock VM_RUNTIME=saxvm compat/vm-suite.sh
+          DOCKER_HOST=unix:///tmp/sax/engine.sock VM_RUNTIME=saxvm \
+            GUEST_KERNEL=$(awk '$1 == "kernel" {print $2}' ../dist/saxvm-amd64/VERSIONS) compat/vm-suite.sh
       - name: Engine and VM logs
         if: always()
         run: |

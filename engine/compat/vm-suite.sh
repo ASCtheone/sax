@@ -3,6 +3,7 @@
 # through the engine's VM runtime (Kata Containers, or saxvm with
 # VM_RUNTIME=saxvm), against a sax engine that found its shim:
 #   DOCKER_HOST=unix:///run/sax/engine.sock engine/compat/vm-suite.sh
+# GUEST_KERNEL=VERSION also checks the VM boots that kernel (saxvm's own).
 # Needs KVM, curl, and the docker CLI.
 set -euo pipefail
 : "${DOCKER_HOST:?DOCKER_HOST must name the sax engine}"
@@ -28,6 +29,7 @@ host=$(uname -r)
 guest=$(docker run --rm --isolation vm alpine:3.22 uname -r)
 echo "host kernel $host, container kernel $guest"
 [ "$guest" != "$host" ] || fail "--isolation vm ran on the host kernel"
+[ -z "${GUEST_KERNEL:-}" ] || [ "$guest" = "$GUEST_KERNEL" ] || fail "guest kernel $guest, want $GUEST_KERNEL"
 [ "$(docker run --rm --runtime "$rt" alpine:3.22 uname -r)" = "$guest" ] || fail "--runtime $rt"
 [ "$(docker run --rm alpine:3.22 uname -r)" = "$host" ] || fail "the default runtime is not runc"
 docker run -d --name sax-vm-web --isolation vm alpine:3.22 sleep 300 >/dev/null
