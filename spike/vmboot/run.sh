@@ -13,7 +13,7 @@ CLH=$KATA/bin/cloud-hypervisor
 VFSD=$KATA/libexec/virtiofsd
 KERNEL=$KATA/share/kata-containers/vmlinux.container
 mkdir -p "$OUT/rootfs" "$OUT/ird"
-[ -x "$OUT/rootfs/bin/true" ] || { echo "put a rootfs (e.g. alpine minirootfs) in $OUT/rootfs" >&2; exit 1; }
+[ -d "$OUT/rootfs/bin" ] || { echo "put a rootfs (e.g. alpine minirootfs) in $OUT/rootfs" >&2; exit 1; }
 cp "$OUT/init" "$OUT/ird/init"
 (cd "$OUT/ird" && find . | cpio -o -H newc --quiet) >"$OUT/initrd.cpio"
 ms() { date +%s%3N; }
