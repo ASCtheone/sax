@@ -1,0 +1,282 @@
+//go:build linux
+
+package agent
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+
+	"github.com/asc/sax/engine/saxvm/proto"
+	"github.com/containerd/console"
+	securejoin "github.com/cyphar/filepath-securejoin"
+	"golang.org/x/sys/unix"
+)
+
+const defaultPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+// process runs one Request on conn: it answers TypeOK with the pid (or
+// TypeError), relays stdin, resize and signal frames in, output frames out,
+// and ends with TypeExit.
+type process struct {
+	conn io.ReadWriter
+	root string
+	wmu  sync.Mutex
+}
+
+func (p *process) send(typ byte, b []byte) {
+	p.wmu.Lock()
+	defer p.wmu.Unlock()
+	_ = proto.WriteFrame(p.conn, typ, b)
+}
+
+func (p *process) fail(err error) { p.send(proto.TypeError, []byte(err.Error())) }
+
+// run serves the request; it returns once the process has exited and its
+// output is sent.
+func (p *process) run(req proto.Request) {
+	cmd, err := p.command(req)
+	if err != nil {
+		p.fail(err)
+		return
+	}
+	if req.TTY {
+		err = p.runTTY(cmd, req.Size)
+	} else {
+		err = p.runPipes(cmd)
+	}
+	if err != nil {
+		p.fail(err)
+	}
+}
+
+func (p *process) command(req proto.Request) (*exec.Cmd, error) {
+	if len(req.Args) == 0 {
+		return nil, errors.New("no command")
+	}
+	env := req.Env
+	if !hasEnv(env, "PATH") {
+		env = append(env, "PATH="+defaultPath)
+	}
+	exe, err := lookPath(p.root, req.Args[0], envValue(env, "PATH"))
+	if err != nil {
+		return nil, err
+	}
+	cwd := req.Cwd
+	if cwd == "" {
+		cwd = "/"
+	}
+	if p.root != "" {
+		if d, err := securejoin.SecureJoin(p.root, cwd); err == nil {
+			_ = os.MkdirAll(d, 0o755)
+		}
+	}
+	cmd := &exec.Cmd{Path: exe, Args: req.Args, Env: env, Dir: cwd}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if p.root != "" {
+		cmd.SysProcAttr.Chroot = p.root
+	}
+	if req.UID != 0 || req.GID != 0 || len(req.Groups) > 0 {
+		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: req.UID, Gid: req.GID, Groups: req.Groups}
+	}
+	return cmd, nil
+}
+
+// lookPath finds name in the container's root the way execvp would, and
+// returns the path as the process will see it after chroot.
+func lookPath(root, name, pathEnv string) (string, error) {
+	if strings.Contains(name, "/") {
+		if !path.IsAbs(name) {
+			return name, nil // relative to the working directory
+		}
+		return name, executable(root, name)
+	}
+	for _, dir := range filepath.SplitList(pathEnv) {
+		if dir == "" || !path.IsAbs(dir) {
+			continue
+		}
+		p := path.Join(dir, name)
+		if executable(root, p) == nil {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("exec: %q: executable file not found in $PATH", name)
+}
+
+func executable(root, p string) error {
+	full, err := securejoin.SecureJoin(root, p)
+	if err != nil {
+		return err
+	}
+	fi, err := os.Stat(full)
+	if err != nil {
+		return fmt.Errorf("exec: %q: %w", p, errors.Unwrap(err))
+	}
+	if fi.IsDir() || fi.Mode()&0o111 == 0 {
+		return fmt.Errorf("exec: %q: permission denied", p)
+	}
+	return nil
+}
+
+func (p *process) started(cmd *exec.Cmd) {
+	p.send(proto.TypeOK, codeBytes(int32(cmd.Process.Pid)))
+}
+
+func (p *process) runPipes(cmd *exec.Cmd) error {
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return err
+	}
+	if err := startTracked(cmd); err != nil {
+		return fmt.Errorf("start %s: %w", cmd.Args[0], err)
+	}
+	p.started(cmd)
+	go p.pumpInput(cmd, stdin, nil)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() { defer wg.Done(); p.copyOut(stdout, proto.TypeStdout) }()
+	go func() { defer wg.Done(); p.copyOut(stderr, proto.TypeStderr) }()
+	wg.Wait()
+	p.wait(cmd)
+	return nil
+}
+
+func (p *process) runTTY(cmd *exec.Cmd, size proto.Size) error {
+	pty, slavePath, err := console.NewPty()
+	if err != nil {
+		return fmt.Errorf("pty: %w", err)
+	}
+	defer pty.Close()
+	if size.Rows > 0 && size.Cols > 0 {
+		_ = pty.Resize(console.WinSize{Height: size.Rows, Width: size.Cols})
+	}
+	slave, err := os.OpenFile(slavePath, os.O_RDWR|unix.O_NOCTTY, 0)
+	if err != nil {
+		return fmt.Errorf("pty: %w", err)
+	}
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
+	cmd.SysProcAttr.Setctty = true
+	cmd.SysProcAttr.Ctty = 0
+	err = startTracked(cmd)
+	slave.Close()
+	if err != nil {
+		return fmt.Errorf("start %s: %w", cmd.Args[0], err)
+	}
+	p.started(cmd)
+	go p.pumpInput(cmd, pty, func(s proto.Size) {
+		_ = pty.Resize(console.WinSize{Height: s.Rows, Width: s.Cols})
+	})
+	done := make(chan struct{})
+	go func() { defer close(done); p.copyOut(pty, proto.TypeStdout) }()
+	p.wait(cmd)
+	// the pty reads EIO once every holder of the slave is gone; a
+	// background child keeping it bounds nothing, so stop reading here
+	_ = pty.Close()
+	<-done
+	return nil
+}
+
+func (p *process) wait(cmd *exec.Cmd) {
+	_ = cmd.Wait()
+	untrack(cmd)
+	p.send(proto.TypeExit, codeBytes(int32(exitCode(cmd.ProcessState))))
+}
+
+// pumpInput relays the host's frames: stdin, resize, signals.
+func (p *process) pumpInput(cmd *exec.Cmd, w io.WriteCloser, resize func(proto.Size)) {
+	for {
+		typ, b, err := proto.ReadFrame(p.conn)
+		if err != nil {
+			_ = w.Close()
+			return
+		}
+		switch typ {
+		case proto.TypeStdin:
+			if len(b) == 0 {
+				_ = w.Close()
+				continue
+			}
+			_, _ = w.Write(b)
+		case proto.TypeResize:
+			var s proto.Size
+			if proto.DecodeJSON(b, &s) == nil && resize != nil {
+				resize(s)
+			}
+		case proto.TypeSignal:
+			if n, err := proto.Code(b); err == nil {
+				deliver(cmd.Process.Pid, n)
+			}
+		}
+	}
+}
+
+// deliver sends sig to pid, or to every process but the agent when sig is
+// negative (a kill --all).
+func deliver(pid int, sig int32) {
+	if sig < 0 {
+		_ = unix.Kill(-1, unix.Signal(-sig))
+		return
+	}
+	_ = unix.Kill(pid, unix.Signal(sig))
+}
+
+func (p *process) copyOut(r io.Reader, typ byte) {
+	buf := make([]byte, 32*1024)
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			p.send(typ, append([]byte(nil), buf[:n]...))
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func exitCode(ps *os.ProcessState) int {
+	if ps == nil {
+		return 255
+	}
+	if st, ok := ps.Sys().(syscall.WaitStatus); ok && st.Signaled() {
+		return 128 + int(st.Signal())
+	}
+	return ps.ExitCode()
+}
+
+func codeBytes(n int32) []byte {
+	return []byte{byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n)}
+}
+
+func hasEnv(env []string, key string) bool {
+	_, ok := lookupEnv(env, key)
+	return ok
+}
+
+func envValue(env []string, key string) string {
+	v, _ := lookupEnv(env, key)
+	return v
+}
+
+func lookupEnv(env []string, key string) (string, bool) {
+	for i := len(env) - 1; i >= 0; i-- {
+		if v, ok := strings.CutPrefix(env[i], key+"="); ok {
+			return v, true
+		}
+	}
+	return "", false
+}
