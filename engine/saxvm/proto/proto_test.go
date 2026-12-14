@@ -98,3 +98,20 @@ func TestSetupValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestExitFrame(t *testing.T) {
+	c, n, err := Exit(ExitBytes(137, 3))
+	if err != nil || c != 137 || n != 3 {
+		t.Fatalf("%d %d %v", c, n, err)
+	}
+	c, n, err = Exit([]byte{0, 0, 0, 7})
+	if err != nil || c != 7 || n != 0 {
+		t.Fatalf("bare code: %d %d %v", c, n, err)
+	}
+	if _, n, _ := Exit(ExitBytes(1, -5)); n != 0 {
+		t.Fatalf("negative count %d", n)
+	}
+	if _, _, err := Exit([]byte{1, 2}); err == nil {
+		t.Fatal("short frame accepted")
+	}
+}

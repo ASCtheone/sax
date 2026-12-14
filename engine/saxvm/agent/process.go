@@ -173,7 +173,7 @@ func (p *process) runPipes(cmd *exec.Cmd) error {
 	_ = outR.SetReadDeadline(deadline)
 	_ = errR.SetReadDeadline(deadline)
 	wg.Wait()
-	p.send(proto.TypeExit, codeBytes(int32(status)))
+	p.send(proto.TypeExit, proto.ExitBytes(int32(status), oomKills(vmstat)))
 	return nil
 }
 
@@ -224,7 +224,7 @@ func (p *process) runTTY(cmd *exec.Cmd, size proto.Size) error {
 	}
 	_ = pty.Close()
 	<-done
-	p.send(proto.TypeExit, codeBytes(int32(status)))
+	p.send(proto.TypeExit, proto.ExitBytes(int32(status), oomKills(vmstat)))
 	return nil
 }
 

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -31,6 +32,7 @@ type rproc struct {
 	conn     net.Conn
 	started  bool
 	wmu      sync.Mutex
+	oomKills atomic.Int64 // the guest's count when the process exited
 	status   int
 	exitedAt time.Time
 	exited   chan struct{}
@@ -187,8 +189,9 @@ func (p *rproc) relay(out, errw io.Writer, onExit func(*rproc)) {
 				_, _ = errw.Write(b)
 			}
 		case proto.TypeExit:
-			if c, err := proto.Code(b); err == nil {
+			if c, n, err := proto.Exit(b); err == nil {
 				status = int(c)
+				p.oomKills.Store(n)
 			}
 		}
 		if typ == proto.TypeExit {

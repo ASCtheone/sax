@@ -459,3 +459,27 @@ func execSpec(t *testing.T, args ...string) *anypb.Any {
 	}
 	return a
 }
+
+// An OOM kill the exit frame carries is in the metrics the engine reads
+// for OOMKilled, before any control frame says so.
+func TestOOMOnExit(t *testing.T) {
+	h := newHarness(t)
+	h.create(&taskAPI.CreateTaskRequest{ID: "c1", Bundle: bundle(t, "oom")})
+	if _, err := h.s.Start(h.ctx, &taskAPI.StartRequest{ID: "c1"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.wait(""); got != 137 {
+		t.Fatalf("exit %d", got)
+	}
+	st, err := h.s.Stats(h.ctx, &taskAPI.StatsRequest{ID: "c1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := typeurl.UnmarshalAny(st.Stats)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := v.(*cgstats.Metrics); m.MemoryEvents == nil || m.MemoryEvents.OomKill != 2 {
+		t.Fatalf("%+v", m.MemoryEvents)
+	}
+}

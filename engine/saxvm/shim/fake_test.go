@@ -112,6 +112,8 @@ func (g *fakeGuest) serve(c net.Conn) {
 	case "echo":
 		send(proto.TypeStdout, []byte(strings.Join(req.Args[1:], " ")+"\n"))
 		send(proto.TypeExit, code(0))
+	case "oom":
+		send(proto.TypeExit, proto.ExitBytes(137, 2))
 	case "exit":
 		n, _ := strconv.Atoi(req.Args[1])
 		send(proto.TypeStderr, []byte("bye\n"))

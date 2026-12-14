@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	cgstats "github.com/containerd/cgroups/v3/cgroup2/stats"
 	"os"
 	"path/filepath"
 	"sync"
@@ -158,6 +159,7 @@ func (s *Service) watchOOM(c *container) {
 
 // exited reports p's exit to containerd, once.
 func (s *Service) exited(c *container, p *rproc) {
+	c.noteOOM(p.oomKills.Load())
 	p.exitSent.Do(func() { s.sendExit(c, p) })
 }
 
@@ -397,6 +399,9 @@ func (s *Service) Stats(ctx context.Context, r *taskAPI.StatsRequest) (*taskAPI.
 	m, err := c.guest.Stats(ctx)
 	if err != nil {
 		return nil, errgrpc.ToGRPC(err)
+	}
+	if cm, ok := m.(*cgstats.Metrics); ok {
+		m = withOOM(cm, uint64(c.oomKills()))
 	}
 	a, err := typeurl.MarshalAnyToProto(m)
 	if err != nil {

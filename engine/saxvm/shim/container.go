@@ -45,6 +45,20 @@ type container struct {
 	mu     sync.Mutex
 	execs  map[string]*rproc
 	paused bool
+	ooms   int64
+}
+
+// noteOOM keeps the highest OOM kill count a process exit carried.
+func (c *container) noteOOM(n int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ooms = max(c.ooms, n)
+}
+
+func (c *container) oomKills() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.ooms
 }
 
 func (c *container) setPaused(v bool) {
