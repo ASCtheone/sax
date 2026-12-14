@@ -68,7 +68,7 @@ func Setup(nsPath string) (nics []NIC, err error) {
 		return nil, fmt.Errorf("list links: %w", err)
 	}
 	for i, l := range links {
-		if l.Attrs().Flags&unix.IFF_LOOPBACK != 0 || l.Type() == "tuntap" {
+		if !wireable(l) {
 			continue
 		}
 		n, err := wire(l, fmt.Sprintf("%s%d", tapPrefix, i))
@@ -78,6 +78,14 @@ func Setup(nsPath string) (nics []NIC, err error) {
 		nics = append(nics, n)
 	}
 	return nics, nil
+}
+
+// wireable picks the Ethernet links CNI made: not loopback, not a tap, and
+// with a MAC (tunnel devices like tunl0 or sit0 exist in every namespace
+// once their modules are loaded, and have none).
+func wireable(l netlink.Link) bool {
+	a := l.Attrs()
+	return a.Flags&unix.IFF_LOOPBACK == 0 && l.Type() != "tuntap" && len(a.HardwareAddr) == 6 && a.EncapType == "ether"
 }
 
 func wire(veth netlink.Link, tapName string) (NIC, error) {

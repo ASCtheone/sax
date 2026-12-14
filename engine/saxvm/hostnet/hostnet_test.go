@@ -117,6 +117,26 @@ func TestSetupNoNetwork(t *testing.T) {
 	}
 }
 
+func TestWireable(t *testing.T) {
+	mac, _ := net.ParseMAC("02:42:ac:11:00:02")
+	cases := []struct {
+		name string
+		l    netlink.Link
+		want bool
+	}{
+		{"veth", &netlink.Veth{LinkAttrs: netlink.LinkAttrs{HardwareAddr: mac, EncapType: "ether"}}, true},
+		{"loopback", &netlink.Device{LinkAttrs: netlink.LinkAttrs{Flags: unix.IFF_LOOPBACK, EncapType: "loopback"}}, false},
+		{"tap", &netlink.Tuntap{LinkAttrs: netlink.LinkAttrs{HardwareAddr: mac, EncapType: "ether"}}, false},
+		{"ipip tunnel", &netlink.Iptun{LinkAttrs: netlink.LinkAttrs{HardwareAddr: net.HardwareAddr{0, 0, 0, 0}, EncapType: "ipip"}}, false},
+		{"sit, no MAC", &netlink.Sittun{LinkAttrs: netlink.LinkAttrs{EncapType: "sit"}}, false},
+	}
+	for _, c := range cases {
+		if got := wireable(c.l); got != c.want {
+			t.Errorf("%s: %v", c.name, got)
+		}
+	}
+}
+
 func TestIsDefault(t *testing.T) {
 	if !isDefault("0.0.0.0/0") || isDefault("10.0.0.0/8") {
 		t.Fatal("isDefault")
