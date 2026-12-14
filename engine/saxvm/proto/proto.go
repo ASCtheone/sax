@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	specs "github.com/opencontainers/runtime-spec/specs-go"
 	"io"
 	"path"
 	"strings"
@@ -54,6 +55,11 @@ type Setup struct {
 	Readonly bool    `json:"readonly,omitempty"`
 	Mounts   []Mount `json:"mounts,omitempty"`
 	Net      []Link  `json:"net,omitempty"`
+	// paths hidden (masked) or made read-only in the container
+	Masked        []string `json:"masked,omitempty"`
+	ReadonlyPaths []string `json:"readonlyPaths,omitempty"`
+	// the container's seccomp profile, for every process in it
+	Seccomp *specs.LinuxSeccomp `json:"seccomp,omitempty"`
 }
 
 // Mount is one OCI mount. A bind mount's Source is a path inside the shared
@@ -138,6 +144,11 @@ func (s Setup) Validate() error {
 		}
 		if m.Type == "" {
 			return fmt.Errorf("mount at %s has no type", m.Dest)
+		}
+	}
+	for _, p := range append(append([]string{}, s.Masked...), s.ReadonlyPaths...) {
+		if !path.IsAbs(p) {
+			return fmt.Errorf("masked or read-only path %q is not absolute", p)
 		}
 	}
 	for _, l := range s.Net {

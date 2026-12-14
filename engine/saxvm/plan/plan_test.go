@@ -132,3 +132,22 @@ func TestRequestLimits(t *testing.T) {
 		t.Fatal("caps without a spec set")
 	}
 }
+
+func TestHardening(t *testing.T) {
+	sp := baseSpec()
+	sp.Linux = &specs.Linux{
+		MaskedPaths: []string{"/proc/kcore"}, ReadonlyPaths: []string{"/proc/sys"},
+		Seccomp: &specs.LinuxSeccomp{DefaultAction: specs.ActErrno},
+	}
+	p, err := Build(sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Setup.Masked[0] != "/proc/kcore" || p.Setup.ReadonlyPaths[0] != "/proc/sys" || p.Setup.Seccomp.DefaultAction != specs.ActErrno {
+		t.Fatalf("%+v", p.Setup)
+	}
+	sp.Linux.MaskedPaths = []string{"relative"}
+	if _, err := Build(sp); err == nil {
+		t.Fatal("relative masked path accepted")
+	}
+}

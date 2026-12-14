@@ -23,9 +23,19 @@ type result struct {
 
 func runReq(t *testing.T, req proto.Request, input func(net.Conn)) result {
 	t.Helper()
+	return runProc(t, &process{}, req, input)
+}
+
+func runWith(t *testing.T, p *process, req proto.Request) result {
+	t.Helper()
+	return runProc(t, p, req, nil)
+}
+
+func runProc(t *testing.T, p *process, req proto.Request, input func(net.Conn)) result {
+	t.Helper()
 	host, guest := net.Pipe()
 	defer host.Close()
-	p := &process{conn: guest}
+	p.conn = guest
 	go func() { p.run(req); guest.Close() }()
 	var r result
 	r.exit = -1
@@ -146,18 +156,18 @@ func TestLookPathInRoot(t *testing.T) {
 }
 
 func TestAdmit(t *testing.T) {
-	a := &agent{}
-	if err := a.admit("init"); err == nil {
+	a := &agent{root: "/r"}
+	if _, _, err := a.admit("init"); err == nil {
 		t.Fatal("process admitted before setup")
 	}
 	a.ready = true
-	if err := a.admit("init"); err != nil {
-		t.Fatal(err)
+	if root, _, err := a.admit("init"); err != nil || root != "/r" {
+		t.Fatal(root, err)
 	}
-	if err := a.admit("init"); err == nil {
+	if _, _, err := a.admit("init"); err == nil {
 		t.Fatal("second init admitted")
 	}
-	if err := a.admit("exec-1"); err != nil {
+	if _, _, err := a.admit("exec-1"); err != nil {
 		t.Fatal(err)
 	}
 }

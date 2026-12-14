@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/asc/sax/engine/saxvm/proto"
+	"github.com/asc/sax/engine/saxvm/seccomp"
 	"github.com/containerd/console"
 	securejoin "github.com/cyphar/filepath-securejoin"
 	"golang.org/x/sys/unix"
@@ -28,8 +29,9 @@ const defaultPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bi
 // TypeError), relays stdin, resize and signal frames in, output frames out,
 // and ends with TypeExit.
 type process struct {
-	conn io.ReadWriter
-	root string
+	conn   io.ReadWriter
+	root   string
+	filter *seccomp.Filter
 	// init is the container's first process: when it exits, everything
 	// else in the VM is killed, as the kernel does to a PID namespace
 	init bool
@@ -88,7 +90,7 @@ func (p *process) command(req proto.Request) (*exec.Cmd, error) {
 		}
 	}
 	req.Env, req.Cwd = env, cwd
-	spec, err := json.Marshal(execSpec{Root: p.root, Path: exe, Req: req, LastCap: lastCap()})
+	spec, err := json.Marshal(execSpec{Root: p.root, Path: exe, Req: req, LastCap: lastCap(), Filter: p.filter})
 	if err != nil {
 		return nil, err
 	}

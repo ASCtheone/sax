@@ -101,6 +101,13 @@ if [ "$rt" = saxvm ]; then
 	[ "$code" = 137 ] || fail "OOM exit code $code"
 	[ "$(docker inspect -f '{{.State.OOMKilled}}' sax-vm-b)" = true ] || fail "OOMKilled after an OOM kill in the VM"
 	docker rm -f sax-vm-b >/dev/null
+
+	# hardening inside the VM: the seccomp profile, masked and read-only
+	# paths, and the container's root as the VM's root
+	out=$(docker run --rm --isolation vm alpine:3.22 unshare -U true 2>&1) && fail "default seccomp allowed unshare"
+	grep -q "Operation not permitted" <<<"$out" || fail "unshare: $out"
+	docker run --rm --isolation vm --security-opt seccomp=unconfined alpine:3.22 unshare -U true || fail "seccomp=unconfined"
+	docker run --rm --isolation vm alpine:3.22 sh -c '[ ! -s /proc/kcore ] && ! (echo 1 > /proc/sys/vm/drop_caches) 2>/dev/null && [ ! -e /init ] && [ ! -e /run/sax ]' || fail "masked or read-only paths, or the initramfs, visible"
 fi
 
 # start to exit of a VM container (the roadmap's target is a boot under 300 ms)

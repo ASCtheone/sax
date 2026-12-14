@@ -15,6 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/asc/sax/engine/saxvm/proto"
+	"github.com/asc/sax/engine/saxvm/seccomp"
 )
 
 // The agent runs a container's process through itself: Go can't drop
@@ -37,6 +38,8 @@ type execSpec struct {
 	// LastCap is the highest capability the kernel knows: read before
 	// the chroot, where /proc may be missing.
 	LastCap int `json:"lastCap"`
+	// Filter is the container's seccomp filter, if it has one
+	Filter *seccomp.Filter `json:"filter,omitempty"`
 }
 
 // IsExec reports whether this process is the exec helper.
@@ -74,6 +77,13 @@ func (s *execSpec) apply() error {
 			return err
 		}
 	}
+	// as runc: with no_new_privs the filter goes on last, so it doesn't
+	// see the setup; without, it must go on while still privileged
+	if s.Filter != nil && !r.NoNewPrivs {
+		if err := s.Filter.Install(); err != nil {
+			return err
+		}
+	}
 	if err := setCreds(r, s.LastCap); err != nil {
 		return err
 	}
@@ -83,6 +93,12 @@ func (s *execSpec) apply() error {
 	if r.NoNewPrivs {
 		if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 			return fmt.Errorf("no_new_privs: %w", err)
+		}
+		if s.Filter != nil {
+			if err := unix.Chdir(r.Cwd); err != nil {
+				return fmt.Errorf("chdir %s: %w", r.Cwd, err)
+			}
+			return s.Filter.Install()
 		}
 	}
 	if err := unix.Chdir(r.Cwd); err != nil {

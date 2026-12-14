@@ -7,7 +7,10 @@ import (
 	"strings"
 	"testing"
 
+	specs "github.com/opencontainers/runtime-spec/specs-go"
+
 	"github.com/asc/sax/engine/saxvm/proto"
+	"github.com/asc/sax/engine/saxvm/seccomp"
 )
 
 func status(t *testing.T, r result, field string) string {
@@ -73,5 +76,31 @@ func TestCapNames(t *testing.T) {
 	}
 	if lastCap() < 30 {
 		t.Fatalf("last cap %d", lastCap())
+	}
+}
+
+// The container's seccomp filter applies to its processes: here mkdir is
+// refused with EACCES (with and without no_new_privs).
+func TestExecSeccomp(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("installing a filter without no_new_privs needs root")
+	}
+	errno := uint(13)
+	f, err := seccomp.Compile(&specs.LinuxSeccomp{DefaultAction: specs.ActAllow, Syscalls: []specs.LinuxSyscall{
+		{Names: []string{"mkdir", "mkdirat"}, Action: specs.ActErrno, ErrnoRet: &errno},
+	}}, seccomp.Native)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for _, nnp := range []bool{false, true} {
+		p := &process{filter: f}
+		r := runWith(t, p, proto.Request{Args: []string{"mkdir", dir + "/x"}, NoNewPrivs: nnp})
+		if r.exit == 0 || !strings.Contains(r.stderr, "ermission denied") {
+			t.Fatalf("no_new_privs %v: %+v", nnp, r)
+		}
+	}
+	if r := runReq(t, proto.Request{Args: []string{"mkdir", dir + "/y"}}, nil); r.exit != 0 {
+		t.Fatalf("without a filter: %+v", r)
 	}
 }

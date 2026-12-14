@@ -50,15 +50,27 @@ func vsockListen(port uint32) (vsockListener, error) {
 	return vsockListener(fd), nil
 }
 
+// accept returns the next connection from the host. A connection from
+// inside the VM (vsock loopback) is closed: only the host runs processes.
 func (l vsockListener) accept() (*os.File, error) {
 	for {
-		nfd, _, err := unix.Accept4(int(l), unix.SOCK_CLOEXEC)
+		nfd, sa, err := unix.Accept4(int(l), unix.SOCK_CLOEXEC)
 		if err == unix.EINTR {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
+		if !fromHost(sa) {
+			unix.Close(nfd)
+			logf("refused a vsock connection from %v", sa)
+			continue
+		}
 		return vsockFile(nfd, "vsock-proc")
 	}
+}
+
+func fromHost(sa unix.Sockaddr) bool {
+	vm, ok := sa.(*unix.SockaddrVM)
+	return ok && vm.CID == hostCID
 }
