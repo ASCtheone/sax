@@ -98,7 +98,8 @@ packaging/linux/build-tarball.sh amd64 dist   # or arm64
 ```
 
 With saxvm: build its kernel, virtiofsd and Cloud Hypervisor first (in
-Docker; every source is pinned by version and checksum), then pass them in.
+Docker; every source is pinned by version and checksum, the build images
+by digest), then pass them in.
 `--packages` also makes the `sax-vm` deb and rpm.
 
 ```

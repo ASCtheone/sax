@@ -70,15 +70,16 @@ tar -xzf "$work/$rk" -C "$stage/libexec" rootlesskit
 
 vm=${SAXVM_ASSETS:-}
 if [ -n "$vm" ]; then
-	for f in vmlinux virtiofsd cloud-hypervisor; do
+	for f in vmlinux vmlinux.config virtiofsd cloud-hypervisor VERSIONS; do
 		[ -f "$vm/$f" ] || { echo "build-tarball.sh: $vm/$f missing (packaging/saxvm/build-assets.sh)" >&2; exit 1; }
 	done
+	grep -qx "arch $arch" "$vm/VERSIONS" || { echo "build-tarball.sh: $vm is not for $arch" >&2; exit 1; }
 	mkdir -p "$stage/vm/bin" "$stage/vm/libexec"
 	(cd "$root/engine" && go build -trimpath -ldflags "-s -w" -o "$stage/vm/bin/containerd-shim-saxvm-v1" ./cmd/containerd-shim-saxvm-v1)
 	(cd "$root/engine" && go build -trimpath -ldflags "-s -w" -o "$stage/vm/libexec/saxvm-agent" ./cmd/saxvm-agent)
 	install -m 0755 "$vm/cloud-hypervisor" "$vm/virtiofsd" "$stage/vm/libexec/"
 	install -m 0644 "$vm/vmlinux" "$stage/vm/libexec/"
-	[ ! -f "$vm/VERSIONS" ] || install -m 0644 "$vm/VERSIONS" "$stage/vm/"
+	install -m 0644 "$vm/VERSIONS" "$vm/vmlinux.config" "$stage/vm/"
 fi
 
 here=$root/packaging/linux

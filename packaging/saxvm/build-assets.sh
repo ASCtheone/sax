@@ -1,11 +1,15 @@
 #!/bin/sh
 # Builds saxvm's VM parts for one architecture into OUTDIR:
-#   vmlinux           the guest kernel (kernel.config + kernel-ARCH.config)
+#   vmlinux           the guest kernel (kernel.config + kernel-ARCH.config),
+#                     and vmlinux.config, its full configuration
 #   virtiofsd         static, from its crates.io release
 #   cloud-hypervisor  Cloud Hypervisor's static release binary
-# Every source is pinned by version and sha256 (the kernel's also by its
-# signature, when it was pinned). The builds run in Docker containers of
-# ARCH, so arm64 builds natively on an arm64 host (or slowly under QEMU).
+#   VERSIONS          what was built, for which arch, and where the sources are
+# Every source is pinned by version and sha256 (the kernel tarball's hash was
+# taken after checking its kernel.org signature), and the build images by
+# digest; the toolchains come from those images' distribution packages. The
+# builds run in Docker containers of ARCH, so arm64 builds natively on an
+# arm64 host (or slowly under QEMU).
 #   packaging/saxvm/build-assets.sh [amd64|arm64] [outdir]
 set -eu
 
@@ -19,8 +23,8 @@ virtiofsd_version=1.15.0
 virtiofsd_sha=aeac41b813d490bb11941595b0ba09e49b8884dbe0d47f5df2fd891c8e0ecace
 clh_version=55.0
 # build images: Debian for the kernel, Alpine (musl) for a static virtiofsd
-debian=debian:trixie
-rust=rust:1-alpine3.22
+debian=debian:trixie-20261123@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+rust=rust:1.100.1-alpine3.22@sha256:419cec9d3164c20ff947f01dc63ac3f0c826d8dadb04946099353b05526ebfb5
 case $arch in
 amd64)
 	clh=cloud-hypervisor-static
@@ -67,6 +71,7 @@ docker run --rm --platform "linux/$arch" -v "$work:/w" -w /w "$debian" sh -euc "
 	cp .config /w/kernel.config.full
 "
 install -m 0644 "$work/vmlinux" "$out/vmlinux"
+install -m 0644 "$work/kernel.config.full" "$out/vmlinux.config"
 
 # --- virtiofsd (Rust's musl targets link statically)
 fetch "https://static.crates.io/crates/virtiofsd/virtiofsd-$virtiofsd_version.crate" "$work/virtiofsd.crate" "$virtiofsd_sha"
@@ -84,8 +89,9 @@ docker run --rm --platform "linux/$arch" -v "$work:/w" -w /w "$rust" sh -euc "
 install -m 0755 "$work/virtiofsd" "$out/virtiofsd"
 
 cat >"$out/VERSIONS" <<EOF
-kernel $kernel_version
-virtiofsd $virtiofsd_version
-cloud-hypervisor $clh_version
+arch $arch
+kernel $kernel_version https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$kernel_version.tar.xz (configuration: vmlinux.config)
+virtiofsd $virtiofsd_version https://static.crates.io/crates/virtiofsd/virtiofsd-$virtiofsd_version.crate
+cloud-hypervisor $clh_version https://github.com/cloud-hypervisor/cloud-hypervisor/releases/tag/v$clh_version
 EOF
 ls -l "$out"

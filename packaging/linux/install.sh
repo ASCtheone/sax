@@ -75,7 +75,12 @@ load_apparmor() { # load_apparmor PROFILE_FILE
 # carries it: containerd finds the shim on its PATH, and the shim its
 # parts in ../libexec/sax.
 install_vm() {
-	[ -d "$here/vm" ] || return 0
+	if [ ! -d "$here/vm" ]; then
+		# an earlier tarball's saxvm would stay behind, out of date
+		rm -f "$prefix/bin/containerd-shim-saxvm-v1" "$libexec/saxvm-agent" "$libexec/cloud-hypervisor" \
+			"$libexec/virtiofsd" "$libexec/vmlinux"
+		return 0
+	fi
 	install -m 0755 "$here/vm/bin/containerd-shim-saxvm-v1" "$prefix/bin/"
 	install -m 0755 "$here/vm/libexec/saxvm-agent" "$here/vm/libexec/cloud-hypervisor" \
 		"$here/vm/libexec/virtiofsd" "$libexec/"

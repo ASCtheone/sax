@@ -94,5 +94,7 @@ jobs:
         env:
           ROOTLESS: ${{ matrix.rootless }}
           VM: ${{ matrix.vm }}
-          GUEST_KERNEL: "6.18.68"
-        run: packaging/linux/test-distro.sh ${{ matrix.distro }} dist/${{ matrix.package }}
+        run: |
+          # the kernel the tarball's saxvm was built with
+          export GUEST_KERNEL=$(tar -xzOf dist/*.tar.gz --wildcards '*/vm/VERSIONS' | awk '$1 == "kernel" {print $2}')
+          packaging/linux/test-distro.sh ${{ matrix.distro }} dist/${{ matrix.package }}
