@@ -57,14 +57,16 @@ install -m 0755 "$work/cloud-hypervisor" "$out/cloud-hypervisor"
 # --- kernel
 fetch "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$kernel_version.tar.xz" "$work/linux.tar.xz" "$kernel_sha"
 cat "$here/kernel.config" "$here/kernel-$arch.config" >"$work/fragment.config"
-# (each build hands its files back to the caller, even when it fails)
+# (each build runs in the container's own filesystem: a VM's share of a
+# macOS folder can't hold a kernel tree; it hands its results back to the
+# caller, even when it fails)
 owner="$(id -u):$(id -g)"
 docker run --rm --platform "linux/$arch" -v "$work:/w" -w /w "$debian" sh -euc "
-	trap 'cd /w && rm -rf linux-$kernel_version; chown -R $owner /w' EXIT
+	trap 'chown -R $owner /w' EXIT
 	apt-get -qq update >/dev/null
 	apt-get -qq install -y --no-install-recommends build-essential bc bison flex libelf-dev xz-utils >/dev/null
-	tar -xJf linux.tar.xz
-	cd linux-$kernel_version
+	mkdir /build && tar -xJf linux.tar.xz -C /build
+	cd /build/linux-$kernel_version
 	make -s KCONFIG_ALLCONFIG=/w/fragment.config allnoconfig
 	missing=\$(grep '=y\$' /w/fragment.config | while read -r o; do grep -qx \"\$o\" .config || echo \"\$o\"; done)
 	[ -z \"\$missing\" ] || { echo \"kernel options that did not survive allnoconfig:\"; echo \"\$missing\"; exit 1; }
@@ -78,10 +80,10 @@ install -m 0644 "$work/kernel.config.full" "$out/vmlinux.config"
 # --- virtiofsd (Rust's musl targets link statically)
 fetch "https://static.crates.io/crates/virtiofsd/virtiofsd-$virtiofsd_version.crate" "$work/virtiofsd.crate" "$virtiofsd_sha"
 docker run --rm --platform "linux/$arch" -v "$work:/w" -w /w "$rust" sh -euc "
-	trap 'cd /w && rm -rf virtiofsd-$virtiofsd_version; chown -R $owner /w' EXIT
+	trap 'chown -R $owner /w' EXIT
 	apk add -q binutils musl-dev libseccomp-dev libseccomp-static libcap-ng-dev libcap-ng-static
-	tar -xzf virtiofsd.crate
-	cd virtiofsd-$virtiofsd_version
+	mkdir /build && tar -xzf virtiofsd.crate -C /build
+	cd /build/virtiofsd-$virtiofsd_version
 	LIBSECCOMP_LINK_TYPE=static LIBSECCOMP_LIB_PATH=/usr/lib \
 	LIBCAPNG_LINK_TYPE=static LIBCAPNG_LIB_PATH=/usr/lib \
 		cargo build -q --release --locked --target $rtarget
