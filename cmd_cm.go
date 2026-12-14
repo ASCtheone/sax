@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -33,7 +34,6 @@ machine running, docker.sock there is the Docker API (DOCKER_HOST=unix://...),
 and containerd.sock and buildkitd.sock reach the runtimes directly.
 --disk applies when the data disk is created. $HOME is shared at the same
 path unless --no-home.`
-
 
 func doCM(args []string) {
 	if len(args) > 0 && args[0] == "build" {
@@ -152,6 +152,9 @@ func cmMachineStart(m *machine.Manager, args []string, out io.Writer) int {
 		fmt.Fprintf(out, "machine %s already running (pid %d)\n", name, cur.Status.PID)
 		printSockets(out, cur.Status)
 		return 0
+	}
+	if err := machine.EnsureGuest(context.Background(), os.Getenv, out); err != nil {
+		return cmFail(err)
 	}
 	exe, _ := os.Executable()
 	assets, err := machine.FindAssets(os.Getenv, exe)

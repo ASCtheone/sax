@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"errors"
 	"net"
 	"os"
@@ -65,7 +66,7 @@ func onMac(t *testing.T) *fakeMachines {
 	f := &fakeMachines{infos: map[string]machine.Info{}, saved: map[string]machine.Config{}}
 	oldNew, oldAssets := newMachineManager, findMachineAssets
 	newMachineManager = func() (machineManager, error) { return f, nil }
-	findMachineAssets = func() (machine.Assets, error) { return machine.Assets{}, nil }
+	findMachineAssets = func(context.Context) (machine.Assets, error) { return machine.Assets{}, nil }
 	t.Cleanup(func() { newMachineManager, findMachineAssets = oldNew, oldAssets })
 	return f
 }

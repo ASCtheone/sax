@@ -40,7 +40,7 @@ jobs:
 
       - uses: actions/setup-go@v6
         with:
-          go-version: "1.24"
+          go-version-file: engine/go.mod # the newest of the three modules
 
       - name: Set version vars
         id: vars
@@ -68,6 +68,25 @@ jobs:
             -ldflags="-s -w" \
             -o dist/ss-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./cmd/ss
 
+      - name: Import the Developer ID certificates
+        if: matrix.goos == 'darwin'
+        env:
+          MACOS_SIGN_P12: ${{ secrets.MACOS_SIGN_P12 }}
+          MACOS_SIGN_P12_PASSWORD: ${{ secrets.MACOS_SIGN_P12_PASSWORD }}
+        run: packaging/macos/keychain.sh
+
+      - name: Sign, notarize and package (tarball, pkg)
+        if: matrix.goos == 'darwin'
+        env:
+          MACOS_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY }}
+          MACOS_NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          MACOS_NOTARY_ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
+        run: packaging/macos/package.sh ${{ matrix.goarch }} dist ${{ steps.vars.outputs.version }}
+
+      - name: Remove the signing keychain
+        if: always() && matrix.goos == 'darwin' && env.MACOS_KEYCHAIN != ''
+        run: security delete-keychain "$MACOS_KEYCHAIN"
+
       - uses: actions/upload-artifact@v7
         with:
           name: binaries-${{ matrix.goos }}-${{ matrix.goarch }}
@@ -88,6 +107,7 @@ jobs:
         run: |
           mkdir -p release
           find artifacts -type f \( -name 'sax-*' -o -name 'ss-*' \) -exec cp {} release/ \;
+          (cd release && sha256sum * > SHA256SUMS)
           chmod +x release/sax-linux-* release/sax-darwin-* release/ss-linux-* release/ss-darwin-* || true
           ls -la release/
 

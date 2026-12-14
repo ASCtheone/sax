@@ -56,23 +56,29 @@ EOF
 }
 
 # platforms <binary> — on_macos/on_linux blocks for every released target.
+# On macOS sax comes as the signed tarball (with the machine's helpers and
+# initrd); everything else as the bare binary.
 platforms() {
+  local mac_arm=darwin-arm64 mac_intel=darwin-amd64 bin=$1
+  if [ "$1" = sax ]; then
+    mac_arm=darwin-arm64.tar.gz mac_intel=darwin-amd64.tar.gz
+  fi
   cat <<EOF
   on_macos do
     on_arm do
-$(url_sha "$1" darwin-arm64)
+$(url_sha "$bin" "$mac_arm")
     end
     on_intel do
-$(url_sha "$1" darwin-amd64)
+$(url_sha "$bin" "$mac_intel")
     end
   end
 
   on_linux do
     on_arm do
-$(url_sha "$1" linux-arm64)
+$(url_sha "$bin" linux-arm64)
     end
     on_intel do
-$(url_sha "$1" linux-amd64)
+$(url_sha "$bin" linux-amd64)
     end
   end
 EOF
@@ -114,6 +120,13 @@ $(platforms sax)
       ENV["CGO_ENABLED"] = "0"
       ldflags = "-s -w -X main.version=HEAD-#{Utils.git_short_head} -X main.commit=#{Utils.git_short_head}"
       system "go", "build", *std_go_args(ldflags: ldflags, output: bin/"sax"), "."
+    elsif OS.mac?
+      # the signed tarball: bin/sax, and on Apple silicon the container
+      # machine's helpers (libexec/sax) and initrd (share/sax/machine)
+      # Intel's tarball holds only bin/: Homebrew then unpacks into it
+      bin.install(File.exist?("bin/sax") ? "bin/sax" : "sax")
+      (libexec/"sax").install Dir["libexec/sax/*"] if Dir.exist?("libexec/sax")
+      (share/"sax/machine").install Dir["share/sax/machine/*"] if Dir.exist?("share/sax/machine")
     else
       bin.install Dir["sax-*"].first => "sax"
     end

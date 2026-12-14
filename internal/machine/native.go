@@ -20,6 +20,9 @@ const (
 // goos is runtime.GOOS; tests change it.
 var goos = runtime.GOOS
 
+// goarch is runtime.GOARCH; tests change it.
+var goarch = runtime.GOARCH
+
 // ErrNotRunning marks an engine socket that nothing is serving.
 var ErrNotRunning = errors.New("not running")
 
