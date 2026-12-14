@@ -244,7 +244,7 @@ jobs:
           echo "${KATA_SHA256}  /tmp/$f" | sha256sum -c
           sudo tar --zstd -xf /tmp/$f -C /
           rm /tmp/$f
-          /opt/kata/bin/cloud-hypervisor --version
+          sudo /opt/kata/bin/cloud-hypervisor --version
       - name: saxvm unit tests as root
         run: sudo env "PATH=$PATH" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" go test -race -cover ./saxvm/...
       - name: saxvm shim and agent

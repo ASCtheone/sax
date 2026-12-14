@@ -99,6 +99,12 @@ func setCreds(r proto.Request, lastCap int) error {
 		if caps, err = parseCaps(r.Caps); err != nil {
 			return err
 		}
+	}
+	if os.Geteuid() != 0 {
+		// only tests run the agent unprivileged: nothing to switch or drop
+		return nil
+	}
+	if r.Caps != nil {
 		if err := unix.Prctl(unix.PR_SET_KEEPCAPS, 1, 0, 0, 0); err != nil {
 			return fmt.Errorf("keepcaps: %w", err)
 		}
@@ -109,10 +115,6 @@ func setCreds(r proto.Request, lastCap int) error {
 				}
 			}
 		}
-	}
-	if os.Geteuid() != 0 && os.Geteuid() == int(r.UID) && os.Getegid() == int(r.GID) && len(r.Groups) == 0 {
-		// already the user (tests run unprivileged)
-		return caps.setIf(r.Caps != nil)
 	}
 	groups := make([]int, len(r.Groups))
 	for i, g := range r.Groups {
