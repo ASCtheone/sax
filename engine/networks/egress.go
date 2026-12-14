@@ -1,6 +1,7 @@
 package networks
 
 import (
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -50,6 +51,13 @@ type egressServers struct {
 	hostAddrs func() []netip.Prefix
 	logf      func(format string, args ...any)
 	servers   map[string]*egressServer // by network ID
+
+	// credentials (memory only), CAs and their files, by network ID
+	creds         map[string]*egress.Credentials
+	cas           map[string]*egress.CA
+	caDir         string
+	systemRoots   func() []byte
+	upstreamRoots *x509.CertPool // nil: the system's
 }
 
 type egressServer struct {
@@ -61,7 +69,8 @@ type egressServer struct {
 
 func newEgressServers(port, dnsPort string, fw Firewall, hostAddrs func() []netip.Prefix, logf func(string, ...any)) *egressServers {
 	return &egressServers{port: port, dnsPort: dnsPort, fw: fw, hostAddrs: hostAddrs, logf: logf,
-		servers: map[string]*egressServer{}}
+		servers: map[string]*egressServer{}, creds: map[string]*egress.Credentials{}, cas: map[string]*egress.CA{},
+		systemRoots: func() []byte { return readFirst(systemRootFiles) }}
 }
 
 // ensure walls n off and serves its proxy on its gateway once the bridge
@@ -99,6 +108,16 @@ func (e *egressServers) ensure(n Network) error {
 			e.logf("network %s: "+format, append([]any{name}, args...)...)
 		}
 	}}
+	p.UpstreamRoots = e.upstreamRoots
+	c, err := e.credsFor(n)
+	if err != nil {
+		ln.Close()
+		_ = e.fw.Release(rules)
+		return fmt.Errorf("network %s: %w", n.Name, err)
+	}
+	if c != nil {
+		p.SetCredentials(c)
+	}
 	srv := egress.NewServer(p)
 	go func() { _ = srv.Serve(egress.LimitListener(ln, egress.MaxConns)) }()
 	e.servers[n.ID] = &egressServer{srv: srv, proxy: p, ln: ln, rules: rules}
@@ -143,6 +162,7 @@ func (e *egressServers) release(n Network) error {
 	e.mu.Lock()
 	_, running := e.servers[n.ID]
 	e.mu.Unlock()
+	defer e.forget(n.ID)
 	if running {
 		return e.stop(n.ID, true)
 	}

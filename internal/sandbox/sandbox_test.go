@@ -165,7 +165,7 @@ func TestRunErrors(t *testing.T) {
 		}, "not a sax sandbox"},
 		{"rm with detach", func(_ *fakeEngine, o *Options) { o.Rm, o.Detach = true, true }, "--rm needs an attached run"},
 		{"sandbox exists", func(f *fakeEngine, o *Options) {
-			f.containers["sb"] = createOptions(*o, "sax-sandbox-sb", "10.0.0.1:3128")
+			f.containers["sb"] = createOptions(*o, "sax-sandbox-sb", "10.0.0.1:3128", CAFiles{})
 		}, "sandbox rm sb"},
 		{"foreign container", func(f *fakeEngine, _ *Options) { f.foreign = map[string]bool{"sb": true} }, "not a sax sandbox"},
 		{"container inspect", func(f *fakeEngine, _ *Options) { f.ctrInspErr = errors.New("down") }, "inspect container sb"},

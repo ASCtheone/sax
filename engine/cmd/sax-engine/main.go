@@ -45,6 +45,7 @@ type options struct {
 	listen, containerd, namespace, root string
 	cniBin, bridge, runDir, egressPort  string
 	buildkit                            string // buildkitd address; "" for no builder
+	egressUpstreamCA                    string // extra roots for credential hosts (PEM file)
 	group                               string // the socket's group; "" keeps root's
 	hostPaths                           string // "wsl": clients send Windows paths
 	addRuntimes                         runtimeFlags
@@ -116,6 +117,7 @@ func main() {
 	flag.StringVar(&o.cniBin, "cni-bin", "/opt/cni/bin", "CNI plugin directory")
 	flag.StringVar(&o.bridge, "bridge", "sax0", "interface name of the default bridge network")
 	flag.StringVar(&o.egressPort, "egress-port", "3128", "port of sandbox networks' egress proxy on their gateway")
+	flag.StringVar(&o.egressUpstreamCA, "egress-upstream-ca", "", "PEM file of CAs to trust, besides the system's, for the hosts sandbox credentials go to")
 	flag.StringVar(&o.group, "group", "", "group that may use the socket, as dockerd's docker group (sax); empty: the owner's")
 	flag.StringVar(&o.buildkit, "buildkit", "", "buildkitd address (unix:///run/buildkit/buildkitd.sock) behind docker build; empty: none")
 	flag.StringVar(&o.hostPaths, "host-paths", "", "how clients name bind mount sources: \"\" (paths here) or wsl (Windows paths, C:\\x is /mnt/c/x)")
@@ -152,7 +154,11 @@ func run(o options) error {
 		return err
 	}
 	resolv := hostResolvConf("/etc/resolv.conf", "/run/systemd/resolve/resolv.conf")
-	nets, err := networks.New(networks.Options{
+	upstream, err := upstreamRoots(o.egressUpstreamCA)
+	if err != nil {
+		return err
+	}
+	nets, err := networks.New(networks.Options{UpstreamRoots: upstream,
 		Dir: filepath.Join(o.root, "networks"), NetNSDir: filepath.Join(o.runDir, "netns"), CNIDir: filepath.Join(o.runDir, "cni"),
 		BinDir: o.cniBin, HostResolvConf: resolv, DefaultBridge: o.bridge, EgressPort: o.egressPort, Logf: log.Printf,
 	})
@@ -269,6 +275,9 @@ func listenUnix(path, group string) (net.Listener, error) {
 
 // engine joins the containerd backend (system, images) and the container
 // manager into the API's Backend.
+// engine sets sandbox credentials through its containers manager.
+var _ api.CredentialBackend = engine{}
+
 type engine struct {
 	imageBackend
 	*containers.Manager

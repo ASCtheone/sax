@@ -4,7 +4,7 @@ name: Engine
 # the runner's containerd with the real docker CLI as the client.
 on:
   pull_request:
-    paths: ["engine/**", "internal/sandbox/**", "cmd_cm_sandbox*.go", "packaging/saxvm/**", ".github/workflows/engine.yml"]
+    paths: ["engine/**", "internal/sandbox/**", "cmd_cm_sandbox*.go", "internal/mcp/cm_sandbox*.go", "packaging/saxvm/**", ".github/workflows/engine.yml"]
   push:
     branches: [main]
     paths: ["engine/**", "internal/sandbox/**", "cmd_cm_sandbox*.go", "packaging/saxvm/**"]
@@ -57,7 +57,16 @@ jobs:
       - name: Docker CLI against sax-engine
         run: |
           go build -o /tmp/sax-engine ./cmd/sax-engine
-          sudo /tmp/sax-engine --listen /tmp/sax/engine.sock --root /tmp/sax/root --namespace sax-ci --buildkit unix:///tmp/bk.sock > /tmp/sax-engine.log 2>&1 &
+          # a CA of our own for the sandbox --cred test's upstream (echo.sax.test)
+          mkdir -p /tmp/echo-ca && (cd /tmp/echo-ca &&
+            openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=sax-ci-upstream \
+              -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign -keyout ca.key -out ca.pem &&
+            openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj /CN=echo.sax.test -keyout key.pem -out leaf.csr &&
+            printf 'subjectAltName=DNS:echo.sax.test\nextendedKeyUsage=serverAuth\n' > ext &&
+            openssl x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 1 -extfile ext -out cert.pem &&
+            chmod 644 key.pem)
+          sudo /tmp/sax-engine --listen /tmp/sax/engine.sock --root /tmp/sax/root --namespace sax-ci --buildkit unix:///tmp/bk.sock \
+            --egress-upstream-ca /tmp/echo-ca/ca.pem > /tmp/sax-engine.log 2>&1 &
           for i in $(seq 50); do sudo test -S /tmp/sax/engine.sock && break; sleep 0.2; done
           sudo chmod 666 /tmp/sax/engine.sock
           export DOCKER_HOST=unix:///tmp/sax/engine.sock
@@ -78,7 +87,35 @@ jobs:
         run: |
           go test -race ./internal/sandbox
           go build -o /tmp/sax-cli .
-          ws=$(mktemp -d) && echo hi > $ws/marker && cd $ws
+          mkdir -p /tmp/tlsecho && (cd engine && CGO_ENABLED=0 go build -o /tmp/tlsecho/tlsecho ./compat/tlsecho)
+          ws=$(mktemp -d) && echo hi > $ws/marker && cp /tmp/tlsecho/tlsecho $ws/ && cd $ws
+          # --cred: the engine's proxy adds the credential on the way out
+          # (TLS to the sandbox with its own CA, verified TLS upstream); the
+          # sandbox never holds it
+          docker run -d --name ci-echo -v /tmp/echo-ca:/c:ro -v /tmp/tlsecho:/e:ro alpine:3.22 \
+            /e/tlsecho -cert /c/cert.pem -key /c/key.pem
+          ip=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' ci-echo)
+          echo "$ip echo.sax.test" | sudo tee -a /etc/hosts
+          export SAX_CI_TOKEN="ci-$RANDOM$RANDOM"
+          out=$(/tmp/sax-cli cm sandbox run --rm --allow "$ip" --cred echo.sax.test=env:SAX_CI_TOKEN alpine:3.22 \
+            ./tlsecho -get https://echo.sax.test/ -auth 'Bearer fake')
+          echo "$out"
+          grep -qx "authorization=Bearer $SAX_CI_TOKEN" <<<"$out"
+          grep -qx "host=echo.sax.test" <<<"$out"
+          out=$(/tmp/sax-cli cm sandbox run --rm --allow "$ip" --cred "echo.sax.test=env:SAX_CI_TOKEN,header=x-api-key" alpine:3.22 \
+            ./tlsecho -get https://echo.sax.test/ -auth 'Bearer fake')
+          grep -qx "x-api-key=$SAX_CI_TOKEN" <<<"$out" && grep -qx "authorization=Bearer fake" <<<"$out"
+          ! /tmp/sax-cli cm sandbox run --rm --allow "$ip" --cred echo.sax.test=env:SAX_CI_TOKEN alpine:3.22 \
+            sh -c 'env; cat /etc/sax/sandbox/*.pem' | grep -q "$SAX_CI_TOKEN" || exit 1
+          /tmp/sax-cli cm sandbox run -d --name ci-cred --allow "$ip" --cred echo.sax.test=env:SAX_CI_TOKEN alpine:3.22 sleep 300
+          docker network inspect sax-sandbox-ci-cred | grep -q '"sax.egress.creds": "echo.sax.test:443"'
+          ! docker network inspect sax-sandbox-ci-cred | grep -q "$SAX_CI_TOKEN" || exit 1
+          ! docker inspect ci-cred | grep -q "$SAX_CI_TOKEN" || exit 1
+          /tmp/sax-cli cm sandbox rm ci-cred
+          # without a credential the host stays end-to-end TLS: the proxy
+          # doesn't step in, and the sandbox doesn't know the upstream's CA
+          ! /tmp/sax-cli cm sandbox run --rm --allow "$ip" --allow echo.sax.test alpine:3.22 ./tlsecho -get https://echo.sax.test/ || exit 1
+          docker rm -f ci-echo
           # the workspace at the same path, and only the allowed host
           /tmp/sax-cli cm sandbox run --rm --allow example.com alpine:3.22 sh -c \
             "test \"\$(cat marker)\" = hi && test \"\$PWD\" = $ws && wget -q -T 10 -O /dev/null http://example.com"

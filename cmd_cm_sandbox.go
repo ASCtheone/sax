@@ -16,7 +16,7 @@ import (
 	"github.com/asc/sax/internal/sandbox"
 )
 
-const cmSandboxUsage = `usage: sax cm sandbox run [--machine M] [--name N] [--allow RULE]... [--workspace DIR | --no-workspace]
+const cmSandboxUsage = `usage: sax cm sandbox run [--machine M] [--name N] [--allow RULE]... [--cred CRED]... [--workspace DIR | --no-workspace]
                           [--unsafe-workspace] [-e K=V]... [-u USER] [-d | --rm] IMAGE [COMMAND [ARG...]]
        sax cm sandbox ls [--machine M]
        sax cm sandbox rm [--machine M] NAME...
@@ -33,7 +33,15 @@ holding the engine's sockets are refused unless --unsafe-workspace.
 RULE: example.com, *.example.com (subdomains), 10.0.0.0/8 or an address,
 each with an optional :port, or * for every public host. Private and
 loopback addresses stay blocked unless an address rule lists them.
---name defaults to sandbox-<workspace directory>.`
+--name defaults to sandbox-<workspace directory>.
+
+CRED: HOST[:PORT]=env:NAME or HOST[:PORT]=file:PATH, then optionally
+,header=NAME and ,scheme=WORD (default: Authorization: Bearer <secret>;
+another header gets the secret alone). The secret is read here and given
+to the engine, never to the sandbox: for HTTPS to HOST (port 443 unless
+given) the proxy ends TLS with the sandbox's own CA, which the sandbox
+trusts (SSL_CERT_FILE, NODE_EXTRA_CA_CERTS...), and adds the header on
+its way out. HOST is allowed too. Other hosts stay end-to-end TLS.`
 
 // sandboxRun is a parsed sax cm sandbox run.
 type sandboxRun struct {
@@ -47,10 +55,11 @@ func parseSandboxRun(args []string, cwd string, wsEnv workspaceEnv) (sandboxRun,
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var r sandboxRun
-	var allow, env multiFlag
+	var allow, env, creds multiFlag
 	fs.StringVar(&r.machine, "machine", machine.DefaultName, "")
 	fs.StringVar(&r.opts.Name, "name", "", "")
 	fs.Var(&allow, "allow", "")
+	fs.Var(&creds, "cred", "")
 	ws := fs.String("workspace", cwd, "")
 	noWS := fs.Bool("no-workspace", false, "")
 	unsafe := fs.Bool("unsafe-workspace", false, "")
@@ -72,6 +81,13 @@ func parseSandboxRun(args []string, cwd string, wsEnv workspaceEnv) (sandboxRun,
 	}
 	r.opts.Image, r.opts.Cmd = fs.Arg(0), fs.Args()[1:]
 	r.opts.Allow, r.opts.Env = allow, resolveEnv(env, os.LookupEnv)
+	for _, spec := range creds {
+		c, err := sandbox.ParseCred(spec, os.LookupEnv, os.ReadFile)
+		if err != nil {
+			return r, err
+		}
+		r.opts.Creds = append(r.opts.Creds, c)
+	}
 	if !*noWS {
 		w, err := sandboxWorkspace(*ws, wsEnv, *unsafe)
 		if err != nil {

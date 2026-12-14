@@ -2,6 +2,7 @@ package networks
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
 	"net/netip"
 	"path/filepath"
@@ -39,6 +40,7 @@ type Options struct {
 	Logf           func(format string, args ...any) // egress proxy decisions
 	Firewall       Firewall                         // walls sandbox networks off; nil: iptables
 	HostAddrs      func() []netip.Prefix            // the host's own addresses; nil: its interfaces
+	UpstreamRoots  *x509.CertPool                   // verify credential hosts; nil: the system's roots
 	DefaultBridge  string                           // interface name of the default bridge
 	Now            func() time.Time
 	DeleteLink     func(name string) error
@@ -105,6 +107,8 @@ func New(o Options) (*Manager, error) {
 	d.search = searchDomains(o.HostResolvConf)
 	m := &Manager{o: o, store: st, dns: d, egr: newEgressServers(o.EgressPort, o.DNSPort, o.Firewall, o.HostAddrs, o.Logf),
 		locks: map[string]*sync.RWMutex{}, members: map[string]int{}}
+	m.egr.caDir = filepath.Join(o.Dir, "egress")
+	m.egr.upstreamRoots = o.UpstreamRoots
 	if err := m.predefined(); err != nil {
 		return nil, err
 	}
@@ -164,6 +168,9 @@ func (m *Manager) create(req network.CreateRequest) (Network, error) {
 		return Network{}, err
 	}
 	if err := checkEgress(req.Options, req.Internal); err != nil {
+		return Network{}, err
+	}
+	if err := checkCreds(req.Options); err != nil {
 		return Network{}, err
 	}
 	subnet, gw, rng, user, err := ipamConfig(req.IPAM)

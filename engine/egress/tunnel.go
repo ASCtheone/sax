@@ -16,6 +16,21 @@ const defaultIdleTimeout = 10 * time.Minute
 // connect tunnels a CONNECT request.
 func (p *Proxy) connect(w http.ResponseWriter, r *http.Request) {
 	target := r.Host
+	if c := p.creds.Load(); c != nil {
+		host, port, err := p.checkHost(target)
+		if err != nil {
+			p.deny(w, r, err)
+			return
+		}
+		if cred := c.lookup(host, port); cred != nil {
+			if cred.withheld {
+				p.deny(w, r, &DeniedError{Target: target, Reason: "its credential is gone (the engine restarted): re-run the sandbox"})
+				return
+			}
+			p.intercept(w, r, c, host, port, *cred)
+			return
+		}
+	}
 	up, err := p.dial(r.Context(), "tcp", target)
 	if err != nil {
 		p.dialError(w, r, err)
@@ -85,9 +100,12 @@ func (p *Proxy) untrack(conns ...net.Conn) {
 	}
 }
 
-// Close ends every open tunnel; later tunnels are refused. The server
-// serving p is closed separately.
+// Close ends every open tunnel and the connections kept to credential
+// hosts; later tunnels are refused. The server serving p is closed
+// separately.
 func (p *Proxy) Close() {
+	p.once.Do(p.init)
+	defer p.upstream.CloseIdleConnections()
 	p.mu.Lock()
 	p.closed = true
 	conns := make([]net.Conn, 0, len(p.tunnels))
