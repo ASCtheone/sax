@@ -32,3 +32,25 @@ func TestSetNetworkCredentials(t *testing.T) {
 		t.Errorf("unknown network: %v", err)
 	}
 }
+
+var _ api.EgressBackend = (*Manager)(nil)
+
+func TestEgressBackend(t *testing.T) {
+	m, _ := newTestManager(t, newFakeRuntime())
+	ctx := context.Background()
+	if _, err := m.NetworkCreate(ctx, network.CreateRequest{Name: "sbx", Internal: true,
+		Options: map[string]string{"sax.egress.allow": ""}}); err != nil {
+		t.Fatal(err)
+	}
+	if allow, err := m.SetEgressPolicy(ctx, "sbx", "a.test"); err != nil || allow != "a.test" {
+		t.Fatalf("%q %v", allow, err)
+	}
+	if log, err := m.EgressLog(ctx, "sbx", 0); err != nil || len(log) != 0 {
+		t.Fatalf("%v %v", log, err)
+	}
+	_, stop, err := m.WatchEgress(ctx, "sbx")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop()
+}

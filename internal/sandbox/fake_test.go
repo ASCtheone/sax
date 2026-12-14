@@ -43,6 +43,42 @@ type fakeEngine struct {
 	credNet    string
 	creds      []Cred
 	credErr    error
+	decisions  []Decision
+	logTail    int
+	policySet  string
+	keep       string // a credential host the engine keeps on the list
+}
+
+func (f *fakeEngine) EgressLog(_ context.Context, network string, tail int, follow bool, each func(Decision) error) error {
+	f.mu.Lock()
+	f.logTail = tail
+	ds := append([]Decision(nil), f.decisions...)
+	f.mu.Unlock()
+	if _, ok := f.networks[network]; !ok {
+		return errors.New("network " + network + " not found")
+	}
+	for _, d := range ds {
+		if err := each(d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *fakeEngine) SetEgressPolicy(_ context.Context, network, allow string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n, ok := f.networks[network]
+	if !ok {
+		return "", errors.New("network " + network + " not found")
+	}
+	f.policySet = allow
+	if f.keep != "" && !strings.Contains(allow, f.keep) {
+		allow += "," + f.keep
+	}
+	n.Options[OptEgressAllow] = allow
+	f.networks[network] = n
+	return allow, nil
 }
 
 func (f *fakeEngine) SetNetworkCredentials(_ context.Context, network string, creds []Cred) (CAFiles, error) {

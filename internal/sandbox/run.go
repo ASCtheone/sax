@@ -39,6 +39,11 @@ func Run(ctx context.Context, e Engine, o Options, stdin io.Reader, stdout, stde
 	if err := checkOptions(o); err != nil {
 		return 0, err
 	}
+	allow, err := ExpandRules(o.Allow)
+	if err != nil {
+		return 0, err
+	}
+	o.Allow = allow
 	if err := checkFree(ctx, e, o.Name); err != nil {
 		return 0, err
 	}

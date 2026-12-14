@@ -339,9 +339,11 @@ func (m *Manager) Attach(ctx context.Context, containerID string, n Network, ifn
 	l := m.lock(n.ID)
 	l.RLock()
 	defer l.RUnlock()
-	if _, err := m.store.Get(n.ID); err != nil { // removed meanwhile
+	cur, err := m.store.Get(n.ID)
+	if err != nil { // removed meanwhile
 		return Attachment{}, errs.NotFound(fmt.Sprintf("network %s not found", n.Name))
 	}
+	n = cur // the stored record: its allow-list may have changed since n was read
 	rc := RuntimeConf{ContainerID: containerID, NetNS: m.SandboxPath(containerID), IfName: ifname}
 	if ip.IsValid() {
 		rc.IP = netip.PrefixFrom(ip, n.Subnet.Bits())

@@ -16,9 +16,12 @@ import (
 	"github.com/asc/sax/internal/sandbox"
 )
 
-const cmSandboxUsage = `usage: sax cm sandbox run [--machine M] [--name N] [--allow RULE]... [--cred CRED]... [--workspace DIR | --no-workspace]
-                          [--unsafe-workspace] [-e K=V]... [-u USER] [-d | --rm] IMAGE [COMMAND [ARG...]]
+const cmSandboxUsage = `usage: sax cm sandbox run [--machine M] [--name N] [--allow RULE]... [--allow-preset P,...] [--cred CRED]...
+                          [--workspace DIR | --no-workspace] [--unsafe-workspace] [--vm]
+                          [-e K=V]... [-u USER] [-d | --rm] IMAGE [COMMAND [ARG...]]
        sax cm sandbox ls [--machine M]
+       sax cm sandbox logs [--machine M] [-f] [--tail N] NAME
+       sax cm sandbox policy [--machine M] [--add RULE]... [--remove RULE]... | [--set RULE,...] NAME
        sax cm sandbox rm [--machine M] NAME...
 
 A sandbox is a container for an agent whose only way out is an egress
@@ -31,9 +34,16 @@ and is the working directory; /, your home directory and directories
 holding the engine's sockets are refused unless --unsafe-workspace.
 
 RULE: example.com, *.example.com (subdomains), 10.0.0.0/8 or an address,
-each with an optional :port, or * for every public host. Private and
-loopback addresses stay blocked unless an address rule lists them.
---name defaults to sandbox-<workspace directory>.
+each with an optional :port, or * for every public host, or @PRESET for a
+tool's hosts (--allow-preset P is @P). Private and loopback addresses stay
+blocked unless an address rule lists them. PRESET: alpine, anthropic,
+crates, debian, github, gitlab, go, maven, npm, openai, pypi, rubygems,
+ubuntu. --name defaults to sandbox-<workspace directory>. --vm runs the
+sandbox in its own VM (--isolation vm, where the engine has saxvm).
+
+logs prints the proxy's decisions (allow, credential, deny, error) the
+engine keeps, -f follows new ones. policy prints the allow-list, or
+changes it while the sandbox runs: new connections follow it at once.
 
 CRED: HOST[:PORT]=env:NAME or HOST[:PORT]=file:PATH, then optionally
 ,header=NAME and ,scheme=WORD (default: Authorization: Bearer <secret>;
@@ -55,11 +65,13 @@ func parseSandboxRun(args []string, cwd string, wsEnv workspaceEnv) (sandboxRun,
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var r sandboxRun
-	var allow, env, creds multiFlag
+	var allow, presets, env, creds multiFlag
 	fs.StringVar(&r.machine, "machine", machine.DefaultName, "")
 	fs.StringVar(&r.opts.Name, "name", "", "")
 	fs.Var(&allow, "allow", "")
 	fs.Var(&creds, "cred", "")
+	fs.Var(&presets, "allow-preset", "")
+	fs.BoolVar(&r.opts.VM, "vm", false, "")
 	ws := fs.String("workspace", cwd, "")
 	noWS := fs.Bool("no-workspace", false, "")
 	unsafe := fs.Bool("unsafe-workspace", false, "")
@@ -80,7 +92,10 @@ func parseSandboxRun(args []string, cwd string, wsEnv workspaceEnv) (sandboxRun,
 		return r, errors.New("--rm and -d don't go together: remove a detached sandbox with sax cm sandbox rm")
 	}
 	r.opts.Image, r.opts.Cmd = fs.Arg(0), fs.Args()[1:]
-	r.opts.Allow, r.opts.Env = allow, resolveEnv(env, os.LookupEnv)
+	r.opts.Allow, r.opts.Env = append(allow, sandbox.PresetRules(presets)...), resolveEnv(env, os.LookupEnv)
+	if _, err := sandbox.ExpandRules(r.opts.Allow); err != nil {
+		return r, err
+	}
 	for _, spec := range creds {
 		c, err := sandbox.ParseCred(spec, os.LookupEnv, os.ReadFile)
 		if err != nil {
@@ -121,6 +136,10 @@ func doCMSandbox(args []string, out, errOut io.Writer) int {
 		err = cmSandboxList(ctx, args[1:], out)
 	case "rm", "remove":
 		err = cmSandboxRemove(ctx, args[1:], out)
+	case "logs":
+		err = cmSandboxLogs(ctx, args[1:], out)
+	case "policy":
+		err = cmSandboxPolicy(ctx, args[1:], out, errOut)
 	case "help", "-h", "--help":
 		fmt.Fprintln(out, cmSandboxUsage)
 		return 0

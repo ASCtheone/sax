@@ -45,6 +45,7 @@ type Options struct {
 	Workspace string   // absolute host path, mounted at the same path ("" for none)
 	Allow     []string // egress allow-list rules; empty denies everything
 	Creds     []Cred   // credentials the proxy adds (their hosts are allowed too)
+	VM        bool     // run in its own VM (isolation vm, saxvm)
 	Env       []string // extra KEY=VALUE
 	User      string
 	TTY       bool
@@ -158,6 +159,9 @@ func createOptions(o Options, netName, proxy string, ca CAFiles) client.Containe
 		CapDrop:     []string{"ALL"},
 		CapAdd:      slices.Clone(capAdd),
 		SecurityOpt: []string{"no-new-privileges"},
+	}
+	if o.VM {
+		hc.Isolation = "vm"
 	}
 	if o.Workspace != "" {
 		cfg.WorkingDir = o.Workspace

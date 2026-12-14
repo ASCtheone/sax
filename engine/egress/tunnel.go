@@ -36,7 +36,7 @@ func (p *Proxy) connect(w http.ResponseWriter, r *http.Request) {
 		p.dialError(w, r, err)
 		return
 	}
-	p.logf("egress allow CONNECT %s from %s", target, r.RemoteAddr)
+	p.decide(Decision{Action: "allow", Method: http.MethodConnect, Target: target, Client: r.RemoteAddr})
 	hj, ok := w.(http.Hijacker)
 	if !ok {
 		up.Close()

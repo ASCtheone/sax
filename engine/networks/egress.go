@@ -54,6 +54,7 @@ type egressServers struct {
 
 	// credentials (memory only), CAs and their files, by network ID
 	creds         map[string]*egress.Credentials
+	logs          map[string]*decisionLog // proxy decisions, kept across proxy restarts
 	cas           map[string]*egress.CA
 	caDir         string
 	systemRoots   func() []byte
@@ -69,7 +70,7 @@ type egressServer struct {
 
 func newEgressServers(port, dnsPort string, fw Firewall, hostAddrs func() []netip.Prefix, logf func(string, ...any)) *egressServers {
 	return &egressServers{port: port, dnsPort: dnsPort, fw: fw, hostAddrs: hostAddrs, logf: logf,
-		servers: map[string]*egressServer{}, creds: map[string]*egress.Credentials{}, cas: map[string]*egress.CA{},
+		servers: map[string]*egressServer{}, creds: map[string]*egress.Credentials{}, logs: map[string]*decisionLog{}, cas: map[string]*egress.CA{},
 		systemRoots: func() []byte { return readFirst(systemRootFiles) }}
 }
 
@@ -109,6 +110,7 @@ func (e *egressServers) ensure(n Network) error {
 		}
 	}}
 	p.UpstreamRoots = e.upstreamRoots
+	p.OnDecision = e.logForLocked(n.ID).add
 	c, err := e.credsFor(n)
 	if err != nil {
 		ln.Close()

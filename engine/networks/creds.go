@@ -232,7 +232,12 @@ func (e *egressServers) forget(netID string) {
 	e.mu.Lock()
 	delete(e.creds, netID)
 	delete(e.cas, netID)
+	l := e.logs[netID]
+	delete(e.logs, netID)
 	e.mu.Unlock()
+	if l != nil {
+		l.close()
+	}
 	if e.caDir != "" {
 		_ = os.RemoveAll(filepath.Join(e.caDir, netID))
 	}

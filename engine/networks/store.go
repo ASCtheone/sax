@@ -123,6 +123,24 @@ func (s *Store) Add(n Network) error {
 	return nil
 }
 
+// Update replaces a stored network's record (same ID and name).
+func (s *Store) Update(n Network) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	old, ok := s.byID[n.ID]
+	if !ok {
+		return errs.NotFound(fmt.Sprintf("network %s not found", n.ID))
+	}
+	if old.Name != n.Name {
+		return errs.Invalid("a network's name can't change")
+	}
+	if err := s.save(n); err != nil {
+		return err
+	}
+	s.byID[n.ID] = n
+	return nil
+}
+
 // Get resolves a full ID, a name or a unique ID prefix (in Docker's order).
 func (s *Store) Get(ref string) (Network, error) {
 	s.mu.RLock()
