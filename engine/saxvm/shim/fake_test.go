@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"net"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"testing"
 
 	cgstats "github.com/containerd/cgroups/v3/cgroup2/stats"
 	taskAPI "github.com/containerd/containerd/api/runtime/task/v3"
@@ -139,3 +141,15 @@ func fakeCreator(g *fakeGuest, err error) Creator {
 }
 
 var errBoom = errors.New("boom")
+
+// shortTemp is a temp dir with a short path: socket paths are limited to
+// 104 bytes on macOS.
+func shortTemp(t *testing.T) string {
+	t.Helper()
+	d, err := os.MkdirTemp("/tmp", "shim")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(d) })
+	return d
+}
