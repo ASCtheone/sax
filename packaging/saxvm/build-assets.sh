@@ -1,0 +1,89 @@
+#!/bin/sh
+# Builds saxvm's VM parts for one architecture into OUTDIR:
+#   vmlinux           the guest kernel (kernel.config + kernel-ARCH.config)
+#   virtiofsd         static, from its crates.io release
+#   cloud-hypervisor  Cloud Hypervisor's static release binary
+# Every source is pinned by version and sha256 (the kernel's also by its
+# signature, when it was pinned). The builds run in Docker containers of
+# ARCH, so arm64 builds natively on an arm64 host (or slowly under QEMU).
+#   packaging/saxvm/build-assets.sh [amd64|arm64] [outdir]
+set -eu
+
+arch=${1:-amd64}
+out=${2:-dist/saxvm-$arch}
+here=$(cd "$(dirname "$0")" && pwd)
+
+kernel_version=6.18.68
+kernel_sha=9d7f704852de64d324b3583de3c639762895dfb4a00ef788a7109ac6591e340b
+virtiofsd_version=1.15.0
+virtiofsd_sha=aeac41b813d490bb11941595b0ba09e49b8884dbe0d47f5df2fd891c8e0ecace
+clh_version=55.0
+# build images: Debian for the kernel, Alpine (musl) for a static virtiofsd
+debian=debian:trixie
+rust=rust:1-alpine3.22
+case $arch in
+amd64)
+	clh=cloud-hypervisor-static
+	clh_sha=ce7133bf535ed5a4e2a63ea1f26025445a5b1241f73ddfb81ff2fbcb2e803a59
+	ktarget=vmlinux kimage=vmlinux ;;
+arm64)
+	clh=cloud-hypervisor-static-aarch64
+	clh_sha=446de7552dacc83bc86d1137e7ffa7c2d204cdda4850eac4f2d2666d63c0f697
+	ktarget=Image kimage=arch/arm64/boot/Image ;;
+*) echo "build-assets.sh: unsupported arch $arch" >&2; exit 2 ;;
+esac
+
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# fetch URL FILE SHA256
+fetch() {
+	curl -fsSL --retry 5 --retry-all-errors -o "$2" "$1"
+	echo "$3  $2" | sha256sum -c - >/dev/null || { echo "build-assets.sh: $1: wrong sha256" >&2; exit 1; }
+}
+
+# --- Cloud Hypervisor
+fetch "https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/v$clh_version/$clh" "$work/cloud-hypervisor" "$clh_sha"
+install -m 0755 "$work/cloud-hypervisor" "$out/cloud-hypervisor"
+
+# --- kernel
+fetch "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$kernel_version.tar.xz" "$work/linux.tar.xz" "$kernel_sha"
+cat "$here/kernel.config" "$here/kernel-$arch.config" >"$work/fragment.config"
+docker run --rm --platform "linux/$arch" -v "$work:/w" -w /w "$debian" sh -euc "
+	apt-get -qq update >/dev/null
+	apt-get -qq install -y --no-install-recommends build-essential bc bison flex libelf-dev xz-utils >/dev/null
+	tar -xJf linux.tar.xz
+	cd linux-$kernel_version
+	make -s KCONFIG_ALLCONFIG=/w/fragment.config allnoconfig
+	missing=\$(grep '=y\$' /w/fragment.config | while read -r o; do grep -qx \"\$o\" .config || echo \"\$o\"; done)
+	[ -z \"\$missing\" ] || { echo \"kernel options that did not survive allnoconfig:\"; echo \"\$missing\"; exit 1; }
+	make -s -j\$(nproc) $ktarget
+	cp $kimage /w/vmlinux
+	cp .config /w/kernel.config.full
+	cd /w && rm -rf linux-$kernel_version && chown -R $(id -u):$(id -g) /w
+"
+install -m 0644 "$work/vmlinux" "$out/vmlinux"
+
+# --- virtiofsd
+fetch "https://static.crates.io/crates/virtiofsd/virtiofsd-$virtiofsd_version.crate" "$work/virtiofsd.crate" "$virtiofsd_sha"
+docker run --rm --platform "linux/$arch" -v "$work:/w" -w /w "$rust" sh -euc "
+	apk add -q musl-dev libseccomp-dev libseccomp-static libcap-ng-dev libcap-ng-static
+	tar -xzf virtiofsd.crate
+	cd virtiofsd-$virtiofsd_version
+	LIBSECCOMP_LINK_TYPE=static LIBSECCOMP_LIB_PATH=/usr/lib \
+	LIBCAPNG_LINK_TYPE=static LIBCAPNG_LIB_PATH=/usr/lib \
+	RUSTFLAGS='-C target-feature=+crt-static' \
+		cargo build -q --release --locked
+	cp target/release/virtiofsd /w/virtiofsd
+	cd /w && rm -rf virtiofsd-$virtiofsd_version && chown -R $(id -u):$(id -g) /w
+"
+install -m 0755 "$work/virtiofsd" "$out/virtiofsd"
+
+cat >"$out/VERSIONS" <<EOF
+kernel $kernel_version
+virtiofsd $virtiofsd_version
+cloud-hypervisor $clh_version
+EOF
+ls -l "$out"
