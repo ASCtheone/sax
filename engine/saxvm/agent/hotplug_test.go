@@ -39,16 +39,27 @@ func TestOnlineAll(t *testing.T) {
 	}
 }
 
+// A CPU that shows up after the request still comes online.
+func TestOnlineForLateCPU(t *testing.T) {
+	defer func(d string) { sysDir = d }(sysDir)
+	sysDir = t.TempDir()
+	late := filepath.Join(sysDir, "devices/system/cpu/cpu3/online")
+	go func() { time.Sleep(20 * time.Millisecond); writeFile(t, late, "0\n") }()
+	onlineFor(100*time.Millisecond, 5*time.Millisecond)
+	if b, _ := os.ReadFile(late); string(b) != "1" {
+		t.Fatalf("late cpu %q", b)
+	}
+}
+
 func TestWatchOOM(t *testing.T) {
-	defer func(p string, i time.Duration) { vmstat, oomInterval = p, i }(vmstat, oomInterval)
-	vmstat, oomInterval = filepath.Join(t.TempDir(), "vmstat"), 5*time.Millisecond
-	if oomKills() != 0 {
+	vmstat := filepath.Join(t.TempDir(), "vmstat")
+	if oomKills(vmstat) != 0 {
 		t.Fatal("missing vmstat")
 	}
 	writeFile(t, vmstat, "nr_free_pages 1\noom_kill 0\n")
 	got := make(chan int64, 4)
 	stop := make(chan struct{})
-	go watchOOM(func(n int64) { got <- n }, stop)
+	go watchOOM(vmstat, 5*time.Millisecond, func(n int64) { got <- n }, stop)
 	defer close(stop)
 	writeFile(t, vmstat, "nr_free_pages 1\noom_kill 2\n")
 	select {

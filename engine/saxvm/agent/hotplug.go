@@ -37,13 +37,26 @@ func onlineAll() int {
 	return n
 }
 
-var (
-	vmstat      = "/proc/vmstat"
-	oomInterval = 250 * time.Millisecond
+// onlineFor keeps bringing new CPUs and memory online for d: a hot-added
+// CPU appears some time after the VMM's resize returns.
+func onlineFor(d, every time.Duration) {
+	for end := time.Now().Add(d); ; {
+		onlineAll()
+		if time.Now().After(end) {
+			return
+		}
+		time.Sleep(every)
+	}
+}
+
+const (
+	onlineWindow = 3 * time.Second
+	vmstat       = "/proc/vmstat"
+	oomInterval  = 250 * time.Millisecond
 )
 
-// oomKills is the kernel's count of OOM kills since boot.
-func oomKills() int64 {
+// oomKills is the kernel's count of OOM kills since boot, from vmstat.
+func oomKills(vmstat string) int64 {
 	f, err := os.Open(vmstat)
 	if err != nil {
 		return 0
@@ -59,10 +72,11 @@ func oomKills() int64 {
 	return 0
 }
 
-// watchOOM reports the count each time it grows, until stop closes. The
-// whole VM is the container, so every OOM kill in it is the container's.
-func watchOOM(report func(int64), stop <-chan struct{}) {
-	t := time.NewTicker(oomInterval)
+// watchOOM reports the count in vmstat each time it grows, until stop
+// closes. The whole VM is the container, so every OOM kill in it is the
+// container's.
+func watchOOM(vmstat string, every time.Duration, report func(int64), stop <-chan struct{}) {
+	t := time.NewTicker(every)
 	defer t.Stop()
 	var seen int64
 	for {
@@ -70,7 +84,7 @@ func watchOOM(report func(int64), stop <-chan struct{}) {
 		case <-stop:
 			return
 		case <-t.C:
-			if n := oomKills(); n > seen {
+			if n := oomKills(vmstat); n > seen {
 				seen = n
 				report(n)
 			}

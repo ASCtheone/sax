@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/asc/sax/engine/saxvm/proto"
 	"golang.org/x/sys/unix"
@@ -104,10 +105,10 @@ func (a *agent) control(ctl io.ReadWriter) {
 			send(proto.TypeOK, nil)
 			if !watching {
 				watching = true
-				go watchOOM(func(n int64) { send(proto.TypeOOM, codeBytes(int32(min(n, 1<<31-1)))) }, stop)
+				go watchOOM(vmstat, oomInterval, func(n int64) { send(proto.TypeOOM, codeBytes(int32(min(n, 1<<31-1)))) }, stop)
 			}
 		case proto.TypeOnline:
-			onlineAll()
+			go onlineFor(onlineWindow, 50*time.Millisecond)
 		case proto.TypePowerOff:
 			return
 		}
