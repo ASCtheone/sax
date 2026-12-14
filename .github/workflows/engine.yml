@@ -242,7 +242,7 @@ jobs:
           f=kata-static-${KATA_VERSION}-amd64.tar.zst
           curl -fsSLo /tmp/$f https://github.com/kata-containers/kata-containers/releases/download/${KATA_VERSION}/$f
           echo "${KATA_SHA256}  /tmp/$f" | sha256sum -c
-          sudo tar --zstd -xf /tmp/$f -C / ./opt/kata/bin/cloud-hypervisor ./opt/kata/libexec/virtiofsd ./opt/kata/share/kata-containers/
+          sudo tar --zstd -xf /tmp/$f -C /
           rm /tmp/$f
           /opt/kata/bin/cloud-hypervisor --version
       - name: saxvm unit tests as root

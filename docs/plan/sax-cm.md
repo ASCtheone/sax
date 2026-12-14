@@ -553,6 +553,15 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - **Part 2:** exec, resize, stats from the guest's cgroup, `--memory`/`--cpus` as the VM's size, OOM events, pause/resume.
 - **Part 3:** our own small kernel config, and shipping Cloud Hypervisor, virtiofsd, the kernel and the agent in the Linux packages; then the Mac machine (nested virtualization) and WSL.
 
+**7.1 saxvm part 1 (2026-12-14): `io.containerd.saxvm.v1`.**
+- **Pieces:** `engine/saxvm/proto` (frames over vsock), `plan` (OCI spec to the VM's mounts and first process), `vmm` (virtiofsd and Cloud Hypervisor, the initramfs built from the agent, the hybrid vsock handshake, `/etc/sax/saxvm.json`), `agent` (PID 1: mounts, processes, pty, network, reaping), `hostnet` (a tap per veth, tc redirect both ways), `shim` (the task API). Binaries: `containerd-shim-saxvm-v1`, `saxvm-agent`.
+- **Works with containerd 1.x and 2.x.** The engine uses the system containerd (1.7 on Ubuntu 24.04, 1.6 on Debian 12). containerd's v2 shim runner only speaks the new bootstrap protocol, so the shim has its own runner: it answers either start protocol and serves the task API as both v2 and v3 (the messages are the same on the wire).
+- **Container semantics in a VM:** when the container's first process exits, the agent kills everything else in the VM, as the kernel does to a PID namespace. A SIGKILL to the container ends the VM from the host and reports 137, so it can't depend on the guest. `--memory` and `--cpus` size the VM. Stats are the host-side cgroup of the VMM and virtiofsd. Exec runs in the same VM.
+- **Selection:** the engine adds `saxvm` when `containerd-shim-saxvm-v1` is on PATH and prefers it over Kata for `--isolation vm`.
+- **Checked:** unit tests (the protocol, plan, launcher with fake processes, agent and host network as root, the shim's task service against a fake guest, both task API versions), and `vm-suite.sh` on saxvm with `VM_RUNTIME=saxvm`, on the laptopserver (containerd 1.7) and in the `saxvm` CI job.
+- **Boot:** start to exit through the engine is about 480–530 ms on the laptopserver, against 374 ms for runc on the same machine and 1868 ms for Kata. The VM adds about 160 ms, in line with the spike. The rest is the engine and containerd path that runc pays too.
+- **Not yet:** pause and resume, live resource updates (`docker update` on a running VM), OOM events, checkpoints. A container's processes run as their user but keep every capability inside the VM. The VM is the boundary; seccomp and capability limits inside it come later.
+
 **7.2 plan (2026-12-12): agent sandboxes, in three PRs.**
 - **Where the proxy runs: in the engine, per network.** Like the embedded DNS, the engine serves a proxy on the gateway of each network created with `-o sax.egress.allow=...`. That's the host side of the container on every platform (the Mac's VM, a Linux host, rootlesskit's namespace) with no sidecar image to ship, and any Docker client (compose, `docker run`) gets the same sandbox. Only `--internal` networks may carry it, so the proxy is the only way out.
 - **Part 1 (this PR): egress policy and `sax cm sandbox`.**
