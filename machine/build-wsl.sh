@@ -18,10 +18,16 @@ export CGO_ENABLED=0 GOOS=linux GOARCH="$arch"
 (cd "$here" && go build -trimpath -ldflags "-s -w" -o "$bin/sax-init" ./cmd/sax-init)
 version=$(git -C "$root" describe --tags --always --dirty 2>/dev/null || echo dev)
 (cd "$root/engine" && go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$bin/sax-engine" ./cmd/sax-engine)
+(cd "$root/engine" && go build -trimpath -ldflags "-s -w" -o "$bin/containerd-shim-saxvm-v1" ./cmd/containerd-shim-saxvm-v1)
+(cd "$root/engine" && go build -trimpath -ldflags "-s -w" -o "$bin/saxvm-agent" ./cmd/saxvm-agent)
+# saxvm's Cloud Hypervisor, virtiofsd and kernel (build-assets.sh), if given
+saxvm=
+[ -z "${SAXVM_ASSETS:-}" ] || saxvm="--build-context saxvm=$(cd "$SAXVM_ASSETS" && pwd)"
 name=sax-wsl-$arch.tar.gz
 # (no pipe: sh has no pipefail, and a failed build must not leave a valid
 # empty archive behind)
-docker buildx build --platform "linux/$arch" --target wsl --build-context "bin=$bin" \
+# shellcheck disable=SC2086 # $saxvm is empty or two words
+docker buildx build --platform "linux/$arch" --target wsl --build-context "bin=$bin" $saxvm \
 	--output "type=tar,dest=$bin/rootfs.tar" "$here/image"
 gzip -9nc "$bin/rootfs.tar" >"$out/$name"
 (cd "$out" && sha256sum "$name" >"$name.sha256")

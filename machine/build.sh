@@ -1,7 +1,7 @@
 #!/bin/bash
 # Build the container machine into out/: sax-init + ss (linux/arm64), initrd.gz,
 # and the signed sax-machine host binary.
-# Expects out/vmlinux (arm64 uncompressed Image; the Kata 3.17.0 kernel for now).
+# Expects out/vmlinux (arm64 uncompressed Image: kernel/build.sh arm64 out).
 set -euo pipefail
 cd "$(dirname "$0")"
 REPO=$(cd .. && pwd)
@@ -15,8 +15,14 @@ ENGINE_VERSION=$(cd "$REPO" && git describe --tags --always --dirty 2>/dev/null 
 ENGINE_COMMIT=$(cd "$REPO" && git rev-parse --short HEAD 2>/dev/null || echo "")
 (cd "$REPO/engine" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath \
   -ldflags="-s -w -X main.version=$ENGINE_VERSION -X main.commit=$ENGINE_COMMIT" -o ../machine/out/sax-engine ./cmd/sax-engine)
+# saxvm's shim and agent (sax-init copies them into the image's root)
+(cd "$REPO/engine" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' \
+  -o ../machine/out/containerd-shim-saxvm-v1 ./cmd/containerd-shim-saxvm-v1)
+(cd "$REPO/engine" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' \
+  -o ../machine/out/saxvm-agent ./cmd/saxvm-agent)
 go run ./mkinitrd -o out/initrd.gz /init=out/sax-init /bin/sax-init=out/sax-init /bin/ss=out/ss \
-  /bin/sax-engine=out/sax-engine /etc/ssl/certs/ca-certificates.crt=/etc/ssl/cert.pem
+  /bin/sax-engine=out/sax-engine /bin/containerd-shim-saxvm-v1=out/containerd-shim-saxvm-v1 \
+  /bin/saxvm-agent=out/saxvm-agent /etc/ssl/certs/ca-certificates.crt=/etc/ssl/cert.pem
 
 (cd "$REPO/engine" && CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o ../machine/out/sax-build ./cmd/sax-build)
 go build -o out/sax-machine ./cmd/sax-machine

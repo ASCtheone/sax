@@ -42,6 +42,7 @@ type options struct {
 	memMiB                  uint64
 	shell, net, docker, cm  bool
 	rosetta                 bool // share Rosetta for x86-64 binaries when installed
+	nested                  bool // KVM in the machine, when the Mac has it
 	bench                   int
 	state                   string // daemon run directory (status, sockets, logs)
 	daemon                  bool
@@ -71,6 +72,7 @@ func parseFlags() options {
 	flag.BoolVar(&o.docker, "docker", false, "start a private dockerd in the guest (implies -net; binaries from out/docker)")
 	flag.BoolVar(&o.cm, "cm", false, "start containerd + buildkitd in the guest (implies -net; binaries from out/cm; sockets in out/)")
 	flag.BoolVar(&o.rosetta, "rosetta", true, "with -cm or -docker, share Apple's Rosetta for x86-64 Linux binaries when it is installed (else QEMU)")
+	flag.BoolVar(&o.nested, "nested", true, "with -cm or -docker, nested virtualization (KVM in the guest, for saxvm) when the Mac supports it (M3 or later, macOS 15 or later)")
 	flag.IntVar(&o.bench, "bench", 0, "boot the VM N times and report timings")
 	flag.StringVar(&o.state, "state", "", "run directory: status file, agent and daemon sockets, logs, default data disk")
 	flag.BoolVar(&o.daemon, "daemon", false, "keep the VM running until SIGTERM (needs -state); no command is run")

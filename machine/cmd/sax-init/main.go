@@ -37,6 +37,8 @@ func main() {
 			os.Exit(dialMain(os.Args[2:]))
 		case "stop":
 			os.Exit(stopMain())
+		case "settime":
+			os.Exit(settimeMain(os.Args[2:]))
 		}
 	}
 	logf("sax-init starting (pid %d)", os.Getpid())

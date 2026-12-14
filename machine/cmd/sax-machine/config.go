@@ -48,6 +48,9 @@ func buildConfig(o options) (*vz.VirtualMachineConfiguration, error) {
 	if err != nil {
 		return nil, fmt.Errorf("vm config: %w", err)
 	}
+	if _, err := addPlatform(cfg, o); err != nil {
+		return nil, err
+	}
 	if err := addConsole(cfg, o.console); err != nil {
 		return nil, err
 	}

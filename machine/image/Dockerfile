@@ -65,6 +65,12 @@ RUN set -eux; \
 # for this; the image for the target holds the emulators for the others.
 FROM tonistiigi/binfmt:qemu-v10.2.3@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0 AS qemu
 
+# saxvm's Cloud Hypervisor, virtiofsd and guest kernel
+# (packaging/saxvm/build-assets.sh), from a build context of that name:
+#   --build-context saxvm=DIR (buildctl: --opt context:saxvm=local:saxvm --local saxvm=DIR)
+# Without it this stage is empty and the image has no saxvm.
+FROM scratch AS saxvm
+
 FROM ${ALPINE} AS rootfs
 # iptables-legacy: the guest kernel has xtables but no nf_tables.
 RUN set -eux; \
@@ -91,6 +97,9 @@ RUN set -eux; apk add --no-cache --virtual .chk binutils; \
       readelf -h "$f" | grep -q "Machine:.*$machine" || { echo "not $TARGETARCH: $f"; exit 1; }; \
     done; \
     rm -rf /tmp/qemu; apk del .chk; rm -rf /var/cache/apk/*
+# saxvm's shim (/usr/local/bin) finds these in ../libexec/sax; its shim and
+# agent come with the engine (the Mac's initrd, the WSL distro's bin)
+COPY --from=saxvm / /usr/local/libexec/sax/
 
 FROM ${ALPINE} AS pack
 RUN apk add --no-cache erofs-utils
@@ -104,10 +113,12 @@ FROM scratch AS erofs
 COPY --from=pack /out/ /
 
 # WSL 2 distro for Windows (sax cm machine on Windows): the same root, plus
-# sax-init and sax-engine from the bin build context, exported as a tar:
+# sax-init, sax-engine and saxvm's shim and agent from the bin build
+# context, exported as a tar:
 #   --target wsl --build-context bin=DIR --output type=tar
 FROM rootfs AS wsl
-COPY --from=bin sax-init sax-engine /usr/local/bin/
+COPY --from=bin sax-init sax-engine containerd-shim-saxvm-v1 /usr/local/bin/
+COPY --from=bin saxvm-agent /usr/local/libexec/sax/
 COPY wsl.conf /etc/wsl.conf
 
 # the default target: the Mac VM's image

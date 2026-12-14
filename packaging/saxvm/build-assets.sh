@@ -17,13 +17,12 @@ arch=${1:-amd64}
 out=${2:-dist/saxvm-$arch}
 here=$(cd "$(dirname "$0")" && pwd)
 
-kernel_version=6.18.68
-kernel_sha=9d7f704852de64d324b3583de3c639762895dfb4a00ef788a7109ac6591e340b
+. "$here/pins.sh" # kernel_version, kernel_sha, kernel_url, debian, fetch
 virtiofsd_version=1.15.0
 virtiofsd_sha=aeac41b813d490bb11941595b0ba09e49b8884dbe0d47f5df2fd891c8e0ecace
 clh_version=55.0
-# build images: Debian for the kernel, Alpine (musl) for a static virtiofsd
-debian=debian:trixie-20261123@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+# build images: Debian for the kernel (pins.sh), Alpine (musl) for a
+# static virtiofsd
 rust=rust:1.100.1-alpine3.22@sha256:419cec9d3164c20ff947f01dc63ac3f0c826d8dadb04946099353b05526ebfb5
 case $arch in
 amd64)
@@ -44,18 +43,12 @@ out=$(cd "$out" && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/saxvm-assets.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
-# fetch URL FILE SHA256
-fetch() {
-	curl -fsSL --retry 5 --retry-all-errors -o "$2" "$1"
-	echo "$3  $2" | sha256sum -c - >/dev/null || { echo "build-assets.sh: $1: wrong sha256" >&2; exit 1; }
-}
-
 # --- Cloud Hypervisor
 fetch "https://github.com/cloud-hypervisor/cloud-hypervisor/releases/download/v$clh_version/$clh" "$work/cloud-hypervisor" "$clh_sha"
 install -m 0755 "$work/cloud-hypervisor" "$out/cloud-hypervisor"
 
 # --- kernel
-fetch "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$kernel_version.tar.xz" "$work/linux.tar.xz" "$kernel_sha"
+fetch "$kernel_url" "$work/linux.tar.xz" "$kernel_sha"
 cat "$here/kernel.config" "$here/kernel-$arch.config" >"$work/fragment.config"
 # (each build runs in the container's own filesystem: a VM's share of a
 # macOS folder can't hold a kernel tree; it hands its results back to the
