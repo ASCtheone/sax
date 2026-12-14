@@ -3,6 +3,7 @@ package shim
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -10,12 +11,14 @@ import (
 	"testing"
 	"time"
 
+	cgstats "github.com/containerd/cgroups/v3/cgroup2/stats"
 	taskAPI "github.com/containerd/containerd/api/runtime/task/v3"
 	"github.com/containerd/containerd/api/types/task"
 	"github.com/containerd/errdefs"
 	"github.com/containerd/errdefs/pkg/errgrpc"
 	"github.com/containerd/typeurl/v2"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
+	"google.golang.org/protobuf/types/known/anypb"
 )
 
 func bundle(t *testing.T, args ...string) string {
@@ -337,10 +340,7 @@ func TestMisc(t *testing.T) {
 		t.Fatal("cat did not end on stdin EOF")
 	}
 	for name, err := range map[string]error{
-		"pause":  second(h.s.Pause(h.ctx, &taskAPI.PauseRequest{ID: "c1"})),
-		"resume": second(h.s.Resume(h.ctx, &taskAPI.ResumeRequest{ID: "c1"})),
-		"cp":     second(h.s.Checkpoint(h.ctx, &taskAPI.CheckpointTaskRequest{ID: "c1"})),
-		"update": second(h.s.Update(h.ctx, &taskAPI.UpdateTaskRequest{ID: "c1"})),
+		"cp": second(h.s.Checkpoint(h.ctx, &taskAPI.CheckpointTaskRequest{ID: "c1"})),
 	} {
 		if !errdefs.IsNotImplemented(errgrpc.ToNative(err)) {
 			t.Errorf("%s: %v", name, err)
@@ -358,3 +358,104 @@ func TestMisc(t *testing.T) {
 }
 
 func second[T any](_ T, err error) error { return err }
+
+func (h *harness) startSleep(t *testing.T) {
+	t.Helper()
+	h.create(&taskAPI.CreateTaskRequest{ID: "c1", Bundle: bundle(t, "sleep")})
+	if _, err := h.s.Start(h.ctx, &taskAPI.StartRequest{ID: "c1"}); err != nil {
+		t.Fatal(err)
+	}
+	h.expectTopics("/tasks/create", "/tasks/start")
+}
+
+func TestPauseResume(t *testing.T) {
+	h := newHarness(t)
+	if _, err := h.s.Pause(h.ctx, &taskAPI.PauseRequest{ID: "c1"}); err == nil {
+		t.Fatal("pause of nothing accepted")
+	}
+	h.startSleep(t)
+	for range 2 { // the second is a no-op
+		if _, err := h.s.Pause(h.ctx, &taskAPI.PauseRequest{ID: "c1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.expectTopics("/tasks/paused")
+	if st, err := h.s.State(h.ctx, &taskAPI.StateRequest{ID: "c1"}); err != nil || st.Status != task.Status_PAUSED {
+		t.Fatalf("state %v %v", st, err)
+	}
+	if _, err := h.s.Exec(h.ctx, &taskAPI.ExecProcessRequest{ID: "c1", ExecID: "e1", Spec: execSpec(t, "echo", "hi")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.s.Start(h.ctx, &taskAPI.StartRequest{ID: "c1", ExecID: "e1"}); err == nil {
+		t.Fatal("exec started in a paused VM")
+	}
+	for range 2 {
+		if _, err := h.s.Resume(h.ctx, &taskAPI.ResumeRequest{ID: "c1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.expectTopics("/tasks/resumed")
+	if st, _ := h.s.State(h.ctx, &taskAPI.StateRequest{ID: "c1"}); st.Status != task.Status_RUNNING {
+		t.Fatalf("state %v", st.Status)
+	}
+	if h.g.pauses != 1 || h.g.resumes != 1 {
+		t.Fatalf("pauses %d resumes %d", h.g.pauses, h.g.resumes)
+	}
+	h.g.pauseErr = errors.New("api down")
+	if _, err := h.s.Pause(h.ctx, &taskAPI.PauseRequest{ID: "c1"}); err == nil {
+		t.Fatal("failed pause accepted")
+	}
+	if st, _ := h.s.State(h.ctx, &taskAPI.StateRequest{ID: "c1"}); st.Status != task.Status_RUNNING {
+		t.Fatalf("state after a failed pause %v", st.Status)
+	}
+}
+
+func TestUpdate(t *testing.T) {
+	h := newHarness(t)
+	h.startSleep(t)
+	limit := int64(2 << 30)
+	any, err := typeurl.MarshalAnyToProto(&specs.LinuxResources{Memory: &specs.LinuxMemory{Limit: &limit}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.s.Update(h.ctx, &taskAPI.UpdateTaskRequest{ID: "c1", Resources: any}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.s.Update(h.ctx, &taskAPI.UpdateTaskRequest{ID: "c1"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.g.resized) != 1 || *h.g.resized[0].Memory.Limit != limit {
+		t.Fatalf("resized %v", h.g.resized)
+	}
+	wrong, _ := typeurl.MarshalAnyToProto(&specs.Process{})
+	if _, err := h.s.Update(h.ctx, &taskAPI.UpdateTaskRequest{ID: "c1", Resources: wrong}); err == nil {
+		t.Fatal("non-resources accepted")
+	}
+}
+
+func TestOOMEvent(t *testing.T) {
+	h := newHarness(t)
+	h.startSleep(t)
+	h.g.oom <- struct{}{}
+	h.expectTopics("/tasks/oom")
+}
+
+func TestWithOOM(t *testing.T) {
+	m := withOOM(&cgstats.Metrics{}, 0)
+	if m.MemoryEvents != nil {
+		t.Fatal("events without kills")
+	}
+	m = withOOM(&cgstats.Metrics{MemoryEvents: &cgstats.MemoryEvents{OomKill: 1}}, 3)
+	if m.MemoryEvents.OomKill != 3 || m.MemoryEvents.Oom != 3 {
+		t.Fatalf("%+v", m.MemoryEvents)
+	}
+}
+
+func execSpec(t *testing.T, args ...string) *anypb.Any {
+	t.Helper()
+	a, err := typeurl.MarshalAnyToProto(&specs.Process{Args: args, Cwd: "/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}

@@ -130,10 +130,10 @@ func TestStartVirtiofsdFails(t *testing.T) {
 }
 
 func TestCLHArgs(t *testing.T) {
-	c := Config{Kernel: "/k", CPUs: 2, MemoryMiB: 512}
+	c := Config{Kernel: "/k", CPUs: 2, MaxCPUs: 8, MemoryMiB: 512}
 	s := Spec{Dir: "/run/saxvm/x", Initrd: "/i", NICs: []NIC{{MAC: "02:00:00:00:00:01"}, {MAC: "02:00:00:00:00:02"}}}
 	args := CLHArgs(c, s, "/run/saxvm/x/fs.sock", "/run/saxvm/x/vsock.sock")
-	for _, want := range []string{"size=512M,shared=on", "boot=2", "tag=sax,socket=/run/saxvm/x/fs.sock", "cid=3,socket=/run/saxvm/x/vsock.sock",
+	for _, want := range []string{"size=512M,shared=on", "boot=2,max=8", "path=/run/saxvm/x/api.sock", "tag=sax,socket=/run/saxvm/x/fs.sock", "cid=3,socket=/run/saxvm/x/vsock.sock",
 		"fd=3,mac=02:00:00:00:00:01", "fd=4,mac=02:00:00:00:00:02", "file=/run/saxvm/x/console.log"} {
 		if !slices.Contains(args, want) {
 			t.Errorf("missing %q in %v", want, args)

@@ -7,6 +7,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
 )
 
 // ConfigPath is where an administrator overrides the VM assets and size.
@@ -20,6 +23,10 @@ type Config struct {
 	Agent           string `json:"agent"`
 	CPUs            int    `json:"cpus,omitempty"`
 	MemoryMiB       int    `json:"memory_mib,omitempty"`
+	// what `docker update` can grow a running VM to (CPU and memory
+	// hotplug); default: the host's CPUs and memory
+	MaxCPUs      int `json:"max_cpus,omitempty"`
+	MaxMemoryMiB int `json:"max_memory_mib,omitempty"`
 }
 
 const (
@@ -71,8 +78,34 @@ func LoadConfig(path, selfDir string) (Config, error) {
 	if c.MemoryMiB <= 0 {
 		c.MemoryMiB = defaultMemoryMiB
 	}
+	if c.MaxCPUs <= 0 {
+		c.MaxCPUs = runtime.NumCPU()
+	}
+	if c.MaxMemoryMiB <= 0 {
+		c.MaxMemoryMiB = hostMemoryMiB()
+	}
 	return c, nil
 }
+
+// hostMemoryMiB is the host's memory (MemTotal), or 0 if unknown.
+func hostMemoryMiB() int {
+	b, err := os.ReadFile(meminfo)
+	if err != nil {
+		return 0
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(l, "MemTotal:"); ok {
+			f := strings.Fields(v)
+			if len(f) > 0 {
+				kb, _ := strconv.Atoi(f[0])
+				return kb >> 10
+			}
+		}
+	}
+	return 0
+}
+
+var meminfo = "/proc/meminfo"
 
 func find(dirs []string, name string, onPath bool) string {
 	for _, d := range dirs {

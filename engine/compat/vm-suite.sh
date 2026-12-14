@@ -1,7 +1,7 @@
 #!/bin/bash
 # Checks for --isolation vm (roadmap 7.1): containers in their own VM
-# through the engine's VM runtime (Kata Containers), against a sax engine
-# that found containerd-shim-kata-v2:
+# through the engine's VM runtime (Kata Containers, or saxvm with
+# VM_RUNTIME=saxvm), against a sax engine that found its shim:
 #   DOCKER_HOST=unix:///run/sax/engine.sock engine/compat/vm-suite.sh
 # Needs KVM, curl, and the docker CLI.
 set -euo pipefail
@@ -80,6 +80,28 @@ docker run -d --name sax-vm-a --network sax-vm-net --isolation vm nginx:alpine >
 for i in $(seq 60); do docker run --rm --network sax-vm-net --isolation vm alpine:3.22 wget -q -T 3 -O /dev/null http://sax-vm-a/ 2>/dev/null && break; sleep 1; done
 docker run --rm --network sax-vm-net --isolation vm alpine:3.22 wget -q -T 5 -O /dev/null http://sax-vm-a/ || fail "VM to VM by name"
 docker rm -f sax-vm-a >/dev/null
+
+# saxvm only: pause, live resizing and OOM in the guest
+if [ "$rt" = saxvm ]; then
+	docker run -d --name sax-vm-a --isolation vm --memory 256m --cpus 1 alpine:3.22 sleep 300 >/dev/null
+	docker pause sax-vm-a >/dev/null
+	[ "$(docker inspect -f '{{.State.Status}}' sax-vm-a)" = paused ] || fail "pause"
+	out=$(docker exec sax-vm-a true 2>&1) && fail "exec in a paused VM: $out"
+	docker unpause sax-vm-a >/dev/null
+	docker exec sax-vm-a true || fail "exec after unpause"
+	[ "$(docker exec sax-vm-a nproc)" = 1 ] || fail "--cpus 1 boots one CPU"
+	docker update --memory 1g --memory-swap 2g --cpus 2 sax-vm-a >/dev/null
+	for i in $(seq 20); do [ "$(docker exec sax-vm-a nproc)" = 2 ] && break; sleep 0.25; done
+	[ "$(docker exec sax-vm-a nproc)" = 2 ] || fail "update --cpus 2 hotplugs a CPU"
+	mem=$(docker exec sax-vm-a sh -c 'free -m | awk "/Mem:/ {print \$2}"')
+	[ "$mem" -ge 800 ] || fail "update --memory 1g hotplugs memory (have $mem MiB)"
+	docker rm -f sax-vm-a >/dev/null
+	code=0
+	docker run --name sax-vm-b --isolation vm --memory 128m alpine:3.22 tail /dev/zero >/dev/null 2>&1 || code=$?
+	[ "$code" = 137 ] || fail "OOM exit code $code"
+	[ "$(docker inspect -f '{{.State.OOMKilled}}' sax-vm-b)" = true ] || fail "OOMKilled after an OOM kill in the VM"
+	docker rm -f sax-vm-b >/dev/null
+fi
 
 # start to exit of a VM container (the roadmap's target is a boot under 300 ms)
 docker create --name sax-vm-b --isolation vm alpine:3.22 true >/dev/null

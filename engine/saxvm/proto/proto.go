@@ -44,6 +44,8 @@ const (
 	TypeResize   byte = 9  // host->guest: JSON Size
 	TypeSignal   byte = 10 // host->guest: 4-byte signal number
 	TypeExit     byte = 11 // guest->host: 4-byte wait status as an exit code
+	TypeOOM      byte = 12 // guest->host, control: 4-byte count of OOM kills so far
+	TypeOnline   byte = 13 // host->guest, control: bring hotplugged CPUs and memory online
 )
 
 // Setup prepares the container's root in the guest.

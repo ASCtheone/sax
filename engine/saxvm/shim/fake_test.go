@@ -31,16 +31,42 @@ type fakeGuest struct {
 	done     chan struct{}
 	shutdown int
 	killed   int
+	oom      chan struct{}
+	pauses   int
+	resumes  int
+	pauseErr error
+	resized  []*specs.LinuxResources
 	dialErr  error
 	signals  []int32
 }
 
-func newFakeGuest() *fakeGuest { return &fakeGuest{done: make(chan struct{})} }
+func newFakeGuest() *fakeGuest {
+	return &fakeGuest{done: make(chan struct{}), oom: make(chan struct{}, 1)}
+}
 
 func (g *fakeGuest) Pid() int                           { return 4242 }
 func (g *fakeGuest) Kill()                              { g.mu.Lock(); g.killed++; g.mu.Unlock(); g.die() }
 func (g *fakeGuest) Done() <-chan struct{}              { return g.done }
 func (g *fakeGuest) Stats(context.Context) (any, error) { return &cgstats.Metrics{}, nil }
+func (g *fakeGuest) OOM() <-chan struct{}               { return g.oom }
+func (g *fakeGuest) Pause(context.Context) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.pauses++
+	return g.pauseErr
+}
+func (g *fakeGuest) Resume(context.Context) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.resumes++
+	return g.pauseErr
+}
+func (g *fakeGuest) Resize(_ context.Context, res *specs.LinuxResources) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.resized = append(g.resized, res)
+	return nil
+}
 func (g *fakeGuest) Shutdown(context.Context) error {
 	g.mu.Lock()
 	g.shutdown++
