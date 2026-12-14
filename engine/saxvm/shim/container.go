@@ -57,10 +57,17 @@ func (c *container) noteOOM(n int64) {
 	c.ooms = max(c.ooms, n)
 }
 
+// oomKills is the highest OOM kill count an exit frame carried. Each
+// process stores its count before it is marked exited, so this holds as
+// soon as Wait returns.
 func (c *container) oomKills() int64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.ooms
+	n := max(c.ooms, c.init.oomKills.Load())
+	for _, p := range c.execs {
+		n = max(n, p.oomKills.Load())
+	}
+	return n
 }
 
 func (c *container) setPaused(v bool) {
