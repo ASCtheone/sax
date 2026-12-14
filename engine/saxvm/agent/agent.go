@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/asc/sax/engine/saxvm/proto"
 	"golang.org/x/sys/unix"
@@ -80,6 +81,15 @@ type agent struct {
 // control serves the host's control channel; when it ends the VM ends.
 func (a *agent) control(ctl io.ReadWriter) {
 	defer powerOff()
+	var wmu sync.Mutex
+	send := func(typ byte, b []byte) {
+		wmu.Lock()
+		defer wmu.Unlock()
+		_ = proto.WriteFrame(ctl, typ, b)
+	}
+	stop := make(chan struct{})
+	defer close(stop)
+	var watching bool
 	for {
 		typ, b, err := proto.ReadFrame(ctl)
 		if err != nil {
@@ -89,10 +99,16 @@ func (a *agent) control(ctl io.ReadWriter) {
 		case proto.TypeSetup:
 			if err := a.setup(b); err != nil {
 				logf("setup: %v", err)
-				_ = proto.WriteFrame(ctl, proto.TypeError, []byte(err.Error()))
+				send(proto.TypeError, []byte(err.Error()))
 				continue
 			}
-			_ = proto.WriteFrame(ctl, proto.TypeOK, nil)
+			send(proto.TypeOK, nil)
+			if !watching {
+				watching = true
+				go watchOOM(vmstat, oomInterval, func(n int64) { send(proto.TypeOOM, codeBytes(int32(min(n, 1<<31-1)))) }, stop)
+			}
+		case proto.TypeOnline:
+			go onlineFor(onlineWindow, 50*time.Millisecond)
 		case proto.TypePowerOff:
 			return
 		}

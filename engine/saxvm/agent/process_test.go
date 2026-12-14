@@ -50,7 +50,7 @@ func runReq(t *testing.T, req proto.Request, input func(net.Conn)) result {
 			r.errText = string(b)
 			return r
 		case proto.TypeExit:
-			r.exit, _ = proto.Code(b)
+			r.exit, _, _ = proto.Exit(b)
 			return r
 		}
 	}

@@ -10,8 +10,6 @@ import (
 
 func TestCapLogs(t *testing.T) {
 	dir := t.TempDir()
-	defer func(c int64, i time.Duration) { logCap, logInterval = c, i }(logCap, logInterval)
-	logCap, logInterval = 10, 10*time.Millisecond
 	big := filepath.Join(dir, "console.log")
 	if err := os.WriteFile(big, []byte(strings.Repeat("x", 100)+"tail end"), 0o600); err != nil {
 		t.Fatal(err)
@@ -22,7 +20,7 @@ func TestCapLogs(t *testing.T) {
 	small := filepath.Join(dir, "virtiofsd.log")
 	_ = os.WriteFile(small, []byte("ok"), 0o600)
 	done := make(chan struct{})
-	go capLogs(dir, done)
+	go capLogs(dir, 10, 10*time.Millisecond, done)
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		fi, _ := os.Stat(big)

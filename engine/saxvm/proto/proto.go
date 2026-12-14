@@ -43,7 +43,9 @@ const (
 	TypeStderr   byte = 8  // guest->host: raw bytes
 	TypeResize   byte = 9  // host->guest: JSON Size
 	TypeSignal   byte = 10 // host->guest: 4-byte signal number
-	TypeExit     byte = 11 // guest->host: 4-byte wait status as an exit code
+	TypeExit     byte = 11 // guest->host: 4-byte exit code, then (optional) 8-byte OOM kill count
+	TypeOOM      byte = 12 // guest->host, control: 4-byte count of OOM kills so far
+	TypeOnline   byte = 13 // host->guest, control: bring hotplugged CPUs and memory online
 )
 
 // Setup prepares the container's root in the guest.
@@ -211,6 +213,31 @@ func WriteCode(w io.Writer, typ byte, n int32) error {
 }
 
 // Code decodes a 4-byte number.
+// ExitBytes is an exit frame's payload: the exit code and the guest's OOM
+// kills so far, so the host knows of an OOM kill before it reports the exit.
+func ExitBytes(code int32, oomKills int64) []byte {
+	b := make([]byte, 12)
+	binary.BigEndian.PutUint32(b, uint32(code))
+	binary.BigEndian.PutUint64(b[4:], uint64(oomKills))
+	return b
+}
+
+// Exit reads an exit frame's payload (a bare code too).
+func Exit(p []byte) (code int32, oomKills int64, err error) {
+	switch len(p) {
+	case 4:
+		code, err = Code(p)
+		return code, 0, err
+	case 12:
+		n := int64(binary.BigEndian.Uint64(p[4:]))
+		if n < 0 {
+			n = 0
+		}
+		return int32(binary.BigEndian.Uint32(p)), n, nil
+	}
+	return 0, 0, fmt.Errorf("exit frame of %d bytes", len(p))
+}
+
 func Code(p []byte) (int32, error) {
 	if len(p) != 4 {
 		return 0, fmt.Errorf("code frame of %d bytes", len(p))

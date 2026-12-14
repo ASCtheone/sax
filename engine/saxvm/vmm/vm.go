@@ -26,7 +26,11 @@ var (
 
 // kernelArgs keep the guest kernel quiet and fast to boot, and make a guest
 // panic or reboot end the VM.
-const kernelArgs = "console=hvc0 quiet panic=-1 reboot=k i8042.noaux i8042.nomux i8042.nopnp i8042.dumbkbd"
+// Hotplugged memory comes online by itself.
+const kernelArgs = "console=hvc0 quiet panic=-1 reboot=k i8042.noaux i8042.nomux i8042.nopnp i8042.dumbkbd memhp_default_state=online"
+
+// hotplugAlign is the unit hotplugged memory is reserved in.
+const hotplugAlign = 128
 
 // NIC is a tap device the VM gets as a virtio-net card with this MAC.
 type NIC struct {
@@ -65,8 +69,9 @@ func VirtiofsdArgs(sock, dir string) []string {
 func CLHArgs(c Config, s Spec, fsSock, vsock string) []string {
 	args := []string{
 		"--kernel", c.Kernel, "--initramfs", s.Initrd, "--cmdline", kernelArgs,
-		"--cpus", "boot=" + strconv.Itoa(c.CPUs),
-		"--memory", "size=" + strconv.Itoa(c.MemoryMiB) + "M,shared=on",
+		"--cpus", fmt.Sprintf("boot=%d,max=%d", c.CPUs, max(c.MaxCPUs, c.CPUs)),
+		"--memory", memoryArg(c),
+		"--api-socket", "path=" + APISocket(s.Dir),
 		"--fs", "tag=" + proto.ShareTag + ",socket=" + fsSock,
 		"--vsock", "cid=3,socket=" + vsock,
 		"--console", "file=" + filepath.Join(s.Dir, "console.log"), "--serial", "off",
@@ -76,6 +81,19 @@ func CLHArgs(c Config, s Spec, fsSock, vsock string) []string {
 	}
 	return args
 }
+
+// memoryArg sizes the guest's memory, with room to hotplug (virtio-mem)
+// up to MaxMemoryMiB.
+func memoryArg(c Config) string {
+	arg := "size=" + strconv.Itoa(c.MemoryMiB) + "M,shared=on"
+	if extra := (c.MaxMemoryMiB - c.MemoryMiB) / hotplugAlign * hotplugAlign; extra > 0 {
+		arg += fmt.Sprintf(",hotplug_method=virtio-mem,hotplug_size=%dM", extra)
+	}
+	return arg
+}
+
+// APISocket is where a VM's Cloud Hypervisor serves its API.
+func APISocket(dir string) string { return filepath.Join(dir, "api.sock") }
 
 // Start boots a VM and returns it with the control connection the guest
 // opened once its agent was up.
@@ -119,7 +137,7 @@ func Start(ctx context.Context, c Config, s Spec) (*VM, net.Conn, error) {
 		return nil, nil, fmt.Errorf("start cloud-hypervisor: %w", err)
 	}
 	go vm.reap(vfsdDone)
-	go capLogs(s.Dir, vm.done)
+	go capLogs(s.Dir, logCap, logInterval, vm.done)
 
 	ctl, err := accept(ctx, hello, vm.done)
 	if err != nil {
@@ -215,14 +233,15 @@ func closeLog(f *os.File) {
 // The logs live on /run, which is memory: the guest writes the console as
 // it likes, so each log is emptied once it passes logCap. A writer without
 // O_APPEND keeps its offset and leaves a hole, which takes no memory.
-var (
+const (
 	logCap      int64 = 1 << 20
 	logInterval       = 2 * time.Second
-	logNames          = []string{"console.log", "virtiofsd.log", "cloud-hypervisor.log"}
 )
 
-func capLogs(dir string, done <-chan struct{}) {
-	t := time.NewTicker(logInterval)
+var logNames = []string{"console.log", "virtiofsd.log", "cloud-hypervisor.log"}
+
+func capLogs(dir string, limit int64, every time.Duration, done <-chan struct{}) {
+	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		select {
@@ -231,7 +250,7 @@ func capLogs(dir string, done <-chan struct{}) {
 		case <-t.C:
 			for _, n := range logNames {
 				p := filepath.Join(dir, n)
-				if fi, err := os.Stat(p); err == nil && fi.Size() > logCap {
+				if fi, err := os.Stat(p); err == nil && fi.Size() > limit {
 					_ = os.Truncate(p, 0)
 				}
 			}

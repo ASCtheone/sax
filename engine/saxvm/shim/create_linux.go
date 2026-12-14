@@ -11,9 +11,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/containerd/cgroups/v3"
+	cgstats "github.com/containerd/cgroups/v3/cgroup2/stats"
 	taskAPI "github.com/containerd/containerd/api/runtime/task/v3"
 	"github.com/containerd/containerd/v2/core/mount"
 	"github.com/containerd/containerd/v2/pkg/namespaces"
@@ -27,7 +29,6 @@ import (
 )
 
 const (
-	minMemoryMiB  = 128
 	setupTimeout  = 10 * time.Second
 	powerOffGrace = 3 * time.Second
 	cgroupRoot    = "/sys/fs/cgroup"
@@ -57,7 +58,7 @@ func createVM(ctx context.Context, cfg vmm.Config, dir string, r *taskAPI.Create
 	if err != nil {
 		return nil, err
 	}
-	g := &vmGuest{host: h}
+	g := &vmGuest{host: h, oom: make(chan struct{}, 1)}
 	defer func() {
 		if err != nil {
 			_ = g.Shutdown(context.WithoutCancel(ctx))
@@ -95,16 +96,19 @@ func createVM(ctx context.Context, cfg vmm.Config, dir string, r *taskAPI.Create
 		spec.NICs = append(spec.NICs, vmm.NIC{Tap: n.Tap, MAC: n.Link.MAC})
 		setup.Net = append(setup.Net, n.Link)
 	}
-	vm, ctl, err := vmm.Start(ctx, sizeVM(cfg, sp), spec)
+	g.cfg = sizeVM(cfg, sp)
+	g.cpus, g.memMiB = g.cfg.CPUs, g.cfg.MemoryMiB
+	vm, ctl, err := vmm.Start(ctx, g.cfg, spec)
 	if err != nil {
 		return nil, err
 	}
-	g.vm, g.ctl = vm, ctl
+	g.vm, g.ctl, g.api = vm, ctl, vmm.NewAPI(vmm.APISocket(dir))
 	writePids(dir, vm)
 	g.cg = joinCgroup(ctx, sp, vm)
 	if err := sendSetup(ctl, setup); err != nil {
 		return nil, err
 	}
+	go g.readControl()
 	return g, nil
 }
 
@@ -119,22 +123,6 @@ func netnsPath(sp *specs.Spec) (string, error) {
 		}
 	}
 	return "", errors.New("a container in its own VM (isolation vm) can't use the host's network")
-}
-
-// sizeVM gives the VM the container's memory limit and CPU quota.
-func sizeVM(c vmm.Config, sp *specs.Spec) vmm.Config {
-	if sp.Linux == nil || sp.Linux.Resources == nil {
-		return c
-	}
-	res := sp.Linux.Resources
-	if m := res.Memory; m != nil && m.Limit != nil && *m.Limit > 0 {
-		c.MemoryMiB = max(int((*m.Limit+(1<<20)-1)>>20), minMemoryMiB)
-	}
-	if cpu := res.CPU; cpu != nil && cpu.Quota != nil && *cpu.Quota > 0 && cpu.Period != nil && *cpu.Period > 0 {
-		q, per := uint64(*cpu.Quota), *cpu.Period
-		c.CPUs = max(int((q+per-1)/per), 1)
-	}
-	return c
 }
 
 // writePids records the VM's processes, so the manager can clean up after a
@@ -178,7 +166,14 @@ func sendSetup(ctl net.Conn, s proto.Setup) error {
 // vmGuest is a container's VM.
 type vmGuest struct {
 	vm       *vmm.VM
+	cfg      vmm.Config // as booted
+	cpus     int        // now (Resize, under the container's opMu)
+	memMiB   int
+	api      *vmm.API
 	ctl      net.Conn
+	ctlMu    sync.Mutex // writes to ctl
+	oomCount atomic.Int64
+	oom      chan struct{}
 	cg       *vmCgroup
 	host     *hostSide
 	stopOnce sync.Once
@@ -194,11 +189,17 @@ func (g *vmGuest) Pid() int              { return g.vm.Pid() }
 func (g *vmGuest) Kill()                 { g.vm.Kill() }
 func (g *vmGuest) Done() <-chan struct{} { return g.vm.Done() }
 
+// Stats is the VM's cgroup on the host, with the guest's OOM kills (the
+// engine reads OOMKilled there); without a cgroup, only those.
 func (g *vmGuest) Stats(context.Context) (any, error) {
-	if g.cg == nil {
-		return nil, errors.New("the VM has no cgroup (cgroup v2 needed)")
+	m := &cgstats.Metrics{}
+	if g.cg != nil {
+		var err error
+		if m, err = g.cg.stat(); err != nil {
+			return nil, err
+		}
 	}
-	return g.cg.stat()
+	return withOOM(m, uint64(g.oomCount.Load())), nil
 }
 
 // Shutdown powers the VM off (killing it after a grace period) once, then
@@ -220,7 +221,7 @@ func (g *vmGuest) Shutdown(context.Context) error {
 func (g *vmGuest) stopVM() {
 	if g.vm != nil {
 		if g.ctl != nil {
-			_ = proto.WriteFrame(g.ctl, proto.TypePowerOff, nil)
+			_ = g.sendControl(proto.TypePowerOff)
 		}
 		select {
 		case <-g.vm.Done():

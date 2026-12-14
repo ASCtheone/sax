@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	cgstats "github.com/containerd/cgroups/v3/cgroup2/stats"
 	"os"
 	"path/filepath"
 	"sync"
@@ -45,6 +46,8 @@ type Service struct {
 	c  *container
 	// creating is set while Create boots the VM, without holding mu
 	creating bool
+	// oomEvery overrides oomEventGap (tests)
+	oomEvery time.Duration
 }
 
 var empty = &emptypb.Empty{}
@@ -125,6 +128,7 @@ func (s *Service) Create(ctx context.Context, r *taskAPI.CreateTaskRequest) (*ta
 	s.c = c
 	s.mu.Unlock()
 	go s.watchVM(c)
+	go s.watchOOM(c)
 	s.send(&eventstypes.TaskCreate{
 		ContainerID: r.ID, Bundle: r.Bundle, Rootfs: r.Rootfs, Pid: uint32(g.Pid()),
 		IO: &eventstypes.TaskIO{Stdin: r.Stdin, Stdout: r.Stdout, Stderr: r.Stderr, Terminal: r.Terminal},
@@ -143,8 +147,38 @@ func (s *Service) watchVM(c *container) {
 	}
 }
 
+// oomEventGap spaces a container's TaskOOM events: the count comes from
+// the guest, which could otherwise flood containerd's event bus.
+const oomEventGap = time.Second
+
+func (s *Service) oomGap() time.Duration {
+	if s.oomEvery > 0 {
+		return s.oomEvery
+	}
+	return oomEventGap
+}
+
+// watchOOM publishes the guest's OOM kills until the VM is gone, at most
+// one event per oomEventGap.
+func (s *Service) watchOOM(c *container) {
+	for {
+		select {
+		case <-c.guest.Done():
+			return
+		case <-c.guest.OOM():
+			s.send(&eventstypes.TaskOOM{ContainerID: c.id})
+		}
+		select {
+		case <-c.guest.Done():
+			return
+		case <-time.After(s.oomGap()):
+		}
+	}
+}
+
 // exited reports p's exit to containerd, once.
 func (s *Service) exited(c *container, p *rproc) {
+	c.noteOOM(p.oomKills.Load())
 	p.exitSent.Do(func() { s.sendExit(c, p) })
 }
 
@@ -176,6 +210,9 @@ func (s *Service) Start(ctx context.Context, r *taskAPI.StartRequest) (*taskAPI.
 	if p != c.init {
 		if _, _, done := c.init.exit(); done || !c.init.isStarted() {
 			return nil, errgrpc.ToGRPC(fmt.Errorf("container %s is not running: %w", c.id, errdefs.ErrFailedPrecondition))
+		}
+		if c.isPaused() {
+			return nil, errgrpc.ToGRPC(fmt.Errorf("container %s is paused: %w", c.id, errdefs.ErrFailedPrecondition))
 		}
 	}
 	if err := p.start(ctx, c.guest.Dial, func(p *rproc) { s.exited(c, p) }); err != nil {
@@ -263,6 +300,8 @@ func (s *Service) State(ctx context.Context, r *taskAPI.StateRequest) (*taskAPI.
 	switch {
 	case done:
 		st = task.Status_STOPPED
+	case p.isStarted() && c.isPaused():
+		st = task.Status_PAUSED
 	case p.isStarted():
 		st = task.Status_RUNNING
 	}
@@ -298,8 +337,8 @@ func (s *Service) Kill(ctx context.Context, r *taskAPI.KillRequest) (*emptypb.Em
 			return nil, errgrpc.ToGRPC(fmt.Errorf("%w: %v", errdefs.ErrNotFound, errProcessDone))
 		}
 		p.finish(128 + sigkill)
+		c.guest.Kill() // before the exit event, which may wait for the queue
 		s.exited(c, p)
-		c.guest.Kill()
 		return empty, nil
 	}
 	if err := p.signal(r.Signal, r.All); err != nil {
@@ -380,6 +419,9 @@ func (s *Service) Stats(ctx context.Context, r *taskAPI.StatsRequest) (*taskAPI.
 	if err != nil {
 		return nil, errgrpc.ToGRPC(err)
 	}
+	if cm, ok := m.(*cgstats.Metrics); ok {
+		m = withOOM(cm, uint64(c.oomKills()))
+	}
 	a, err := typeurl.MarshalAnyToProto(m)
 	if err != nil {
 		return nil, errgrpc.ToGRPC(err)
@@ -407,21 +449,87 @@ func (s *Service) Shutdown(ctx context.Context, r *taskAPI.ShutdownRequest) (*em
 	return empty, nil
 }
 
-// Pause, Resume, Checkpoint and Update are not supported yet.
-func (s *Service) Pause(context.Context, *taskAPI.PauseRequest) (*emptypb.Empty, error) {
-	return nil, notImplemented("pause")
+// Pause stops the whole VM: every process in it, with its clock.
+func (s *Service) Pause(ctx context.Context, r *taskAPI.PauseRequest) (*emptypb.Empty, error) {
+	c, err := s.running(r.ID)
+	if err != nil {
+		return nil, err
+	}
+	c.opMu.Lock()
+	defer c.opMu.Unlock()
+	if c.isPaused() {
+		return empty, nil
+	}
+	if err := c.guest.Pause(ctx); err != nil {
+		return nil, errgrpc.ToGRPC(fmt.Errorf("pause the VM: %w", err))
+	}
+	c.setPaused(true)
+	s.send(&eventstypes.TaskPaused{ContainerID: c.id})
+	return empty, nil
 }
 
-func (s *Service) Resume(context.Context, *taskAPI.ResumeRequest) (*emptypb.Empty, error) {
-	return nil, notImplemented("resume")
+// Resume runs a paused VM again.
+func (s *Service) Resume(ctx context.Context, r *taskAPI.ResumeRequest) (*emptypb.Empty, error) {
+	c, err := s.running(r.ID)
+	if err != nil {
+		return nil, err
+	}
+	c.opMu.Lock()
+	defer c.opMu.Unlock()
+	if !c.isPaused() {
+		return empty, nil
+	}
+	if err := c.guest.Resume(ctx); err != nil {
+		return nil, errgrpc.ToGRPC(fmt.Errorf("resume the VM: %w", err))
+	}
+	c.setPaused(false)
+	s.send(&eventstypes.TaskResumed{ContainerID: c.id})
+	return empty, nil
+}
+
+// running is a container whose init runs.
+func (s *Service) running(id string) (*container, error) {
+	c, err := s.container(id)
+	if err != nil {
+		return nil, err
+	}
+	if _, _, done := c.init.exit(); done || !c.init.isStarted() {
+		return nil, errgrpc.ToGRPC(fmt.Errorf("container %s is not running: %w", c.id, errdefs.ErrFailedPrecondition))
+	}
+	return c, nil
 }
 
 func (s *Service) Checkpoint(context.Context, *taskAPI.CheckpointTaskRequest) (*emptypb.Empty, error) {
 	return nil, notImplemented("checkpoint")
 }
 
-func (s *Service) Update(context.Context, *taskAPI.UpdateTaskRequest) (*emptypb.Empty, error) {
-	return nil, notImplemented("changing a running VM's resources")
+// Update resizes the running VM: CPUs (from the quota) and memory (from the
+// limit) are hotplugged. Other resources have no meaning for a VM.
+func (s *Service) Update(ctx context.Context, r *taskAPI.UpdateTaskRequest) (*emptypb.Empty, error) {
+	c, err := s.running(r.ID)
+	if err != nil {
+		return nil, err
+	}
+	if r.Resources == nil {
+		return empty, nil
+	}
+	c.opMu.Lock()
+	defer c.opMu.Unlock()
+	if c.isPaused() {
+		return nil, errgrpc.ToGRPC(fmt.Errorf("container %s is paused: %w", c.id, errdefs.ErrFailedPrecondition))
+	}
+	v, err := typeurl.UnmarshalAny(r.Resources)
+	if err != nil {
+		return nil, errgrpc.ToGRPC(fmt.Errorf("%w: resources: %v", errdefs.ErrInvalidArgument, err))
+	}
+	res, ok := v.(*specs.LinuxResources)
+	if !ok {
+		return nil, errgrpc.ToGRPC(fmt.Errorf("%w: resources are %T, not Linux resources", errdefs.ErrInvalidArgument, v))
+	}
+	if err := c.guest.Resize(ctx, res); err != nil {
+		return nil, errgrpc.ToGRPC(err)
+	}
+	return empty, nil
 }
 
 func notImplemented(what string) error {

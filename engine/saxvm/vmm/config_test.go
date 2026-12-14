@@ -70,3 +70,15 @@ func TestLoadConfigErrors(t *testing.T) {
 		t.Fatalf("want vmlinux not found, got %v", err)
 	}
 }
+
+func TestHostMemory(t *testing.T) {
+	defer func(p string) { meminfo = p }(meminfo)
+	meminfo = filepath.Join(t.TempDir(), "meminfo")
+	if hostMemoryMiB() != 0 {
+		t.Fatal("missing meminfo")
+	}
+	_ = os.WriteFile(meminfo, []byte("MemFree: 1 kB\nMemTotal:       16384000 kB\n"), 0o600)
+	if got := hostMemoryMiB(); got != 16000 {
+		t.Fatal(got)
+	}
+}
