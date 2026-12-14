@@ -39,7 +39,9 @@ esac
 
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
-work=$(mktemp -d)
+# under TMPDIR on macOS too (its mktemp ignores TMPDIR without a template):
+# with Docker in a VM, TMPDIR must be in a directory the VM shares
+work=$(mktemp -d "${TMPDIR:-/tmp}/saxvm-assets.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
 # fetch URL FILE SHA256
