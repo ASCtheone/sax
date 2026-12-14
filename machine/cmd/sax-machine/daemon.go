@@ -109,6 +109,11 @@ func runDaemon(o options, m *machine) int {
 		return 1
 	}
 	go serveAgent(ln, m.dialExec, logger)
+	if o.cm || o.docker {
+		stop := make(chan struct{})
+		defer close(stop)
+		go keepClock(guestRunner(m), logger, stop)
+	}
 
 	if err := writeStatus(o.state, newStatus(o, m, agentPath)); err != nil {
 		fmt.Fprintln(os.Stderr, logPrefix, err)

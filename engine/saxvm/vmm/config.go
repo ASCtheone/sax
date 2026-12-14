@@ -27,6 +27,10 @@ type Config struct {
 	// hotplug); default: the host's CPUs and memory
 	MaxCPUs      int `json:"max_cpus,omitempty"`
 	MaxMemoryMiB int `json:"max_memory_mib,omitempty"`
+	// NoCPUHotplug: a VM keeps the CPUs it boots with (arm64: Cloud
+	// Hypervisor boots the guest with a device tree, no ACPI, and hot-adds
+	// CPUs only through ACPI); memory still grows (virtio-mem)
+	NoCPUHotplug bool `json:"-"`
 }
 
 const (
@@ -82,10 +86,24 @@ func LoadConfig(path, selfDir string) (Config, error) {
 	if c.MaxCPUs <= 0 {
 		c.MaxCPUs = runtime.NumCPU()
 	}
+	c.NoCPUHotplug = !cpuHotplug
 	if c.MaxMemoryMiB <= 0 {
 		c.MaxMemoryMiB = hostMemoryMiB()
 	}
 	return c, nil
+}
+
+// cpuHotplug says whether the VM can hot-add CPUs on this architecture.
+var cpuHotplug = runtime.GOARCH != "arm64"
+
+// cpusArg is Cloud Hypervisor's --cpus: the CPUs c boots with, and as many
+// as it may grow to.
+func cpusArg(c Config) string {
+	maxCPUs := max(c.MaxCPUs, c.CPUs)
+	if c.NoCPUHotplug {
+		maxCPUs = c.CPUs
+	}
+	return fmt.Sprintf("boot=%d,max=%d", c.CPUs, maxCPUs)
 }
 
 // hostMemoryMiB is the host's memory (MemTotal), or 0 if unknown.

@@ -14,7 +14,7 @@ func TestCapLogs(t *testing.T) {
 	if err := os.WriteFile(big, []byte(strings.Repeat("x", 100)+"tail end"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := consoleTail(dir); !strings.HasSuffix(got, "tail end)") {
+	if got := ConsoleTail(dir); !strings.HasSuffix(got, "tail end)") {
 		t.Fatalf("tail %q", got)
 	}
 	small := filepath.Join(dir, "virtiofsd.log")
@@ -36,7 +36,7 @@ func TestCapLogs(t *testing.T) {
 	if fi, _ := os.Stat(small); fi.Size() != 2 {
 		t.Fatal("small log changed")
 	}
-	if consoleTail(t.TempDir()) != "" {
+	if ConsoleTail(t.TempDir()) != "" {
 		t.Fatal("tail of nothing")
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"golang.org/x/sys/unix"
@@ -70,18 +71,49 @@ func enterImage(name string) error {
 	if err := unix.Mount("overlay", newRoot, "overlay", 0, opts); err != nil {
 		return fmt.Errorf("mount overlay root: %w", err)
 	}
-	for from, to := range map[string]string{"/init": "/sbin/sax-init", "/bin/ss": "/usr/local/bin/ss", engineInitrd: engineImage} {
-		if _, err := os.Stat(from); err != nil && from != "/init" {
-			continue // optional extras
-		}
-		if err := copyFile(from, newRoot+to, 0o755); err != nil {
-			return fmt.Errorf("copy %s into image: %w", from, err)
-		}
+	if err := carryIntoRoot(newRoot, initrdCarry); err != nil {
+		return err
 	}
 	if err := unix.Unmount("/dev", unix.MNT_DETACH); err != nil {
 		return fmt.Errorf("unmount early /dev: %w", err)
 	}
 	return enterRoot(newRoot, "/sbin/sax-init")
+}
+
+// carry is a file of the initrd copied into the image's root at boot.
+type carry struct {
+	from, to string
+	required bool
+}
+
+// initrdCarry: sax-init, and what the initrd ships for the image: the
+// shell, the engine, and saxvm's shim and agent (the shim finds the agent,
+// and the image's Cloud Hypervisor, virtiofsd and kernel, in
+// ../libexec/sax).
+var initrdCarry = []carry{
+	{from: "/init", to: "/sbin/sax-init", required: true},
+	{from: "/bin/ss", to: "/usr/local/bin/ss"},
+	{from: engineInitrd, to: engineImage},
+	{from: "/bin/containerd-shim-saxvm-v1", to: "/usr/local/bin/containerd-shim-saxvm-v1"},
+	{from: "/bin/saxvm-agent", to: "/usr/local/libexec/sax/saxvm-agent"},
+}
+
+// carryIntoRoot copies files into root, creating their directories; an
+// optional file that isn't there is skipped.
+func carryIntoRoot(root string, files []carry) error {
+	for _, f := range files {
+		if _, err := os.Stat(f.from); err != nil && !f.required {
+			continue
+		}
+		to := filepath.Join(root, f.to)
+		if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+			return fmt.Errorf("copy %s into image: %w", f.from, err)
+		}
+		if err := copyFile(f.from, to, 0o755); err != nil {
+			return fmt.Errorf("copy %s into image: %w", f.from, err)
+		}
+	}
+	return nil
 }
 
 // mountData mounts the persistent data disk (sax.data=vdX) at /var/lib/sax,

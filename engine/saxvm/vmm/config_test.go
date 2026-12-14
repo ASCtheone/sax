@@ -102,3 +102,24 @@ func TestHostMemory(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+// On arm64 a VM can't hot-add CPUs: its maximum is the CPUs it boots with.
+func TestLoadConfigNoCPUHotplug(t *testing.T) {
+	defer func(v bool) { cpuHotplug = v }(cpuHotplug)
+	dir := t.TempDir()
+	for _, n := range []string{"cloud-hypervisor", "virtiofsd", "vmlinux", "saxvm-agent"} {
+		touch(t, filepath.Join(dir, n))
+	}
+	cpuHotplug = false
+	c, err := LoadConfig(filepath.Join(dir, "none.json"), dir)
+	if err != nil || !c.NoCPUHotplug {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if got := cpusArg(c); got != "boot=2,max=2" {
+		t.Errorf("--cpus %s", got)
+	}
+	c.NoCPUHotplug, c.MaxCPUs = false, 8
+	if got := cpusArg(c); got != "boot=2,max=8" {
+		t.Errorf("--cpus %s", got)
+	}
+}

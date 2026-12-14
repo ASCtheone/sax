@@ -69,7 +69,7 @@ func VirtiofsdArgs(sock, dir string) []string {
 func CLHArgs(c Config, s Spec, fsSock, vsock string) []string {
 	args := []string{
 		"--kernel", c.Kernel, "--initramfs", s.Initrd, "--cmdline", kernelArgs,
-		"--cpus", fmt.Sprintf("boot=%d,max=%d", c.CPUs, max(c.MaxCPUs, c.CPUs)),
+		"--cpus", cpusArg(c),
 		"--memory", memoryArg(c),
 		"--api-socket", "path=" + APISocket(s.Dir),
 		"--fs", "tag=" + proto.ShareTag + ",socket=" + fsSock,
@@ -142,7 +142,7 @@ func Start(ctx context.Context, c Config, s Spec) (*VM, net.Conn, error) {
 	ctl, err := accept(ctx, hello, vm.done)
 	if err != nil {
 		vm.Kill()
-		return nil, nil, fmt.Errorf("%w%s", err, consoleTail(s.Dir))
+		return nil, nil, fmt.Errorf("%w%s", err, ConsoleTail(s.Dir))
 	}
 	return vm, ctl, nil
 }
@@ -258,8 +258,8 @@ func capLogs(dir string, limit int64, every time.Duration, done <-chan struct{})
 	}
 }
 
-// consoleTail is the end of the guest console, for an error message.
-func consoleTail(dir string) string {
+// ConsoleTail is the end of the guest console, for an error message.
+func ConsoleTail(dir string) string {
 	const tail = 2048
 	f, err := os.Open(filepath.Join(dir, "console.log"))
 	if err != nil {

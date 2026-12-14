@@ -52,6 +52,9 @@ func sizeVM(c vmm.Config, sp *specs.Spec) vmm.Config {
 // the VM can't do is an error, not a silent no-op.
 func resizeTo(boot vmm.Config, res *specs.LinuxResources) (cpus, memoryMiB int, err error) {
 	cpus, mem := limits(res)
+	if boot.NoCPUHotplug && cpus != 0 && cpus != boot.CPUs {
+		return 0, 0, fmt.Errorf("%w: %d CPUs: on arm64 a VM keeps the %d CPUs it booted with (Cloud Hypervisor hot-adds CPUs only through ACPI, which an arm64 guest doesn't get); its memory can still grow", errdefs.ErrInvalidArgument, cpus, boot.CPUs)
+	}
 	if maxCPUs := max(boot.MaxCPUs, boot.CPUs); cpus > maxCPUs {
 		return 0, 0, fmt.Errorf("%w: %d CPUs: the VM can grow to %d (max_cpus in %s)", errdefs.ErrInvalidArgument, cpus, maxCPUs, vmm.ConfigPath)
 	}
