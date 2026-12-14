@@ -544,6 +544,15 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - **Our runs are about 1 s slower than Kata's published figure**, with some runs near 0.9 s, which points to a fixed wait in the shim. Kata's logs didn't show where.
 - **The way to 300 ms** is a sax-native microVM on Linux: Cloud Hypervisor run directly with `sax-init` and virtio-fs, the design of the Mac spike that booted in 178 ms. Kata stays available as `--runtime kata`.
 
+**7.1 saxvm plan (2026-12-14): our own VM runtime, `io.containerd.saxvm.v1`.**
+- **Spike result:** `spike/vmboot` (virtiofsd, then Cloud Hypervisor with Kata's kernel and a 1.5 MB stdlib Go init in an initramfs, running `/bin/true` chrooted in an Alpine rootfs over virtio-fs) goes from start to exit in **155–178 ms** on the laptopserver. virtiofsd is ready in 3–4 ms; the init starts at 0.05 s of guest uptime. Kata's extra ~1.7 s is in its shim and agent, not the VM.
+- **Shape:** a containerd shim v2 (`containerd-shim-saxvm-v1`, built on `pkg/shim` like runc's) that boots one VM per container, and a guest agent (`saxvm-agent`, PID 1 of the initramfs). They talk over Cloud Hypervisor's hybrid vsock with the same framed protocol the Mac machine uses. Everything above containerd (logs, exec, stats, networks, the egress proxy) stays the engine's existing code. `--isolation vm` prefers saxvm over Kata when both exist.
+  - **Root and mounts:** virtiofsd shares one per-container directory holding the snapshot's rootfs and a bind of each mount source. The agent mounts it and assembles the OCI root inside the VM.
+  - **Network:** the shim creates a tap in the container's netns and redirects it to the CNI veth with tc (as Kata does). The agent sets the address, routes and `/etc/resolv.conf` from what the shim reads in the netns.
+- **Part 1:** run, stdin/stdout/stderr and TTY, exit codes, kill and signals, the rootfs, bind mounts, env/cwd/user, CNI networking and published ports, delete. Checked by `vm-suite.sh` and `vm-boot.sh` in CI with a target of 300 ms start to exit.
+- **Part 2:** exec, resize, stats from the guest's cgroup, `--memory`/`--cpus` as the VM's size, OOM events, pause/resume.
+- **Part 3:** our own small kernel config, and shipping Cloud Hypervisor, virtiofsd, the kernel and the agent in the Linux packages; then the Mac machine (nested virtualization) and WSL.
+
 **7.2 plan (2026-12-12): agent sandboxes, in three PRs.**
 - **Where the proxy runs: in the engine, per network.** Like the embedded DNS, the engine serves a proxy on the gateway of each network created with `-o sax.egress.allow=...`. That's the host side of the container on every platform (the Mac's VM, a Linux host, rootlesskit's namespace) with no sidecar image to ship, and any Docker client (compose, `docker run`) gets the same sandbox. Only `--internal` networks may carry it, so the proxy is the only way out.
 - **Part 1 (this PR): egress policy and `sax cm sandbox`.**
