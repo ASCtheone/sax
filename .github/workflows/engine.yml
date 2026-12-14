@@ -136,6 +136,19 @@ jobs:
           /tmp/sax-cli cm sandbox ls | grep -q '^ci-sbx '
           ! /tmp/sax-cli cm sandbox run -d --name ci-sbx alpine:3.22 sleep 300 || exit 1
           /tmp/sax-cli cm sandbox rm ci-sbx
+          # the allow-list changes while the sandbox runs; the log shows the decisions
+          /tmp/sax-cli cm sandbox run -d --name ci-pol --allow example.com alpine:3.22 sleep 300
+          docker exec ci-pol sh -c 'wget -T 10 -O /dev/null http://example.org 2>&1 || true' | grep -q '403 Forbidden'
+          /tmp/sax-cli cm sandbox logs ci-pol | grep 'deny' | grep -q 'example.org:80'
+          /tmp/sax-cli cm sandbox policy --add example.org --add @alpine ci-pol | grep -q '^dl-cdn.alpinelinux.org$'
+          docker exec ci-pol wget -q -T 10 -O /dev/null http://example.org
+          /tmp/sax-cli cm sandbox logs --tail 1 ci-pol | grep 'allow' | grep -q 'example.org:80'
+          /tmp/sax-cli cm sandbox policy --remove example.org ci-pol
+          docker exec ci-pol sh -c 'wget -T 10 -O /dev/null http://example.org 2>&1 || true' | grep -q '403 Forbidden'
+          # a plain docker run on a sandbox network finds the proxy by itself
+          docker run --rm --network sax-sandbox-ci-pol alpine:3.22 wget -q -T 10 -O /dev/null http://example.com
+          /tmp/sax-cli cm sandbox rm ci-pol
+          /tmp/sax-cli cm sandbox run --rm --allow-preset alpine alpine:3.22 apk update >/dev/null
           docker run -d --name ci-notsbx alpine:3.22 sleep 300
           ! /tmp/sax-cli cm sandbox rm ci-notsbx || exit 1
           docker inspect ci-notsbx >/dev/null

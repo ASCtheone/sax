@@ -10,7 +10,7 @@ set -euo pipefail
 fail() { echo "line ${BASH_LINENO[0]}: $*" >&2; exit 1; }
 cleanup() {
 	docker rm -f sax-vm-web sax-vm-a sax-vm-b >/dev/null 2>&1 || true
-	docker network rm sax-vm-net >/dev/null 2>&1 || true
+	docker network rm sax-vm-net sax-vm-sbx >/dev/null 2>&1 || true
 	rm -rf "$work"
 }
 # refused RUN-ARGS... MESSAGE: the run fails with the engine's message
@@ -99,6 +99,16 @@ docker run -d --name sax-vm-a --network sax-vm-net --isolation vm nginx:alpine >
 for i in $(seq 60); do docker run --rm --network sax-vm-net --isolation vm alpine:3.22 wget -q -T 3 -O /dev/null http://sax-vm-a/ 2>/dev/null && break; sleep 1; done
 docker run --rm --network sax-vm-net --isolation vm alpine:3.22 wget -q -T 5 -O /dev/null http://sax-vm-a/ || fail "VM to VM by name"
 docker rm -f sax-vm-a >/dev/null
+
+# a VM on a sandbox network (sax cm sandbox run --vm): the engine's
+# proxy is its only way out, found through the env the engine adds
+docker network create --internal -o sax.egress.allow=example.com sax-vm-sbx >/dev/null
+docker run --rm --network sax-vm-sbx --isolation vm alpine:3.22 wget -q -T 10 -O /dev/null http://example.com || fail "sandbox VM: allowed host"
+docker run --rm --network sax-vm-sbx --isolation vm alpine:3.22 sh -c 'wget -T 10 -O /dev/null http://example.org 2>&1 || true' |
+	grep -q '403 Forbidden' || fail "sandbox VM: proxy refuses"
+docker run --rm --network sax-vm-sbx --isolation vm alpine:3.22 sh -c 'unset http_proxy HTTP_PROXY; wget -q -T 5 -O /dev/null http://1.1.1.1' &&
+	fail "sandbox VM: a way around the proxy"
+docker network rm sax-vm-sbx >/dev/null
 
 # saxvm only: pause, live resizing and OOM in the guest
 if [ "$rt" = saxvm ]; then

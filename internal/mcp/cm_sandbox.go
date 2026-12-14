@@ -44,6 +44,11 @@ func noCredFiles(string) ([]byte, error) {
 func sandboxOptions(a toolArgs) (sandbox.Options, error) {
 	o := sandbox.Options{Name: a.str("name"), Image: a.str("image"), Cmd: a.strs("cmd"), Allow: a.strs("allow"),
 		Env: resolveEnv(a.strs("env")), User: a.str("user"), Detach: a.boolOr("detach", true), Rm: a.boolean("rm")}
+	var err error
+	if o.Allow, err = sandbox.ExpandRules(append(o.Allow, sandbox.PresetRules(a.strs("allow_preset"))...)); err != nil {
+		return o, err
+	}
+	o.VM = a.boolean("vm")
 	for _, spec := range a.strs("creds") {
 		// env: only: an agent mustn't send the server's files to a host
 		c, err := sandbox.ParseCred(spec, lookupEnv, noCredFiles)
@@ -158,7 +163,7 @@ func cmSandboxRm(ctx context.Context, a toolArgs) (any, error) {
 	})
 }
 
-var sandboxTools = []cmTool{
+var sandboxTools = append([]cmTool{
 	{name: "sax_cm_sandbox_run", desc: "Run an agent sandbox (sax cm sandbox run): a container whose only way out is an egress proxy " +
 		"allowing just the allow rules (none: no network), with the workspace mounted at the same path. Detached by default; " +
 		"with detach false it waits (bounded) and returns exit_code, stdout and stderr.",
@@ -167,6 +172,8 @@ var sandboxTools = []cmTool{
 			"cmd", arrayProp("Command and arguments (default: the image's)"),
 			"name", stringProp("Sandbox name (default sandbox-<workspace directory>)"),
 			"allow", arrayProp("Egress rules: example.com, *.example.com, 10.0.0.0/8 or an address, optional :port, or * for every public host"),
+			"allow_preset", arrayProp("Presets of hosts to allow: "+sandbox.PresetNames()),
+			"vm", boolProp("Run the sandbox in its own VM (isolation vm), where the engine has saxvm"),
 			"creds", arrayProp("Credentials the engine's proxy adds, never seen by the sandbox: HOST[:PORT]=env:NAME "+
 				"(from the server's environment; file: sources are refused here), optional ,header=NAME and ,scheme=WORD (default Authorization: Bearer). HOST is allowed too"),
 			"workspace", stringProp("Directory mounted at the same path (default: the server's working directory)"),
@@ -184,4 +191,4 @@ var sandboxTools = []cmTool{
 	{name: "sax_cm_sandbox_rm", desc: "Remove (delete) sandboxes by name: the container (forcibly) and its network. " +
 		"Containers sax did not make as sandboxes are refused.",
 		props: props("name", arrayProp("Sandbox names")), required: []string{"name"}, run: cmSandboxRm},
-}
+}, sandboxEgressTools...)

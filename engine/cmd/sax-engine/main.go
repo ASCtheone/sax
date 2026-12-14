@@ -276,7 +276,10 @@ func listenUnix(path, group string) (net.Listener, error) {
 // engine joins the containerd backend (system, images) and the container
 // manager into the API's Backend.
 // engine sets sandbox credentials through its containers manager.
-var _ api.CredentialBackend = engine{}
+var (
+	_ api.CredentialBackend = engine{}
+	_ api.EgressBackend     = engine{}
+)
 
 type engine struct {
 	imageBackend

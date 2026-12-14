@@ -1,15 +1,9 @@
 package sandbox
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"net"
-	"net/http"
-	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -181,48 +175,14 @@ func setCredentials(ctx context.Context, e Engine, network string, creds []Cred)
 	if cs, ok := e.(CredentialSetter); ok {
 		return cs.SetNetworkCredentials(ctx, network, creds)
 	}
-	d, ok := e.(interface {
-		Dialer() func(context.Context) (net.Conn, error)
-	})
-	if !ok {
-		return CAFiles{}, errors.New("--cred needs a sax engine")
+	a, err := apiOf(e, "--cred")
+	if err != nil {
+		return CAFiles{}, err
 	}
-	return putCredentials(ctx, d.Dialer(), network, creds)
+	return a.SetNetworkCredentials(ctx, network, creds)
 }
 
 // putCredentials is PUT /sax/networks/{network}/credentials over dial.
-func putCredentials(ctx context.Context, dial func(context.Context) (net.Conn, error), network string, creds []Cred) (CAFiles, error) {
-	body, err := json.Marshal(struct{ Credentials []Cred }{creds})
-	if err != nil {
-		return CAFiles{}, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, credTimeout)
-	defer cancel()
-	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return dial(ctx) }}
-	defer tr.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut,
-		"http://engine/sax/networks/"+url.PathEscape(network)+"/credentials", bytes.NewReader(body))
-	if err != nil {
-		return CAFiles{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := (&http.Client{Transport: tr}).Do(req)
-	if err != nil {
-		return CAFiles{}, fmt.Errorf("set the sandbox's credentials: %w", err)
-	}
-	defer resp.Body.Close()
-	b, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	switch {
-	case resp.StatusCode == http.StatusNotFound:
-		return CAFiles{}, errors.New("this engine has no credential proxy (--cred): update sax and restart the engine")
-	case resp.StatusCode != http.StatusOK:
-		var m struct{ Message string }
-		_ = json.Unmarshal(b, &m)
-		return CAFiles{}, fmt.Errorf("set the sandbox's credentials: %s", strings.TrimSpace(m.Message))
-	}
-	var f CAFiles
-	if err := json.Unmarshal(b, &f); err != nil || f.CAFile == "" || f.BundleFile == "" {
-		return CAFiles{}, errors.New("set the sandbox's credentials: the engine's answer has no CA files")
-	}
-	return f, nil
+func putCredentials(ctx context.Context, dial dialFunc, network string, creds []Cred) (CAFiles, error) {
+	return rawAPI{dial: dial}.SetNetworkCredentials(ctx, network, creds)
 }

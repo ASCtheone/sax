@@ -50,7 +50,9 @@ type Proxy struct {
 	// Lookup resolves host names; nil uses the system resolver.
 	Lookup func(ctx context.Context, host string) ([]netip.Addr, error)
 	// Logf, if set, gets one line per decision.
-	Logf        func(format string, args ...any)
+	Logf func(format string, args ...any)
+	// OnDecision, if set, gets each decision (it must not block).
+	OnDecision  func(Decision)
 	DialTimeout time.Duration
 	// IdleTimeout ends a tunnel with no traffic either way for this long
 	// (default 10 minutes).
@@ -59,7 +61,8 @@ type Proxy struct {
 	// uses the system's roots.
 	UpstreamRoots *x509.CertPool
 
-	creds atomic.Pointer[Credentials]
+	creds  atomic.Pointer[Credentials]
+	policy atomic.Pointer[Policy] // SetPolicy's; nil: Policy
 
 	once     sync.Once
 	rp       *httputil.ReverseProxy
@@ -116,7 +119,7 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request) {
 		p.deny(w, r, err)
 		return
 	}
-	p.logf("egress allow %s %s from %s", r.Method, target, r.RemoteAddr)
+	p.decide(Decision{Action: "allow", Method: r.Method, Target: target, Client: r.RemoteAddr})
 	p.once.Do(p.init)
 	p.rp.ServeHTTP(w, r)
 }
@@ -146,7 +149,7 @@ func (p *Proxy) dialError(w http.ResponseWriter, r *http.Request, err error) {
 		p.deny(w, r, d)
 		return
 	}
-	p.logf("egress error %s %s: %v", r.Method, r.Host, err)
+	p.decide(Decision{Action: "error", Method: r.Method, Target: r.Host, Client: r.RemoteAddr, Reason: err.Error()})
 	http.Error(w, "sax egress proxy: "+err.Error(), http.StatusBadGateway)
 }
 
@@ -159,7 +162,7 @@ func (p *Proxy) checkHost(target string) (string, int, error) {
 	}
 	port, err := strconv.Atoi(ps)
 	norm, ok := NormalizeHost(host)
-	if err != nil || !ok || !p.Policy.AllowsHost(norm, port) {
+	if err != nil || !ok || !p.CurrentPolicy().AllowsHost(norm, port) {
 		return "", 0, &DeniedError{Target: target, Reason: "not on the allow-list"}
 	}
 	return norm, port, nil
@@ -199,7 +202,7 @@ func (p *Proxy) dial(ctx context.Context, network, target string) (net.Conn, err
 }
 
 func (p *Proxy) allowsAddr(a netip.Addr, port int) bool {
-	if !p.Policy.AllowsIP(a, port) {
+	if !p.CurrentPolicy().AllowsIP(a, port) {
 		return false
 	}
 	for _, d := range p.Deny {
@@ -221,7 +224,7 @@ func (p *Proxy) resolve(ctx context.Context, host string) ([]netip.Addr, error) 
 }
 
 func (p *Proxy) deny(w http.ResponseWriter, r *http.Request, err error) {
-	p.logf("egress deny %s %s from %s: %v", r.Method, r.Host, r.RemoteAddr, err)
+	p.decide(denial(r.Method, r.Host, r.RemoteAddr, err))
 	w.Header().Set("X-Sax-Egress", "denied")
 	http.Error(w, "sax sandbox: "+err.Error(), http.StatusForbidden)
 }

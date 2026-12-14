@@ -228,6 +228,7 @@ func (m *Manager) CreateContainer(ctx context.Context, o api.CreateOptions) (con
 	if err != nil {
 		return container.CreateResponse{}, err
 	}
+	cfg.Env = m.sandboxEnv(cfg.Env, hc)
 	// after netConfig: --network <host network's ID> is "host" by now
 	rtName, _, err := m.runtimes.Resolve(hc)
 	if err != nil {

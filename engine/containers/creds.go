@@ -19,3 +19,18 @@ func (m *Manager) SetNetworkCredentials(_ context.Context, ref string, req api.C
 	}
 	return api.CredentialsResponse{CACert: f.CACert, CAFile: f.CAFile, BundleFile: f.BundleFile}, nil
 }
+
+// EgressLog implements api.EgressBackend.
+func (m *Manager) EgressLog(_ context.Context, ref string, tail int) ([]api.EgressDecision, error) {
+	return m.nets.EgressLog(ref, tail)
+}
+
+// WatchEgress implements api.EgressBackend.
+func (m *Manager) WatchEgress(_ context.Context, ref string) (<-chan api.EgressDecision, func(), error) {
+	return m.nets.WatchEgress(ref)
+}
+
+// SetEgressPolicy implements api.EgressBackend.
+func (m *Manager) SetEgressPolicy(_ context.Context, ref, allow string) (string, error) {
+	return m.nets.SetEgressPolicy(ref, allow)
+}

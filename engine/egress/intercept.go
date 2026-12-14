@@ -25,7 +25,7 @@ func (p *Proxy) SetCredentials(c *Credentials) { p.creds.Store(c) }
 func (p *Proxy) intercept(w http.ResponseWriter, r *http.Request, c *Credentials, host string, port int, cred Credential) {
 	leaf, err := c.leaf(host)
 	if err != nil {
-		p.logf("egress error CONNECT %s: %v", r.Host, err)
+		p.decide(Decision{Action: "error", Method: http.MethodConnect, Target: r.Host, Client: r.RemoteAddr, Reason: err.Error()})
 		http.Error(w, "sax egress proxy: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
@@ -59,7 +59,8 @@ func (p *Proxy) intercept(w http.ResponseWriter, r *http.Request, c *Credentials
 	defer p.untrack(down, tc)
 	_ = tc.SetDeadline(time.Now().Add(handshakeTimeout))
 	if err := tc.Handshake(); err != nil {
-		p.logf("egress deny CONNECT %s from %s: TLS with the sandbox failed: %v", r.Host, r.RemoteAddr, err)
+		p.decide(Decision{Action: "deny", Method: http.MethodConnect, Target: r.Host, Client: r.RemoteAddr,
+			Reason: "TLS with the sandbox failed: " + err.Error()})
 		tc.Close()
 		return
 	}
@@ -87,7 +88,7 @@ func (p *Proxy) serveIntercepted(tc *tls.Conn, remote, target, host string, port
 		ErrorHandler: p.dialError,
 	}
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		p.logf("egress credential %s %s from %s", r.Method, target, remote)
+		p.decide(Decision{Action: "credential", Method: r.Method, Target: target, Client: remote})
 		rp.ServeHTTP(w, r)
 	})
 	// as for plain HTTP: a whole request within readTimeout, so a sandbox
