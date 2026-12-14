@@ -529,6 +529,21 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - **Checked:** `engine/compat/vm-suite.sh` on a KVM runner with Kata 4.4.0: the guest kernel differs from the host's, exec, stdin, exit codes, bind mounts both ways, a published port, outbound network, logs, `--memory`, the refusals and their messages, stop/start/restart, VM-to-VM DNS, and a start-to-exit time.
 - **Next:** Kata in the Linux packages (or `sax cm vm-runtime install`), the Mac machine (nested virtualization on M3 and later, or a VZ VM per container), WSL, and the 300 ms boot target.
 
+**7.1 boot time (2026-12-14): Kata is about 2 s, its VM cache doesn't help.**
+- **Measured:** `engine/compat/vm-boot.sh` times 7 start-to-exit runs of runc and of `--isolation vm`. The `vm` CI job runs it on each of Kata's hypervisors.
+
+  | Median start→exit | VM | runc |
+  |---|---|---|
+  | CI (nested KVM), qemu | 3238 ms | 176 ms |
+  | CI (nested KVM), Cloud Hypervisor | 2022 ms | 251 ms |
+  | CI (nested KVM), Dragonball | 2693 ms | 174 ms |
+  | Bare metal, Cloud Hypervisor | 1868 ms | 374 ms |
+  | Bare metal, Dragonball | 2676 ms | 382 ms |
+
+- **Kata's VM templating is ruled out.** Kata 4's runtime-rs has no pool of pre-booted VMs, only templating, and templating needs `shared_fs` off (so no bind mounts, which sandbox workspaces need) and the blockfile snapshotter instead of overlayfs. `kata-ctl factory init` has no Dragonball plugin. Kata's own figure for the gain is 0.82 s → 0.6 s, still double the target.
+- **Our runs are about 1 s slower than Kata's published figure**, with some runs near 0.9 s, which points to a fixed wait in the shim. Kata's logs didn't show where.
+- **The way to 300 ms** is a sax-native microVM on Linux: Cloud Hypervisor run directly with `sax-init` and virtio-fs, the design of the Mac spike that booted in 178 ms. Kata stays available as `--runtime kata`.
+
 **7.2 plan (2026-12-12): agent sandboxes, in three PRs.**
 - **Where the proxy runs: in the engine, per network.** Like the embedded DNS, the engine serves a proxy on the gateway of each network created with `-o sax.egress.allow=...`. That's the host side of the container on every platform (the Mac's VM, a Linux host, rootlesskit's namespace) with no sidecar image to ship, and any Docker client (compose, `docker run`) gets the same sandbox. Only `--internal` networks may carry it, so the proxy is the only way out.
 - **Part 1 (this PR): egress policy and `sax cm sandbox`.**
