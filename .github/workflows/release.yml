@@ -102,3 +102,31 @@ jobs:
             Commit: ${{ github.sha }}
           files: release/*
           generate_release_notes: true
+
+      - name: Generate Homebrew formulas
+        run: |
+          packaging/homebrew/generate-formulas.sh "${{ github.ref_name }}" release formulas
+          cat formulas/sax.rb formulas/ss.rb
+
+      - name: Publish Homebrew formulas
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "::warning::HOMEBREW_TAP_TOKEN is not set — skipping Homebrew tap update. Add a token with contents:write on Tekcore-Technologie/homebrew-tap."
+            exit 0
+          fi
+          git clone --depth 1 "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/Tekcore-Technologie/homebrew-tap.git" tap
+          mkdir -p tap/Formula
+          cp formulas/sax.rb formulas/ss.rb tap/Formula/
+          cd tap
+          git config user.name "sax-release-bot"
+          git config user.email "sax-release-bot@users.noreply.github.com"
+          git add Formula/sax.rb Formula/ss.rb
+          if git diff --cached --quiet; then
+            echo "Formulas unchanged"
+            exit 0
+          fi
+          git commit -m "sax, ss ${TAG}"
+          git push origin HEAD

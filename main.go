@@ -1411,6 +1411,10 @@ func doListThemes(args []string) {
 // --- Update ---
 
 func doSelfUpdate(force bool) {
+	if updater.HomebrewManaged() {
+		fmt.Fprintf(os.Stderr, "sax: installed with Homebrew — run '%s' instead\n", updater.HomebrewUpgradeCommand)
+		os.Exit(1)
+	}
 	if version == "dev" && !force {
 		fmt.Fprintln(os.Stderr, "sax: cannot update a dev build — install from a release binary (use --force to override)")
 		os.Exit(1)
@@ -1451,7 +1455,7 @@ func checkForUpdateBackground() {
 	// If checked within the last 24 hours, use cached result
 	if time.Since(cfg.LastCheckTime) < 24*time.Hour {
 		if cfg.LatestVersion != "" && updater.IsNewer(version, cfg.LatestVersion) {
-			fmt.Fprintf(os.Stderr, "sax: update available %s -> %s (run 'sax update')\n", version, cfg.LatestVersion)
+			fmt.Fprintf(os.Stderr, "sax: update available %s -> %s (run '%s')\n", version, cfg.LatestVersion, updateCommand())
 		}
 		return
 	}
@@ -1466,8 +1470,16 @@ func checkForUpdateBackground() {
 	_ = cfg.Save()
 
 	if updater.IsNewer(version, latest) {
-		fmt.Fprintf(os.Stderr, "sax: update available %s -> %s (run 'sax update')\n", version, latest)
+		fmt.Fprintf(os.Stderr, "sax: update available %s -> %s (run '%s')\n", version, latest, updateCommand())
 	}
+}
+
+// updateCommand is the upgrade command to suggest for this install.
+func updateCommand() string {
+	if updater.HomebrewManaged() {
+		return updater.HomebrewUpgradeCommand
+	}
+	return "sax update"
 }
 
 // --- Helpers ---

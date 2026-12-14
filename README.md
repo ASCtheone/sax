@@ -18,6 +18,15 @@ curl -fsSL https://hexl.io/fx/l-sax | bash
 irm https://hexl.io/fx/w-sax | iex
 ```
 
+**Homebrew** (macOS / Linux):
+
+```bash
+brew install tekcore-technologie/tap/sax   # sax
+brew install tekcore-technologie/tap/ss    # the sax shell
+```
+
+Update with `brew upgrade sax ss` (`sax update` is disabled for Homebrew installs). Add `--HEAD` to build from source.
+
 **Manual**: Download the latest binary from [Releases](https://github.com/ASCtheone/sax/releases) and add it to your PATH.
 
 **From source**:
