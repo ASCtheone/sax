@@ -2,6 +2,7 @@ package egress
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -10,6 +11,7 @@ import (
 	"net/netip"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -53,9 +55,15 @@ type Proxy struct {
 	// IdleTimeout ends a tunnel with no traffic either way for this long
 	// (default 10 minutes).
 	IdleTimeout time.Duration
+	// UpstreamRoots verify the hosts the proxy adds credentials for; nil
+	// uses the system's roots.
+	UpstreamRoots *x509.CertPool
 
-	once sync.Once
-	rp   *httputil.ReverseProxy
+	creds atomic.Pointer[Credentials]
+
+	once     sync.Once
+	rp       *httputil.ReverseProxy
+	upstream *http.Transport
 
 	mu      sync.Mutex
 	tunnels map[net.Conn]struct{}
@@ -114,6 +122,7 @@ func (p *Proxy) forward(w http.ResponseWriter, r *http.Request) {
 }
 
 func (p *Proxy) init() {
+	p.upstream = p.upstreamTransport()
 	tr := &http.Transport{
 		DialContext:     p.dial,
 		MaxIdleConns:    32,

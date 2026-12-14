@@ -16,6 +16,21 @@ const defaultIdleTimeout = 10 * time.Minute
 // connect tunnels a CONNECT request.
 func (p *Proxy) connect(w http.ResponseWriter, r *http.Request) {
 	target := r.Host
+	if c := p.creds.Load(); c != nil {
+		host, port, err := p.checkHost(target)
+		if err != nil {
+			p.deny(w, r, err)
+			return
+		}
+		if cred := c.lookup(host, port); cred != nil {
+			if cred.withheld {
+				p.deny(w, r, &DeniedError{Target: target, Reason: "its credential is gone (the engine restarted): re-run the sandbox"})
+				return
+			}
+			p.intercept(w, r, c, host, port, *cred)
+			return
+		}
+	}
 	up, err := p.dial(r.Context(), "tcp", target)
 	if err != nil {
 		p.dialError(w, r, err)

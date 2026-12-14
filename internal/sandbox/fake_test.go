@@ -40,6 +40,20 @@ type fakeEngine struct {
 	inspectErr error
 	listed     client.ContainerListOptions
 	log        []string
+	credNet    string
+	creds      []Cred
+	credErr    error
+}
+
+func (f *fakeEngine) SetNetworkCredentials(_ context.Context, network string, creds []Cred) (CAFiles, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.credErr != nil {
+		return CAFiles{}, f.credErr
+	}
+	f.credNet, f.creds = network, creds
+	dir := "/var/lib/sax/networks/egress/n1/"
+	return CAFiles{CACert: "PEM", CAFile: dir + "ca.pem", BundleFile: dir + "bundle.pem"}, nil
 }
 
 func newFake() *fakeEngine {

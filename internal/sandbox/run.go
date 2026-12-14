@@ -50,7 +50,14 @@ func Run(ctx context.Context, e Engine, o Options, stdin io.Reader, stdout, stde
 		return 0, err
 	}
 	netName := NetworkName(o.Name)
-	created, err := e.ContainerCreate(ctx, createOptions(o, netName, proxy))
+	var ca CAFiles
+	if len(o.Creds) > 0 {
+		if ca, err = setCredentials(ctx, e, netName, o.Creds); err != nil {
+			removeNetwork(ctx, e, netName)
+			return 0, err
+		}
+	}
+	created, err := e.ContainerCreate(ctx, createOptions(o, netName, proxy, ca))
 	if err != nil {
 		removeNetwork(ctx, e, netName)
 		return 0, fmt.Errorf("create sandbox %s: %w", o.Name, err)

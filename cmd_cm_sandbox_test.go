@@ -48,6 +48,15 @@ func TestParseSandboxRun(t *testing.T) {
 		t.Fatalf("allow %v env %v", o.Allow, o.Env)
 	}
 
+	t.Setenv("SAX_SBX_TOKEN", "tok")
+	r, err = parseSandboxRun([]string{"--cred", "api.test=env:SAX_SBX_TOKEN", "--cred", "b.test=env:SAX_SBX_TOKEN,header=x-api-key", "alpine"}, project, env)
+	if err != nil || len(r.opts.Creds) != 2 || r.opts.Creds[0].Value != "Bearer tok" || r.opts.Creds[1].Header != "x-api-key" {
+		t.Fatalf("creds: %+v %v", r.opts.Creds, err)
+	}
+	if _, err := parseSandboxRun([]string{"--cred", "api.test=env:SAX_SBX_UNSET_VAR", "alpine"}, project, env); err == nil {
+		t.Fatal("an unset variable accepted")
+	}
+
 	link := filepath.Join(home, "link")
 	if err := os.Symlink(project, link); err != nil {
 		t.Fatal(err)

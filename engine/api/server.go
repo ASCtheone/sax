@@ -113,6 +113,7 @@ func New(cfg Config, b Backend, h Host) *Server {
 	s.mux.HandleFunc("/volumes", s.volumes)
 	s.mux.HandleFunc("/volumes/", s.volumes)
 	s.mux.HandleFunc("GET /sax/ports", s.publishedPorts)
+	s.mux.HandleFunc("PUT /sax/networks/{ref}/credentials", s.setNetworkCredentials)
 	s.mux.HandleFunc("GET /events", s.streamEvents)
 	s.mux.HandleFunc("GET /system/df", s.diskUsage)
 	s.mux.HandleFunc("POST /build/prune", s.pruneBuildCache)

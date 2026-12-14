@@ -38,6 +38,13 @@ func resolveEnv(env []string) []string {
 func sandboxOptions(a toolArgs) (sandbox.Options, error) {
 	o := sandbox.Options{Name: a.str("name"), Image: a.str("image"), Cmd: a.strs("cmd"), Allow: a.strs("allow"),
 		Env: resolveEnv(a.strs("env")), User: a.str("user"), Detach: a.boolOr("detach", true), Rm: a.boolean("rm")}
+	for _, spec := range a.strs("creds") {
+		c, err := sandbox.ParseCred(spec, lookupEnv, os.ReadFile)
+		if err != nil {
+			return o, err
+		}
+		o.Creds = append(o.Creds, c)
+	}
 	if o.Rm && o.Detach {
 		return o, errors.New("rm needs detach false: remove a detached sandbox with sax_cm_sandbox_rm")
 	}
@@ -153,6 +160,8 @@ var sandboxTools = []cmTool{
 			"cmd", arrayProp("Command and arguments (default: the image's)"),
 			"name", stringProp("Sandbox name (default sandbox-<workspace directory>)"),
 			"allow", arrayProp("Egress rules: example.com, *.example.com, 10.0.0.0/8 or an address, optional :port, or * for every public host"),
+			"creds", arrayProp("Credentials the engine's proxy adds, never seen by the sandbox: HOST[:PORT]=env:NAME or =file:PATH "+
+				"(read from the server's environment or files), optional ,header=NAME and ,scheme=WORD (default Authorization: Bearer). HOST is allowed too"),
 			"workspace", stringProp("Directory mounted at the same path (default: the server's working directory)"),
 			"no_workspace", boolProp("Mount no workspace"),
 			"unsafe_workspace", boolProp("Allow /, $HOME or directories holding engine sockets as the workspace"),

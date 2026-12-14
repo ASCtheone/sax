@@ -44,6 +44,7 @@ type Options struct {
 	Cmd       []string // command; empty: the image's
 	Workspace string   // absolute host path, mounted at the same path ("" for none)
 	Allow     []string // egress allow-list rules; empty denies everything
+	Creds     []Cred   // credentials the proxy adds (their hosts are allowed too)
 	Env       []string // extra KEY=VALUE
 	User      string
 	TTY       bool
@@ -108,10 +109,16 @@ func AllowSpec(rules []string) string {
 
 // networkOptions is the sandbox network: internal, with the allow-list.
 func networkOptions(o Options) client.NetworkCreateOptions {
+	opts := map[string]string{OptEgressAllow: AllowSpec(o.Allow)}
+	if len(o.Creds) > 0 {
+		targets := credTargets(o.Creds)
+		opts[OptEgressCreds] = targets
+		opts[OptEgressAllow] = AllowSpec(append(append([]string(nil), o.Allow...), targets))
+	}
 	return client.NetworkCreateOptions{
 		Driver:   "bridge",
 		Internal: true,
-		Options:  map[string]string{OptEgressAllow: AllowSpec(o.Allow)},
+		Options:  opts,
 		Labels:   map[string]string{LabelName: o.Name},
 	}
 }
@@ -132,9 +139,13 @@ func ProxyEnv(proxy string) []string {
 // network administration and no device nodes.
 var capAdd = []string{"CHOWN", "DAC_OVERRIDE", "FOWNER", "FSETID", "KILL", "SETGID", "SETUID", "NET_BIND_SERVICE"}
 
-// createOptions is the sandbox container on network netName.
-func createOptions(o Options, netName, proxy string) client.ContainerCreateOptions {
+// createOptions is the sandbox container on network netName; ca, if it
+// has files, is the network's CA (with --cred).
+func createOptions(o Options, netName, proxy string, ca CAFiles) client.ContainerCreateOptions {
 	env := append(ProxyEnv(proxy), "SAX_SANDBOX="+o.Name)
+	if ca.CAFile != "" {
+		env = append(env, caEnv()...)
+	}
 	env = append(env, o.Env...)
 	labels := map[string]string{LabelName: o.Name}
 	cfg := &container.Config{
@@ -152,6 +163,9 @@ func createOptions(o Options, netName, proxy string) client.ContainerCreateOptio
 		cfg.WorkingDir = o.Workspace
 		labels[LabelWorkspace] = o.Workspace
 		hc.Mounts = []mount.Mount{{Type: mount.TypeBind, Source: o.Workspace, Target: o.Workspace}}
+	}
+	if ca.CAFile != "" {
+		hc.Mounts = append(hc.Mounts, caMounts(ca)...)
 	}
 	if o.TTY {
 		hc.ConsoleSize = [2]uint{o.Height, o.Width}
