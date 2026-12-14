@@ -15,6 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/asc/sax/engine/saxvm/proto"
+	"github.com/asc/sax/engine/saxvm/seccomp"
 )
 
 // The agent runs a container's process through itself: Go can't drop
@@ -23,7 +24,9 @@ import (
 // credentials and limits, then execs the command in place (same pid).
 const (
 	execName = "saxvm-exec"
-	execEnv  = "SAXVM_EXEC"
+	// execFd is where the helper reads its execSpec (a pipe: a seccomp
+	// program can be larger than an environment variable may be)
+	execFd = 3
 )
 
 // execSelf is how a child reaches the agent's binary.
@@ -37,6 +40,8 @@ type execSpec struct {
 	// LastCap is the highest capability the kernel knows: read before
 	// the chroot, where /proc may be missing.
 	LastCap int `json:"lastCap"`
+	// Filter is the container's seccomp filter, if it has one
+	Filter *seccomp.Filter `json:"filter,omitempty"`
 }
 
 // IsExec reports whether this process is the exec helper.
@@ -45,14 +50,22 @@ func IsExec() bool { return len(os.Args) > 0 && os.Args[0] == execName }
 // ExecMain is the helper: it never returns.
 func ExecMain() {
 	runtime.LockOSThread() // capset is per thread, and exec keeps the caller's
+	// not dumpable: until the filter is on, nothing in the container may
+	// ptrace the helper (execve makes the program dumpable again)
+	if err := unix.Prctl(unix.PR_SET_DUMPABLE, 0, 0, 0, 0); err != nil {
+		execFail(fmt.Errorf("dumpable: %w", err))
+	}
 	var s execSpec
-	if err := json.Unmarshal([]byte(os.Getenv(execEnv)), &s); err != nil {
+	in := os.NewFile(execFd, "exec-spec")
+	err := json.NewDecoder(in).Decode(&s)
+	in.Close() // not for the program
+	if err != nil {
 		execFail(fmt.Errorf("read the process: %w", err))
 	}
 	if err := s.apply(); err != nil {
 		execFail(err)
 	}
-	err := unix.Exec(s.Path, s.Req.Args, s.Req.Env)
+	err = unix.Exec(s.Path, s.Req.Args, s.Req.Env)
 	execFail(fmt.Errorf("exec %s: %w", s.Path, err))
 }
 
@@ -74,6 +87,13 @@ func (s *execSpec) apply() error {
 			return err
 		}
 	}
+	// as runc: with no_new_privs the filter goes on last, so it doesn't
+	// see the setup; without, it must go on while still privileged
+	if s.Filter != nil && !r.NoNewPrivs {
+		if err := s.Filter.Install(); err != nil {
+			return err
+		}
+	}
 	if err := setCreds(r, s.LastCap); err != nil {
 		return err
 	}
@@ -83,6 +103,12 @@ func (s *execSpec) apply() error {
 	if r.NoNewPrivs {
 		if err := unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0); err != nil {
 			return fmt.Errorf("no_new_privs: %w", err)
+		}
+		if s.Filter != nil {
+			if err := unix.Chdir(r.Cwd); err != nil {
+				return fmt.Errorf("chdir %s: %w", r.Cwd, err)
+			}
+			return s.Filter.Install()
 		}
 	}
 	if err := unix.Chdir(r.Cwd); err != nil {
@@ -200,7 +226,8 @@ func setRlimits(ls []proto.Rlimit) error {
 	return nil
 }
 
-// lastCap is the highest capability this kernel knows.
+// lastCap is the highest capability this kernel knows (read it before
+// the container's root is the VM's: /proc is then the container's).
 func lastCap() int {
 	b, err := os.ReadFile("/proc/sys/kernel/cap_last_cap")
 	if err == nil {

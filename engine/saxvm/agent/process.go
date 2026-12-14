@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/asc/sax/engine/saxvm/proto"
+	"github.com/asc/sax/engine/saxvm/seccomp"
 	"github.com/containerd/console"
 	securejoin "github.com/cyphar/filepath-securejoin"
 	"golang.org/x/sys/unix"
@@ -28,8 +29,12 @@ const defaultPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bi
 // TypeError), relays stdin, resize and signal frames in, output frames out,
 // and ends with TypeExit.
 type process struct {
-	conn io.ReadWriter
-	root string
+	conn    io.ReadWriter
+	root    string
+	filter  *seccomp.Filter
+	lastCap int
+	// closeAfterStart is the helper's end of the spec pipe
+	closeAfterStart *os.File
 	// init is the container's first process: when it exits, everything
 	// else in the VM is killed, as the kernel does to a PID namespace
 	init bool
@@ -56,6 +61,7 @@ func (p *process) run(req proto.Request) {
 		p.fail(err)
 		return
 	}
+	defer p.closeSpec() // if it never started
 	if req.TTY {
 		err = p.runTTY(cmd, req.Size)
 	} else {
@@ -82,24 +88,66 @@ func (p *process) command(req proto.Request) (*exec.Cmd, error) {
 	if cwd == "" {
 		cwd = "/"
 	}
-	if p.root != "" {
-		if d, err := securejoin.SecureJoin(p.root, cwd); err == nil {
-			_ = os.MkdirAll(d, 0o755)
-		}
+	base := p.root
+	if base == "" {
+		base = "/"
+	}
+	if d, err := securejoin.SecureJoin(base, cwd); err == nil {
+		_ = os.MkdirAll(d, 0o755)
+	}
+	if err := checkProc(); err != nil {
+		return nil, err
 	}
 	req.Env, req.Cwd = env, cwd
-	spec, err := json.Marshal(execSpec{Root: p.root, Path: exe, Req: req, LastCap: lastCap()})
+	spec, err := json.Marshal(execSpec{Root: p.root, Path: exe, Req: req, LastCap: p.capLast(), Filter: p.filter})
 	if err != nil {
 		return nil, err
 	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	go func() {
+		_, _ = w.Write(spec) // EPIPE if the helper never starts
+		w.Close()
+	}()
 	// the helper applies root, credentials and limits, then execs exe
-	cmd := &exec.Cmd{Path: execSelf, Args: []string{execName}, Env: []string{execEnv + "=" + string(spec)}}
+	cmd := &exec.Cmd{Path: execSelf, Args: []string{execName}, ExtraFiles: []*os.File{r}}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	p.closeAfterStart = r
 	return cmd, nil
 }
 
 // lookPath finds name in the container's root the way execvp would, and
 // returns the path as the process will see it after chroot.
+// closeSpec closes the agent's copy of the helper's spec pipe.
+func (p *process) closeSpec() {
+	if p.closeAfterStart != nil {
+		p.closeAfterStart.Close()
+		p.closeAfterStart = nil
+	}
+}
+
+func (p *process) capLast() int {
+	if p.lastCap > 0 {
+		return p.lastCap
+	}
+	return lastCap()
+}
+
+// checkProc refuses to start a process unless /proc is procfs: the helper
+// is /proc/self/exe, which a container could otherwise supply.
+func checkProc() error {
+	var st unix.Statfs_t
+	if err := unix.Statfs("/proc/self", &st); err != nil {
+		return fmt.Errorf("/proc: %w", err)
+	}
+	if st.Type != unix.PROC_SUPER_MAGIC {
+		return errors.New("the container's /proc is not procfs")
+	}
+	return nil
+}
+
 func lookPath(root, name, pathEnv string) (string, error) {
 	if strings.Contains(name, "/") {
 		if !path.IsAbs(name) {
@@ -157,6 +205,7 @@ func (p *process) runPipes(cmd *exec.Cmd) error {
 	defer errR.Close()
 	cmd.Stdout, cmd.Stderr = outW, errW
 	err = startTracked(cmd)
+	p.closeSpec()
 	outW.Close()
 	errW.Close()
 	if err != nil {
@@ -205,6 +254,7 @@ func (p *process) runTTY(cmd *exec.Cmd, size proto.Size) error {
 	cmd.SysProcAttr.Setctty = true
 	cmd.SysProcAttr.Ctty = 0
 	err = startTracked(cmd)
+	p.closeSpec()
 	slave.Close()
 	if err != nil {
 		return fmt.Errorf("start %s: %w", cmd.Args[0], err)

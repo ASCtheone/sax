@@ -20,10 +20,11 @@ func writeFile(t *testing.T, p, s string) {
 }
 
 func TestOnlineAll(t *testing.T) {
-	defer func(d string) { sysDir = d }(sysDir)
-	sysDir = t.TempDir()
-	cpu := filepath.Join(sysDir, "devices/system/cpu")
-	mem := filepath.Join(sysDir, "devices/system/memory")
+	defer setSysDir(getSysDir())
+	sys := t.TempDir()
+	setSysDir(sys)
+	cpu := filepath.Join(sys, "devices/system/cpu")
+	mem := filepath.Join(sys, "devices/system/memory")
 	writeFile(t, filepath.Join(cpu, "cpu1/online"), "1\n")
 	writeFile(t, filepath.Join(cpu, "cpu2/online"), "0\n")
 	writeFile(t, filepath.Join(mem, "memory7/state"), "offline\n")
@@ -32,7 +33,7 @@ func TestOnlineAll(t *testing.T) {
 		t.Fatalf("onlined %d", n)
 	}
 	for p, want := range map[string]string{"cpu/cpu2/online": "1", "memory/memory7/state": "online", "cpu/cpu1/online": "1\n"} {
-		b, _ := os.ReadFile(filepath.Join(sysDir, "devices/system", p))
+		b, _ := os.ReadFile(filepath.Join(sys, "devices/system", p))
 		if string(b) != want {
 			t.Errorf("%s = %q", p, b)
 		}
@@ -41,9 +42,10 @@ func TestOnlineAll(t *testing.T) {
 
 // A CPU that shows up after the request still comes online.
 func TestOnlineForLateCPU(t *testing.T) {
-	defer func(d string) { sysDir = d }(sysDir)
-	sysDir = t.TempDir()
-	late := filepath.Join(sysDir, "devices/system/cpu/cpu3/online")
+	defer setSysDir(getSysDir())
+	sys := t.TempDir()
+	setSysDir(sys)
+	late := filepath.Join(sys, "devices/system/cpu/cpu3/online")
 	go func() { time.Sleep(20 * time.Millisecond); writeFile(t, late, "0\n") }()
 	onlineFor(100*time.Millisecond, 5*time.Millisecond)
 	if b, _ := os.ReadFile(late); string(b) != "1" {

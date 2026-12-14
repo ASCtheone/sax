@@ -45,6 +45,9 @@ func Build(spec *specs.Spec) (Plan, error) {
 		return Plan{}, errors.New("spec has no process to run")
 	}
 	p := Plan{Setup: proto.Setup{Hostname: spec.Hostname, Readonly: spec.Root.Readonly}}
+	if l := spec.Linux; l != nil {
+		p.Setup.Masked, p.Setup.ReadonlyPaths, p.Setup.Seccomp = l.MaskedPaths, l.ReadonlyPaths, l.Seccomp
+	}
 	for _, m := range spec.Mounts {
 		if !filepath.IsAbs(m.Destination) {
 			return Plan{}, fmt.Errorf("mount destination %q is not absolute", m.Destination)

@@ -7,6 +7,7 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/asc/sax/engine/saxvm/proto"
+	"github.com/asc/sax/engine/saxvm/seccomp"
 	"golang.org/x/sys/unix"
 )
 
@@ -73,6 +75,8 @@ func boot() error {
 
 type agent struct {
 	root     string
+	filter   *seccomp.Filter
+	lastCap  int
 	mu       sync.Mutex
 	ready    bool
 	initSeen bool
@@ -100,6 +104,9 @@ func (a *agent) control(ctl io.ReadWriter) {
 			if err := a.setup(b); err != nil {
 				logf("setup: %v", err)
 				send(proto.TypeError, []byte(err.Error()))
+				if errors.As(err, new(fatal)) {
+					return
+				}
 				continue
 			}
 			send(proto.TypeOK, nil)
@@ -131,6 +138,29 @@ func (a *agent) setup(b []byte) error {
 	if err := setupNet(s.Net); err != nil {
 		return err
 	}
+	if s.Seccomp != nil {
+		f, err := seccomp.Compile(s.Seccomp, seccomp.Native)
+		if err != nil {
+			return err
+		}
+		a.filter = f
+	}
+	if err := maskPaths(a.root, s.Masked, "/dev/null"); err != nil {
+		return err
+	}
+	if err := readonlyPaths(a.root, s.ReadonlyPaths); err != nil {
+		return err
+	}
+	a.lastCap = lastCap() // the VM's /proc, before the switch
+	sys, err := switchRoot(a.root)
+	if err != nil {
+		return fatal{err}
+	}
+	if err := checkProc(); err != nil {
+		return fatal{err}
+	}
+	a.root = ""
+	setSysDir(sys)
 	a.ready = true
 	return nil
 }
@@ -148,7 +178,7 @@ func (a *agent) serveProcesses(l vsockListener) {
 
 func (a *agent) serveProcess(c *os.File) {
 	defer c.Close()
-	p := &process{conn: c, root: a.root}
+	p := &process{conn: c}
 	typ, b, err := proto.ReadFrame(c)
 	if err != nil || typ != proto.TypeRequest {
 		return
@@ -158,7 +188,7 @@ func (a *agent) serveProcess(c *os.File) {
 		p.fail(err)
 		return
 	}
-	if err := a.admit(req.ID); err != nil {
+	if p.root, p.filter, p.lastCap, err = a.admit(req.ID); err != nil {
 		p.fail(err)
 		return
 	}
@@ -167,20 +197,28 @@ func (a *agent) serveProcess(c *os.File) {
 }
 
 // admit lets a process start once the root is ready, and the init only once.
-func (a *agent) admit(id string) error {
+// admit lets a process run once the container is set up (the init only
+// once), and gives its root and seccomp filter.
+func (a *agent) admit(id string) (string, *seccomp.Filter, int, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.ready {
-		return fmt.Errorf("the container is not set up")
+		return "", nil, 0, fmt.Errorf("the container is not set up")
 	}
 	if id == "init" {
 		if a.initSeen {
-			return fmt.Errorf("the container's process has already run")
+			return "", nil, 0, fmt.Errorf("the container's process has already run")
 		}
 		a.initSeen = true
 	}
-	return nil
+	return a.root, a.filter, a.lastCap, nil
 }
+
+// fatal is a setup error the VM can't recover from (a half-switched
+// root): the agent reports it and powers off.
+type fatal struct{ error }
+
+func (f fatal) Unwrap() error { return f.error }
 
 func powerOff() {
 	unix.Sync()
