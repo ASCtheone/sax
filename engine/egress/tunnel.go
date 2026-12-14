@@ -100,9 +100,12 @@ func (p *Proxy) untrack(conns ...net.Conn) {
 	}
 }
 
-// Close ends every open tunnel; later tunnels are refused. The server
-// serving p is closed separately.
+// Close ends every open tunnel and the connections kept to credential
+// hosts; later tunnels are refused. The server serving p is closed
+// separately.
 func (p *Proxy) Close() {
+	p.once.Do(p.init)
+	defer p.upstream.CloseIdleConnections()
 	p.mu.Lock()
 	p.closed = true
 	conns := make([]net.Conn, 0, len(p.tunnels))

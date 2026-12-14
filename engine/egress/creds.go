@@ -23,7 +23,9 @@ import (
 )
 
 const (
-	caLifetime   = 90 * 24 * time.Hour
+	// a CA lasts as long as its network (its key is in memory and it is
+	// name-constrained to the network's credential hosts)
+	caLifetime   = 20 * 365 * 24 * time.Hour
 	leafLifetime = 7 * 24 * time.Hour
 	// leafRenew renews a cached leaf this long before it expires.
 	leafRenew = time.Hour
@@ -59,15 +61,7 @@ func NewCA(name string, hosts ...string) (*CA, error) {
 		MaxPathLenZero:        true,
 	}
 	if len(hosts) > 0 {
-		tmpl.PermittedDNSDomainsCritical = true
-		for _, h := range hosts {
-			if a, err := netip.ParseAddr(h); err == nil {
-				bits := a.BitLen()
-				tmpl.PermittedIPRanges = append(tmpl.PermittedIPRanges, &net.IPNet{IP: a.AsSlice(), Mask: net.CIDRMask(bits, bits)})
-			} else {
-				tmpl.PermittedDNSDomains = append(tmpl.PermittedDNSDomains, h)
-			}
-		}
+		constrain(tmpl, hosts)
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
 	if err != nil {
@@ -78,6 +72,29 @@ func NewCA(name string, hosts ...string) (*CA, error) {
 		return nil, err
 	}
 	return &CA{cert: cert, key: key, pem: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}, nil
+}
+
+// constrain limits tmpl to signing for hosts. A name type with no
+// permitted entry would be unconstrained, so it is excluded outright.
+func constrain(tmpl *x509.Certificate, hosts []string) {
+	tmpl.PermittedDNSDomainsCritical = true
+	for _, h := range hosts {
+		if a, err := netip.ParseAddr(h); err == nil {
+			bits := a.BitLen()
+			tmpl.PermittedIPRanges = append(tmpl.PermittedIPRanges, &net.IPNet{IP: a.AsSlice(), Mask: net.CIDRMask(bits, bits)})
+		} else {
+			tmpl.PermittedDNSDomains = append(tmpl.PermittedDNSDomains, h)
+		}
+	}
+	if len(tmpl.PermittedIPRanges) == 0 {
+		tmpl.ExcludedIPRanges = []*net.IPNet{
+			{IP: net.IPv4zero.To4(), Mask: net.CIDRMask(0, 32)},
+			{IP: net.IPv6zero, Mask: net.CIDRMask(0, 128)},
+		}
+	}
+	if len(tmpl.PermittedDNSDomains) == 0 {
+		tmpl.ExcludedDNSDomains = []string{""} // every name
+	}
 }
 
 func serial() *big.Int {
@@ -153,6 +170,12 @@ type Credentials struct {
 var reserved = map[string]bool{"Host": true, "Connection": true, "Content-Length": true, "Transfer-Encoding": true,
 	"Te": true, "Trailer": true, "Upgrade": true, "Keep-Alive": true, "Proxy-Authorization": true,
 	"Proxy-Authenticate": true, "Proxy-Connection": true}
+
+// CheckCredentials reports the first problem with rules (none: nil).
+func CheckCredentials(rules []Credential) error {
+	_, err := NewCredentials(nil, rules)
+	return err
+}
 
 // NewCredentials checks rules and pairs them with ca.
 func NewCredentials(ca *CA, rules []Credential) (*Credentials, error) {

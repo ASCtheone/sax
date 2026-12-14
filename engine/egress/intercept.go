@@ -90,8 +90,10 @@ func (p *Proxy) serveIntercepted(tc *tls.Conn, remote, target, host string, port
 		p.logf("egress credential %s %s from %s", r.Method, target, remote)
 		rp.ServeHTTP(w, r)
 	})
-	srv := &http.Server{Handler: h, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: p.idleTimeout(),
-		MaxHeaderBytes: maxHeaderBytes}
+	// as for plain HTTP: a whole request within readTimeout, so a sandbox
+	// can't hold a connection by trickling a body
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: readHeaderTimeout, ReadTimeout: readTimeout,
+		IdleTimeout: p.idleTimeout(), MaxHeaderBytes: maxHeaderBytes}
 	_ = srv.Serve(newOneConnListener(tc))
 }
 

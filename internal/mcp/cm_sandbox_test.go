@@ -65,6 +65,7 @@ func TestSandboxOptions(t *testing.T) {
 			return len(o.Creds) == 1 && o.Creds[0].Host == "api.test" && o.Creds[0].Value == "Bearer t0k"
 		}},
 		{name: "creds unset", args: toolArgs{"image": "alpine", "creds": []interface{}{"api.test=env:UNSET_SAX_VAR"}}, errPart: "not set"},
+		{name: "creds no files", args: toolArgs{"image": "alpine", "creds": []interface{}{"x.test=file:/etc/hostname"}}, errPart: "env:"},
 	}
 	for _, c := range cases {
 		o, err := sandboxOptions(c.args)

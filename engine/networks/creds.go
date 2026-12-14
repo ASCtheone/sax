@@ -97,6 +97,14 @@ func (m *Manager) SetCredentials(ref string, creds []egress.Credential) (CAFiles
 	if err != nil {
 		return CAFiles{}, err
 	}
+	// as an attach: Remove can't run meanwhile, so nothing is left behind
+	// for a network that went
+	l := m.lock(n.ID)
+	l.RLock()
+	defer l.RUnlock()
+	if n, err = m.store.Get(n.ID); err != nil {
+		return CAFiles{}, err
+	}
 	targets := credTargetsOf(n)
 	if len(targets) == 0 {
 		return CAFiles{}, errs.Invalid(fmt.Sprintf("network %s has no credential hosts (%s)", n.Name, OptEgressCreds))
@@ -106,6 +114,12 @@ func (m *Manager) SetCredentials(ref string, creds []egress.Credential) (CAFiles
 		h, _, _ := net.SplitHostPort(t)
 		hosts = append(hosts, h)
 	}
+	if err := egress.CheckCredentials(creds); err != nil {
+		return CAFiles{}, errs.Invalid(err.Error())
+	}
+	if err := sameTargets(creds, targets); err != nil {
+		return CAFiles{}, errs.Invalid(fmt.Sprintf("network %s: %v", n.Name, err))
+	}
 	ca, err := m.egr.caFor(n.ID, slices.Compact(hosts))
 	if err != nil {
 		return CAFiles{}, err
@@ -113,9 +127,6 @@ func (m *Manager) SetCredentials(ref string, creds []egress.Credential) (CAFiles
 	c, err := egress.NewCredentials(ca, creds)
 	if err != nil {
 		return CAFiles{}, errs.Invalid(err.Error())
-	}
-	if err := sameTargets(creds, targets); err != nil {
-		return CAFiles{}, errs.Invalid(fmt.Sprintf("network %s: %v", n.Name, err))
 	}
 	files, err := m.egr.writeCA(n.ID, ca)
 	if err != nil {

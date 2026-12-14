@@ -243,7 +243,17 @@ func TestCANameConstrained(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for host, ok := range map[string]bool{"api.example.test": true, "10.1.2.3": true, "bank.test": false, "10.1.2.4": false} {
+	checkConstrained(t, ca, map[string]bool{"api.example.test": true, "10.1.2.3": true, "bank.test": false, "10.1.2.4": false})
+	// a CA for names only can't sign for any address, and the other way
+	names, _ := NewCA("t", "api.example.test")
+	checkConstrained(t, names, map[string]bool{"api.example.test": true, "198.51.100.9": false, "::1": false})
+	addrs, _ := NewCA("t", "203.0.113.5")
+	checkConstrained(t, addrs, map[string]bool{"203.0.113.5": true, "evil.example.org": false})
+}
+
+func checkConstrained(t *testing.T, ca *CA, hosts map[string]bool) {
+	t.Helper()
+	for host, ok := range hosts {
 		l, err := ca.Leaf(host)
 		if err != nil {
 			t.Fatal(err)
@@ -252,6 +262,23 @@ func TestCANameConstrained(t *testing.T) {
 		if (verr == nil) != ok {
 			t.Errorf("%s: verify %v, want ok %v", host, verr, ok)
 		}
+	}
+}
+
+// A CA lasts as long as its network: no expiry within years.
+func TestCALongLived(t *testing.T) {
+	ca, _ := NewCA("t", "a.test")
+	if time.Until(ca.cert.NotAfter) < 5*365*24*time.Hour {
+		t.Errorf("CA expires %v", ca.cert.NotAfter)
+	}
+}
+
+func TestCheckCredentials(t *testing.T) {
+	if err := CheckCredentials([]Credential{{Host: "a.test", Port: 443, Header: "Authorization", Value: "x\n"}}); err == nil {
+		t.Error("bad value accepted")
+	}
+	if err := CheckCredentials([]Credential{{Host: "a.test", Port: 443, Header: "Authorization", Value: "x"}}); err != nil {
+		t.Error(err)
 	}
 }
 

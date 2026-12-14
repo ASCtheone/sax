@@ -572,9 +572,9 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - **Not yet:** checkpoints.
 
 **7.2 part 2 (2026-12-14): the credential proxy.**
-- **`sax cm sandbox run --cred HOST[:PORT]=env:NAME|file:PATH[,header=NAME][,scheme=WORD]`** (and `creds` on `sax_cm_sandbox_run`). The default is `Authorization: Bearer <secret>`; another header gets the secret alone, and `scheme=` sends it as it is. The secret is read by the CLI from its environment or a file, never given on the command line (shell history, `ps`). Errors name the variable or file, never the value. HOST is added to the allow-list on its port (443 by default).
+- **`sax cm sandbox run --cred HOST[:PORT]=env:NAME|file:PATH[,header=NAME][,scheme=WORD]`** (and `creds` on `sax_cm_sandbox_run`, which takes `env:` sources only: an agent mustn't send the server's files to a host it names). The default is `Authorization: Bearer <secret>`; another header gets the secret alone, and `scheme=` sends it as it is. The secret is read by the CLI from its environment or a file, never given on the command line (shell history, `ps`). Errors name the variable or file, never the value. HOST is added to the allow-list on its port (443 by default).
 - **The engine's proxy ends TLS for those hosts only.** A CONNECT to a credential host gets a certificate from the sandbox network's own CA. Each request then goes on over a new TLS connection to the host the CONNECT named, dialled through the policy and verified against the system's roots, with the header set (the sandbox's own value is replaced). Every other host stays an end-to-end tunnel.
-  - The CA is name-constrained to the network's credential hosts, so even its key can't vouch for any other host. Its key stays in the engine's memory.
+  - The CA is name-constrained to the network's credential hosts, so even its key can't vouch for any other host. A name type it has no host of (addresses, or names) is excluded outright. Its key stays in the engine's memory, and it lasts as long as its network.
   - Leaf certificates last a week at most and are renewed in memory.
   - Decisions are logged as `egress credential GET host:port`, never with the value.
 - **How secrets travel:** the network carries only the hosts (`sax.egress.creds`). The values go to `PUT /sax/networks/{ref}/credentials`, sax's own endpoint, which takes exactly one credential per listed host. The plan said `/sax/sandboxes`; it's per network, like the proxy.
@@ -587,6 +587,7 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - Unit tests: interception, the header replaced, no Host fronting, upstream verification, a name-constrained CA, withheld hosts after a restart, the CA files and their cleanup, the endpoint, and the CLI's parsing and wiring.
   - Engine CI: an HTTPS echo server with its own CA (`engine/compat/tlsecho`) is reached through `--cred`. The token arrives as `Authorization` or `x-api-key` in place of the sandbox's `Bearer fake`, and is in neither the container's environment nor its files, nor in either inspect. Without `--cred` the same host stays end-to-end TLS (the sandbox can't verify it).
 - **Limits:**
+  - The sandbox can use a credential for any method and path on its host. An upstream that reflects request headers (TRACE, echo or debug endpoints) hands the value back. Give sandboxes narrowly scoped tokens.
   - HTTP/1.1 between the sandbox and the proxy (HTTP/2 upstream).
   - Tools that ignore the CA variables and the system bundle (some pin certificates) fail TLS for credential hosts.
   - Plain `http://` to a credential host gets no credential.

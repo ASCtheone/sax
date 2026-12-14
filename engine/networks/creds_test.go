@@ -69,6 +69,17 @@ func TestSetCredentialsRefuses(t *testing.T) {
 	if _, err := m.SetCredentials("nope", nil); !errs.IsNotFound(err) {
 		t.Errorf("unknown network: %v", err)
 	}
+	// a refused request makes no CA
+	if len(m.egr.cas) != 0 {
+		t.Errorf("CAs made for refused requests: %d", len(m.egr.cas))
+	}
+	m.o.DeleteLink = func(string) error { return nil }
+	if err := m.Remove(sbx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.SetCredentials(sbx.ID, []egress.Credential{cred("a.test"), cred("b.test")}); !errs.IsNotFound(err) {
+		t.Errorf("removed network: %v", err)
+	}
 }
 
 // credUpstream serves https on 127.0.0.1 with a certificate from its own
