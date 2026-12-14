@@ -137,7 +137,7 @@ func Start(ctx context.Context, c Config, s Spec) (*VM, net.Conn, error) {
 		return nil, nil, fmt.Errorf("start cloud-hypervisor: %w", err)
 	}
 	go vm.reap(vfsdDone)
-	go capLogs(s.Dir, vm.done)
+	go capLogs(s.Dir, logCap, logInterval, vm.done)
 
 	ctl, err := accept(ctx, hello, vm.done)
 	if err != nil {
@@ -233,14 +233,15 @@ func closeLog(f *os.File) {
 // The logs live on /run, which is memory: the guest writes the console as
 // it likes, so each log is emptied once it passes logCap. A writer without
 // O_APPEND keeps its offset and leaves a hole, which takes no memory.
-var (
+const (
 	logCap      int64 = 1 << 20
 	logInterval       = 2 * time.Second
-	logNames          = []string{"console.log", "virtiofsd.log", "cloud-hypervisor.log"}
 )
 
-func capLogs(dir string, done <-chan struct{}) {
-	t := time.NewTicker(logInterval)
+var logNames = []string{"console.log", "virtiofsd.log", "cloud-hypervisor.log"}
+
+func capLogs(dir string, limit int64, every time.Duration, done <-chan struct{}) {
+	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		select {
@@ -249,7 +250,7 @@ func capLogs(dir string, done <-chan struct{}) {
 		case <-t.C:
 			for _, n := range logNames {
 				p := filepath.Join(dir, n)
-				if fi, err := os.Stat(p); err == nil && fi.Size() > logCap {
+				if fi, err := os.Stat(p); err == nil && fi.Size() > limit {
 					_ = os.Truncate(p, 0)
 				}
 			}
