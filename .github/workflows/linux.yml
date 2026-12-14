@@ -2,11 +2,13 @@ name: Linux
 
 # sax on Linux hosts (roadmap phase 5): the tarball (install.sh) and the
 # deb and rpm packages, installed under systemd on each distribution's own
-# containerd, pass the Docker CLI compatibility suite.
+# containerd, pass the Docker CLI compatibility suite; and saxvm (the
+# sax-vm package, or the tarball's vm/) runs a container in its own VM.
 on:
   pull_request:
     paths:
       - "packaging/linux/**"
+      - "packaging/saxvm/**"
       - "engine/**"
       - "internal/machine/**"
       - "cmd_cm*.go"
@@ -16,6 +18,7 @@ on:
     branches: [main]
     paths:
       - "packaging/linux/**"
+      - "packaging/saxvm/**"
       - "engine/**"
       - "internal/machine/**"
       - "cmd_cm*.go"
@@ -37,8 +40,17 @@ jobs:
           cache-dependency-path: |
             go.sum
             engine/go.sum
+      - name: saxvm's kernel, Cloud Hypervisor and virtiofsd (cached build)
+        id: assets
+        uses: actions/cache@v4
+        with:
+          path: dist/saxvm-amd64
+          key: saxvm-assets-amd64-${{ hashFiles('packaging/saxvm/**') }}
+      - name: Build saxvm's assets
+        if: steps.assets.outputs.cache-hit != 'true'
+        run: packaging/saxvm/build-assets.sh amd64 dist/saxvm-amd64
       - name: Build
-        run: packaging/linux/build-tarball.sh --packages amd64 dist
+        run: SAXVM_ASSETS=dist/saxvm-amd64 packaging/linux/build-tarball.sh --packages amd64 dist
       - uses: actions/upload-artifact@v4
         with:
           name: sax-linux-amd64
@@ -56,12 +68,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { distro: ubuntu, package: "*.tar.gz" }
-          - { distro: ubuntu, package: "*.deb" }
-          - { distro: fedora, package: "*.rpm" }
-          - { distro: arch, package: "*.tar.gz" }
-          - { distro: ubuntu, package: "*.deb", rootless: "1" }
-          - { distro: fedora, package: "*.rpm", rootless: "1" }
+          - { distro: ubuntu, package: "*.tar.gz", vm: "1" }
+          - { distro: ubuntu, package: "sax_*.deb", vm: "1" }
+          - { distro: fedora, package: "sax-[0-9]*.rpm", vm: "1" }
+          - { distro: arch, package: "*.tar.gz", vm: "1" }
+          - { distro: ubuntu, package: "sax_*.deb", rootless: "1" }
+          - { distro: fedora, package: "sax-[0-9]*.rpm", rootless: "1" }
           - { distro: arch, package: "*.tar.gz", rootless: "1" }
     steps:
       - uses: actions/checkout@v4
@@ -72,7 +84,17 @@ jobs:
       # rootless: the runner (Ubuntu) restricts unprivileged user namespaces
       - if: matrix.rootless
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - if: matrix.vm
+        name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
       - name: CLI suite on ${{ matrix.distro }} (${{ matrix.package }})
         env:
           ROOTLESS: ${{ matrix.rootless }}
-        run: packaging/linux/test-distro.sh ${{ matrix.distro }} dist/${{ matrix.package }}
+          VM: ${{ matrix.vm }}
+        run: |
+          # the kernel the tarball's saxvm was built with
+          export GUEST_KERNEL=$(tar -xzOf dist/*.tar.gz --wildcards '*/vm/VERSIONS' | awk '$1 == "kernel" {print $2}')
+          packaging/linux/test-distro.sh ${{ matrix.distro }} dist/${{ matrix.package }}

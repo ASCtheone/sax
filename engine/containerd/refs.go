@@ -13,11 +13,22 @@ import (
 )
 
 // normalizeRef turns a Docker-style reference (alpine, user/app:v1) into
-// containerd's full name (docker.io/library/alpine:latest).
+// containerd's full name (docker.io/library/alpine:latest). A tag next to
+// a digest (alpine:3.22@sha256:...) is dropped, as dockerd does: the
+// digest names the image, and a pull stores it as repo@digest.
 func normalizeRef(s string) (string, error) {
 	named, err := reference.ParseNormalizedNamed(s)
 	if err != nil {
 		return "", errs.Invalid("invalid reference format: " + s)
+	}
+	if d, ok := named.(reference.Canonical); ok {
+		if _, tagged := named.(reference.Tagged); tagged {
+			c, err := reference.WithDigest(reference.TrimNamed(named), d.Digest())
+			if err != nil {
+				return "", errs.Invalid("invalid reference format: " + s)
+			}
+			return c.String(), nil
+		}
 	}
 	return reference.TagNameOnly(named).String(), nil
 }

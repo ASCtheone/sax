@@ -3,7 +3,10 @@
 # BuildKit and the CNI plugins it needs, the systemd units and install.sh;
 # with --packages, also sax_<version>_<arch>.deb and sax-<version>.<arch>.rpm
 # (installed in /usr, services enabled by the package scripts).
-#   packaging/linux/build-tarball.sh [--packages] [amd64|arm64] [outdir]
+# With SAXVM_ASSETS set to packaging/saxvm/build-assets.sh's output, the
+# tarball also carries saxvm (vm/: its shim, agent, kernel, Cloud
+# Hypervisor and virtiofsd), and --packages also makes the sax-vm packages.
+#   [SAXVM_ASSETS=dir] packaging/linux/build-tarball.sh [--packages] [amd64|arm64] [outdir]
 set -eu
 
 packages=0
@@ -65,6 +68,20 @@ curl -fsSL --retry 5 --retry-all-errors -o "$work/$rk" \
 echo "$rk_sha  $work/$rk" | sha256sum -c - >/dev/null
 tar -xzf "$work/$rk" -C "$stage/libexec" rootlesskit
 
+vm=${SAXVM_ASSETS:-}
+if [ -n "$vm" ]; then
+	for f in vmlinux vmlinux.config virtiofsd cloud-hypervisor VERSIONS; do
+		[ -f "$vm/$f" ] || { echo "build-tarball.sh: $vm/$f missing (packaging/saxvm/build-assets.sh)" >&2; exit 1; }
+	done
+	grep -qx "arch $arch" "$vm/VERSIONS" || { echo "build-tarball.sh: $vm is not for $arch" >&2; exit 1; }
+	mkdir -p "$stage/vm/bin" "$stage/vm/libexec"
+	(cd "$root/engine" && go build -trimpath -ldflags "-s -w" -o "$stage/vm/bin/containerd-shim-saxvm-v1" ./cmd/containerd-shim-saxvm-v1)
+	(cd "$root/engine" && go build -trimpath -ldflags "-s -w" -o "$stage/vm/libexec/saxvm-agent" ./cmd/saxvm-agent)
+	install -m 0755 "$vm/cloud-hypervisor" "$vm/virtiofsd" "$stage/vm/libexec/"
+	install -m 0644 "$vm/vmlinux" "$stage/vm/libexec/"
+	install -m 0644 "$vm/VERSIONS" "$vm/vmlinux.config" "$stage/vm/"
+fi
+
 here=$root/packaging/linux
 cp "$here/sax-rootless.sh" "$stage/libexec/"
 chmod 0755 "$stage/libexec/sax-rootless.sh"
@@ -97,7 +114,16 @@ cp "$here/postinstall.sh" "$here/preremove.sh" "$here/postremove.sh" "$pkgdir/"
 # nfpm expands no variables in file paths: fill the template in
 sed -e "s#\${STAGE}#$stage#g" -e "s#\${PKGDIR}#$pkgdir#g" \
 	-e "s#\${ARCH}#$arch#g" -e "s#\${VERSION}#$(pkg_version "$version")#g" "$here/nfpm.yaml" >"$pkgdir/nfpm.yaml"
-for p in deb rpm; do
-	(cd "$root" && GOOS= GOARCH= go run "github.com/goreleaser/nfpm/v2/cmd/nfpm@v$nfpm_version" package \
-		-f "$pkgdir/nfpm.yaml" -p $p -t "$out/")
+cp "$here/vm-postinstall.sh" "$pkgdir/"
+configs=nfpm.yaml
+if [ -n "$vm" ]; then
+	sed -e "s#\${STAGE}#$stage#g" -e "s#\${PKGDIR}#$pkgdir#g" \
+		-e "s#\${ARCH}#$arch#g" -e "s#\${VERSION}#$(pkg_version "$version")#g" "$here/nfpm-vm.yaml" >"$pkgdir/nfpm-vm.yaml"
+	configs="$configs nfpm-vm.yaml"
+fi
+for c in $configs; do
+	for p in deb rpm; do
+		(cd "$root" && GOOS= GOARCH= go run "github.com/goreleaser/nfpm/v2/cmd/nfpm@v$nfpm_version" package \
+			-f "$pkgdir/$c" -p $p -t "$out/")
+	done
 done

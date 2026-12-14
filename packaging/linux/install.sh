@@ -71,6 +71,23 @@ load_apparmor() { # load_apparmor PROFILE_FILE
 	fi
 }
 
+# install_vm installs saxvm (docker run --isolation vm) if this tarball
+# carries it: containerd finds the shim on its PATH, and the shim its
+# parts in ../libexec/sax.
+install_vm() {
+	if [ ! -d "$here/vm" ]; then
+		# an earlier tarball's saxvm would stay behind, out of date
+		rm -f "$prefix/bin/containerd-shim-saxvm-v1" "$libexec/saxvm-agent" "$libexec/cloud-hypervisor" \
+			"$libexec/virtiofsd" "$libexec/vmlinux"
+		return 0
+	fi
+	install -m 0755 "$here/vm/bin/containerd-shim-saxvm-v1" "$prefix/bin/"
+	install -m 0755 "$here/vm/libexec/saxvm-agent" "$here/vm/libexec/cloud-hypervisor" \
+		"$here/vm/libexec/virtiofsd" "$libexec/"
+	install -m 0644 "$here/vm/libexec/vmlinux" "$libexec/"
+	[ -e /dev/kvm ] || echo "saxvm installed, but /dev/kvm is missing: it needs KVM (a kvm_intel or kvm_amd module)"
+}
+
 uninstall() {
 	systemctl disable --now sax-engine.service sax-buildkitd.service 2>/dev/null || true
 	rm -f "$units/sax-engine.service" "$units/sax-buildkitd.service" /etc/systemd/user/sax-rootless.service
@@ -80,7 +97,7 @@ uninstall() {
 		rm -f /etc/apparmor.d/sax-rootlesskit
 	fi
 	rm -rf "$libexec"
-	rm -f "$prefix/bin/sax-build"
+	rm -f "$prefix/bin/sax-build" "$prefix/bin/containerd-shim-saxvm-v1"
 	echo "removed the sax engine; $prefix/bin/sax is left in place"
 	if [ $purge = 1 ]; then
 		purge_state
@@ -98,6 +115,7 @@ install_all() {
 	install -m 0755 "$here/libexec/sax-engine" "$here/libexec/buildkitd" \
 		"$here/libexec/rootlesskit" "$here/libexec/sax-rootless.sh" "$libexec/"
 	install -m 0755 "$here"/libexec/cni/* "$libexec/cni/"
+	install_vm
 	for u in sax-engine.service sax-buildkitd.service; do
 		sed "s#@LIBEXEC@#$libexec#g" "$here/$u" >"$units/$u"
 		chmod 0644 "$units/$u"
