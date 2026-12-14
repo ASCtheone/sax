@@ -46,6 +46,8 @@ type container struct {
 	execs  map[string]*rproc
 	paused bool
 	ooms   int64
+	// opMu orders pause, resume and update of the VM
+	opMu sync.Mutex
 }
 
 // noteOOM keeps the highest OOM kill count a process exit carried.

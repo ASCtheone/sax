@@ -1,6 +1,9 @@
 package shim
 
 import (
+	"fmt"
+
+	"github.com/containerd/errdefs"
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 
 	"github.com/asc/sax/engine/saxvm/vmm"
@@ -43,18 +46,25 @@ func sizeVM(c vmm.Config, sp *specs.Spec) vmm.Config {
 	return c
 }
 
-// resizeTo is what a running VM sized as boot can become for res: CPUs up
-// to MaxCPUs, memory from its boot size (boot memory can't be unplugged)
-// up to MaxMemoryMiB, in whole hotplug units. Zero leaves one unchanged.
-func resizeTo(boot vmm.Config, res *specs.LinuxResources) (cpus, memoryMiB int) {
+// resizeTo is what a running VM sized as boot becomes for res: CPUs up to
+// MaxCPUs, memory from its boot size (boot memory can't be unplugged) up to
+// MaxMemoryMiB, in whole hotplug units. Zero leaves one unchanged. What
+// the VM can't do is an error, not a silent no-op.
+func resizeTo(boot vmm.Config, res *specs.LinuxResources) (cpus, memoryMiB int, err error) {
 	cpus, mem := limits(res)
-	if cpus > 0 {
-		cpus = min(cpus, max(boot.MaxCPUs, boot.CPUs))
+	if maxCPUs := max(boot.MaxCPUs, boot.CPUs); cpus > maxCPUs {
+		return 0, 0, fmt.Errorf("%w: %d CPUs: the VM can grow to %d (max_cpus in %s)", errdefs.ErrInvalidArgument, cpus, maxCPUs, vmm.ConfigPath)
 	}
-	if mem > 0 {
-		extra := (max(mem-boot.MemoryMiB, 0) + hotplugMiB - 1) / hotplugMiB * hotplugMiB
-		limit := max(boot.MaxMemoryMiB-boot.MemoryMiB, 0) / hotplugMiB * hotplugMiB
-		memoryMiB = boot.MemoryMiB + min(extra, limit)
+	if mem == 0 {
+		return cpus, 0, nil
 	}
-	return cpus, memoryMiB
+	if mem < boot.MemoryMiB {
+		return 0, 0, fmt.Errorf("%w: %d MiB: a VM's memory can't go below the %d MiB it booted with", errdefs.ErrInvalidArgument, mem, boot.MemoryMiB)
+	}
+	extra := (mem - boot.MemoryMiB + hotplugMiB - 1) / hotplugMiB * hotplugMiB
+	room := max(boot.MaxMemoryMiB-boot.MemoryMiB, 0) / hotplugMiB * hotplugMiB
+	if extra > room {
+		return 0, 0, fmt.Errorf("%w: %d MiB: the VM can grow to %d MiB (max_memory_mib in %s)", errdefs.ErrInvalidArgument, mem, boot.MemoryMiB+room, vmm.ConfigPath)
+	}
+	return cpus, boot.MemoryMiB + extra, nil
 }

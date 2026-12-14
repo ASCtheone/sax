@@ -5,6 +5,7 @@ package shim
 import (
 	"context"
 	"fmt"
+	"time"
 
 	specs "github.com/opencontainers/runtime-spec/specs-go"
 
@@ -35,9 +36,14 @@ func (g *vmGuest) readControl() {
 	}
 }
 
+// controlWriteTimeout bounds a write on the control connection: a guest
+// that stops reading must not hang the host (PowerOff on Delete).
+const controlWriteTimeout = 2 * time.Second
+
 func (g *vmGuest) sendControl(typ byte) error {
 	g.ctlMu.Lock()
 	defer g.ctlMu.Unlock()
+	_ = g.ctl.SetWriteDeadline(time.Now().Add(controlWriteTimeout))
 	return proto.WriteFrame(g.ctl, typ, nil)
 }
 
@@ -48,12 +54,27 @@ func (g *vmGuest) Resume(ctx context.Context) error { return g.api.Resume(ctx) }
 
 // Resize hotplugs CPUs and memory, then has the agent bring them online.
 func (g *vmGuest) Resize(ctx context.Context, res *specs.LinuxResources) error {
-	cpus, mem := resizeTo(g.cfg, res)
+	cpus, mem, err := resizeTo(g.cfg, res)
+	if err != nil {
+		return err
+	}
+	if cpus == g.cpus {
+		cpus = 0
+	}
+	if mem == g.memMiB {
+		mem = 0
+	}
 	if cpus == 0 && mem == 0 {
 		return nil
 	}
 	if err := g.api.Resize(ctx, cpus, mem); err != nil {
 		return fmt.Errorf("resize the VM: %w", err)
+	}
+	if cpus > 0 {
+		g.cpus = cpus
+	}
+	if mem > 0 {
+		g.memMiB = mem
 	}
 	if err := g.sendControl(proto.TypeOnline); err != nil {
 		return fmt.Errorf("resize the VM: %w", err)

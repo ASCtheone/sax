@@ -46,6 +46,8 @@ type Service struct {
 	c  *container
 	// creating is set while Create boots the VM, without holding mu
 	creating bool
+	// oomEvery overrides oomEventGap (tests)
+	oomEvery time.Duration
 }
 
 var empty = &emptypb.Empty{}
@@ -145,7 +147,19 @@ func (s *Service) watchVM(c *container) {
 	}
 }
 
-// watchOOM publishes the guest's OOM kills until the VM is gone.
+// oomEventGap spaces a container's TaskOOM events: the count comes from
+// the guest, which could otherwise flood containerd's event bus.
+const oomEventGap = time.Second
+
+func (s *Service) oomGap() time.Duration {
+	if s.oomEvery > 0 {
+		return s.oomEvery
+	}
+	return oomEventGap
+}
+
+// watchOOM publishes the guest's OOM kills until the VM is gone, at most
+// one event per oomEventGap.
 func (s *Service) watchOOM(c *container) {
 	for {
 		select {
@@ -153,6 +167,11 @@ func (s *Service) watchOOM(c *container) {
 			return
 		case <-c.guest.OOM():
 			s.send(&eventstypes.TaskOOM{ContainerID: c.id})
+		}
+		select {
+		case <-c.guest.Done():
+			return
+		case <-time.After(s.oomGap()):
 		}
 	}
 }
@@ -318,8 +337,8 @@ func (s *Service) Kill(ctx context.Context, r *taskAPI.KillRequest) (*emptypb.Em
 			return nil, errgrpc.ToGRPC(fmt.Errorf("%w: %v", errdefs.ErrNotFound, errProcessDone))
 		}
 		p.finish(128 + sigkill)
+		c.guest.Kill() // before the exit event, which may wait for the queue
 		s.exited(c, p)
-		c.guest.Kill()
 		return empty, nil
 	}
 	if err := p.signal(r.Signal, r.All); err != nil {
@@ -436,6 +455,8 @@ func (s *Service) Pause(ctx context.Context, r *taskAPI.PauseRequest) (*emptypb.
 	if err != nil {
 		return nil, err
 	}
+	c.opMu.Lock()
+	defer c.opMu.Unlock()
 	if c.isPaused() {
 		return empty, nil
 	}
@@ -453,6 +474,8 @@ func (s *Service) Resume(ctx context.Context, r *taskAPI.ResumeRequest) (*emptyp
 	if err != nil {
 		return nil, err
 	}
+	c.opMu.Lock()
+	defer c.opMu.Unlock()
 	if !c.isPaused() {
 		return empty, nil
 	}
@@ -489,6 +512,11 @@ func (s *Service) Update(ctx context.Context, r *taskAPI.UpdateTaskRequest) (*em
 	}
 	if r.Resources == nil {
 		return empty, nil
+	}
+	c.opMu.Lock()
+	defer c.opMu.Unlock()
+	if c.isPaused() {
+		return nil, errgrpc.ToGRPC(fmt.Errorf("container %s is paused: %w", c.id, errdefs.ErrFailedPrecondition))
 	}
 	v, err := typeurl.UnmarshalAny(r.Resources)
 	if err != nil {

@@ -97,6 +97,7 @@ func createVM(ctx context.Context, cfg vmm.Config, dir string, r *taskAPI.Create
 		setup.Net = append(setup.Net, n.Link)
 	}
 	g.cfg = sizeVM(cfg, sp)
+	g.cpus, g.memMiB = g.cfg.CPUs, g.cfg.MemoryMiB
 	vm, ctl, err := vmm.Start(ctx, g.cfg, spec)
 	if err != nil {
 		return nil, err
@@ -166,6 +167,8 @@ func sendSetup(ctl net.Conn, s proto.Setup) error {
 type vmGuest struct {
 	vm       *vmm.VM
 	cfg      vmm.Config // as booted
+	cpus     int        // now (Resize, under the container's opMu)
+	memMiB   int
 	api      *vmm.API
 	ctl      net.Conn
 	ctlMu    sync.Mutex // writes to ctl

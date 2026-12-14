@@ -433,11 +433,43 @@ func TestUpdate(t *testing.T) {
 	}
 }
 
-func TestOOMEvent(t *testing.T) {
+// A guest reporting OOM kills nonstop gets one TaskOOM per gap.
+func TestOOMEventRate(t *testing.T) {
+	h := newHarness(t)
+	h.s.oomEvery = 300 * time.Millisecond
+	h.startSleep(t)
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for {
+			select {
+			case <-stop:
+				return
+			case h.g.oom <- struct{}{}:
+			}
+		}
+	}()
+	h.expectTopics("/tasks/oom")
+	select {
+	case e := <-h.pub.got:
+		t.Fatalf("event within the gap: %s", e)
+	case <-time.After(150 * time.Millisecond):
+	}
+	h.expectTopics("/tasks/oom")
+}
+
+func TestUpdatePaused(t *testing.T) {
 	h := newHarness(t)
 	h.startSleep(t)
-	h.g.oom <- struct{}{}
-	h.expectTopics("/tasks/oom")
+	if _, err := h.s.Pause(h.ctx, &taskAPI.PauseRequest{ID: "c1"}); err != nil {
+		t.Fatal(err)
+	}
+	limit := int64(1 << 30)
+	a, _ := typeurl.MarshalAnyToProto(&specs.LinuxResources{Memory: &specs.LinuxMemory{Limit: &limit}})
+	_, err := h.s.Update(h.ctx, &taskAPI.UpdateTaskRequest{ID: "c1", Resources: a})
+	if !errdefs.IsFailedPrecondition(errgrpc.ToNative(err)) {
+		t.Fatalf("update of a paused VM: %v", err)
+	}
 }
 
 func TestWithOOM(t *testing.T) {
