@@ -207,3 +207,65 @@ jobs:
       - name: Engine log
         if: always()
         run: sudo cat /tmp/sax-engine.log || true
+  saxvm:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - name: CNI plugins
+        env:
+          CNI_VERSION: "1.10.0"
+        run: |
+          base=https://github.com/containernetworking/plugins/releases/download/v${CNI_VERSION}
+          f=cni-plugins-linux-amd64-v${CNI_VERSION}.tgz
+          curl -fsSLo /tmp/$f $base/$f
+          curl -fsSLo /tmp/$f.sha256 $base/$f.sha256
+          (cd /tmp && sha256sum -c $f.sha256)
+          sudo mkdir -p /opt/cni/bin
+          sudo tar -xzf /tmp/$f -C /opt/cni/bin ./bridge ./host-local ./loopback ./firewall
+      - name: Cloud Hypervisor, virtiofsd and a kernel (from Kata's release)
+        env:
+          KATA_VERSION: "4.4.0"
+          KATA_SHA256: ccbc0cbc591089d0c57012b78da64b23ef43e0bac0f869dc7bfebe8588c33986
+        run: |
+          f=kata-static-${KATA_VERSION}-amd64.tar.zst
+          curl -fsSLo /tmp/$f https://github.com/kata-containers/kata-containers/releases/download/${KATA_VERSION}/$f
+          echo "${KATA_SHA256}  /tmp/$f" | sha256sum -c
+          sudo tar --zstd -xf /tmp/$f -C / ./opt/kata/bin/cloud-hypervisor ./opt/kata/libexec/virtiofsd ./opt/kata/share/kata-containers/
+          rm /tmp/$f
+          /opt/kata/bin/cloud-hypervisor --version
+      - name: saxvm unit tests as root
+        run: sudo env "PATH=$PATH" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" go test -race -cover ./saxvm/...
+      - name: saxvm shim and agent
+        run: |
+          go build -o /tmp/containerd-shim-saxvm-v1 ./cmd/containerd-shim-saxvm-v1
+          CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /tmp/saxvm-agent ./cmd/saxvm-agent
+          sudo install -m 755 /tmp/containerd-shim-saxvm-v1 /usr/local/bin/
+          sudo install -D -m 755 /tmp/saxvm-agent /opt/sax/vm/saxvm-agent
+          sudo mkdir -p /etc/sax
+          echo '{"cloud_hypervisor":"/opt/kata/bin/cloud-hypervisor","virtiofsd":"/opt/kata/libexec/virtiofsd","kernel":"/opt/kata/share/kata-containers/vmlinux.container"}' | sudo tee /etc/sax/saxvm.json
+      - name: --isolation vm on saxvm against sax-engine
+        run: |
+          go build -o /tmp/sax-engine ./cmd/sax-engine
+          sudo /tmp/sax-engine --listen /tmp/sax/engine.sock --root /tmp/sax/root --namespace sax-vm > /tmp/sax-engine.log 2>&1 &
+          for i in $(seq 50); do sudo test -S /tmp/sax/engine.sock && break; sleep 0.2; done
+          sudo chmod 666 /tmp/sax/engine.sock
+          grep -q 'isolation vm: runtime saxvm' /tmp/sax-engine.log || { echo 'the engine did not find containerd-shim-saxvm-v1'; exit 1; }
+          DOCKER_HOST=unix:///tmp/sax/engine.sock compat/vm-boot.sh
+          DOCKER_HOST=unix:///tmp/sax/engine.sock VM_RUNTIME=saxvm compat/vm-suite.sh
+      - name: Engine and VM logs
+        if: always()
+        run: |
+          sudo cat /tmp/sax-engine.log || true
+          sudo sh -c 'for f in /run/saxvm/*/*.log; do echo "== $f"; tail -50 "$f"; done' || true

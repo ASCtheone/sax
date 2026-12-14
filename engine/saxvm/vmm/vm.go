@@ -137,6 +137,9 @@ func (vm *VM) reap(vfsdDone chan error) {
 // Pid is the VMM's host pid.
 func (vm *VM) Pid() int { return vm.clh.Process.Pid }
 
+// VirtiofsdPid is virtiofsd's host pid.
+func (vm *VM) VirtiofsdPid() int { return vm.vfsd.Process.Pid }
+
 // Done is closed once the VM and virtiofsd are gone.
 func (vm *VM) Done() <-chan struct{} { return vm.done }
 

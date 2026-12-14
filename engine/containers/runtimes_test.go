@@ -89,6 +89,9 @@ func TestRuntimesAdd(t *testing.T) {
 	if !r.IsVM("kata") || r.IsVM("runc") || r.IsVM("") || r.IsVM("nope") {
 		t.Fatal("IsVM")
 	}
+	if !vmShim("io.containerd.saxvm.v1") || vmShim("io.containerd.runc.v2") {
+		t.Fatal("saxvm is a VM shim, runc is not")
+	}
 	if r.VM() != "" {
 		t.Fatal("a VM runtime before SetVM")
 	}
