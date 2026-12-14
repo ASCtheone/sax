@@ -20,6 +20,9 @@ func TestNormalizeRef(t *testing.T) {
 		{"user/app", "docker.io/user/app:latest", false},
 		{"alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f",
 			"docker.io/library/alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f", false},
+		// a tag next to a digest is ignored, as dockerd does
+		{"alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f",
+			"docker.io/library/alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f", false},
 		{"Bad Ref", "", true},
 		{"", "", true},
 	}

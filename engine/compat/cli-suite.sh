@@ -27,6 +27,9 @@ docker rmi sax/ci:v1 alpine:3.22
 ! docker pull alpine:no-such-tag-sax || { echo "line $LINENO: expected to fail" >&2; exit 1; }
 docker pull alpine:3.22
 docker history alpine:3.22
+# name:tag@digest: the digest names the image (dockerd ignores the tag)
+digest=$(docker image inspect alpine:3.22 --format '{{index .RepoDigests 0}}')
+test "$(docker run --rm "alpine:3.22@${digest#*@}" echo pinned)" = pinned
 docker tag alpine:3.22 localhost:5000/sax/ci:v1
 docker push localhost:5000/sax/ci:v1 | tee /tmp/push.log
 grep -q 'v1: digest: sha256:' /tmp/push.log
