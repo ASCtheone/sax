@@ -162,7 +162,7 @@ func (p *rproc) pumpStdin(in io.Reader) {
 		}
 		if err != nil {
 			// (in its own goroutine: the guest may be writing output first)
-		go func() { _ = p.send(proto.TypeStdin, nil) }()
+			go func() { _ = p.send(proto.TypeStdin, nil) }()
 			return
 		}
 	}
