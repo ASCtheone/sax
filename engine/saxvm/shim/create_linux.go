@@ -73,6 +73,9 @@ func createVM(ctx context.Context, cfg vmm.Config, dir string, r *taskAPI.Create
 	if err := h.bind(p.Binds); err != nil {
 		return nil, err
 	}
+	if err := h.seal(); err != nil {
+		return nil, err
+	}
 	nics, err := hostnet.Setup(nsPath)
 	if err != nil {
 		return nil, fmt.Errorf("network: %w", err)
@@ -174,12 +177,13 @@ func sendSetup(ctl net.Conn, s proto.Setup) error {
 
 // vmGuest is a container's VM.
 type vmGuest struct {
-	vm   *vmm.VM
-	ctl  net.Conn
-	cg   *vmCgroup
-	host *hostSide
-	once sync.Once
-	err  error
+	vm       *vmm.VM
+	ctl      net.Conn
+	cg       *vmCgroup
+	host     *hostSide
+	stopOnce sync.Once
+	mu       sync.Mutex
+	released bool
 }
 
 func (g *vmGuest) Dial(ctx context.Context) (net.Conn, error) {
@@ -197,27 +201,37 @@ func (g *vmGuest) Stats(context.Context) (any, error) {
 	return g.cg.stat()
 }
 
-// Shutdown powers the VM off, kills it after a grace period, and releases
-// the host side.
+// Shutdown powers the VM off (killing it after a grace period) once, then
+// releases the host side; a release that fails is retried on the next call.
 func (g *vmGuest) Shutdown(context.Context) error {
-	g.once.Do(func() {
-		if g.vm != nil {
-			if g.ctl != nil {
-				_ = proto.WriteFrame(g.ctl, proto.TypePowerOff, nil)
-			}
-			select {
-			case <-g.vm.Done():
-			case <-time.After(powerOffGrace):
-			}
-			g.vm.Kill()
-		}
+	g.stopOnce.Do(g.stopVM)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.released {
+		return nil
+	}
+	if err := g.host.release(); err != nil {
+		return err
+	}
+	g.released = true
+	return nil
+}
+
+func (g *vmGuest) stopVM() {
+	if g.vm != nil {
 		if g.ctl != nil {
-			g.ctl.Close()
+			_ = proto.WriteFrame(g.ctl, proto.TypePowerOff, nil)
 		}
-		if g.cg != nil {
-			_ = g.cg.remove()
+		select {
+		case <-g.vm.Done():
+		case <-time.After(powerOffGrace):
 		}
-		g.err = g.host.release()
-	})
-	return g.err
+		g.vm.Kill()
+	}
+	if g.ctl != nil {
+		g.ctl.Close()
+	}
+	if g.cg != nil {
+		_ = g.cg.remove()
+	}
 }

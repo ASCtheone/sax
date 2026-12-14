@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -86,14 +87,14 @@ func (p *process) command(req proto.Request) (*exec.Cmd, error) {
 			_ = os.MkdirAll(d, 0o755)
 		}
 	}
-	cmd := &exec.Cmd{Path: exe, Args: req.Args, Env: env, Dir: cwd}
+	req.Env, req.Cwd = env, cwd
+	spec, err := json.Marshal(execSpec{Root: p.root, Path: exe, Req: req, LastCap: lastCap()})
+	if err != nil {
+		return nil, err
+	}
+	// the helper applies root, credentials and limits, then execs exe
+	cmd := &exec.Cmd{Path: execSelf, Args: []string{execName}, Env: []string{execEnv + "=" + string(spec)}}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if p.root != "" {
-		cmd.SysProcAttr.Chroot = p.root
-	}
-	if req.UID != 0 || req.GID != 0 || len(req.Groups) > 0 {
-		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: req.UID, Gid: req.GID, Groups: req.Groups}
-	}
 	return cmd, nil
 }
 
@@ -209,7 +210,7 @@ func (p *process) runTTY(cmd *exec.Cmd, size proto.Size) error {
 		return fmt.Errorf("start %s: %w", cmd.Args[0], err)
 	}
 	p.started(cmd)
-	go p.pumpInput(cmd, pty, func(s proto.Size) {
+	go p.pumpInput(cmd, ttyInput{pty}, func(s proto.Size) {
 		_ = pty.Resize(console.WinSize{Height: s.Rows, Width: s.Cols})
 	})
 	done := make(chan struct{})
@@ -225,6 +226,16 @@ func (p *process) runTTY(cmd *exec.Cmd, size proto.Size) error {
 	<-done
 	p.send(proto.TypeExit, codeBytes(int32(status)))
 	return nil
+}
+
+// ttyInput is a terminal's input: the end of stdin is an end-of-file
+// character, as a terminal sends it, since closing the master would hang up
+// the process and lose its output.
+type ttyInput struct{ io.Writer }
+
+func (t ttyInput) Close() error {
+	_, err := t.Write([]byte{0x04})
+	return err
 }
 
 // pumpInput relays the host's frames: stdin, resize, signals.

@@ -25,6 +25,9 @@ func logf(format string, args ...any) {
 
 // Main runs the agent; it never returns.
 func Main() {
+	if IsExec() {
+		ExecMain()
+	}
 	if err := boot(); err != nil {
 		logf("%v", err)
 		powerOff()

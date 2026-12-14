@@ -35,8 +35,8 @@ func TestBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantBinds := []Bind{
-		{Source: "/var/lib/sax/c/1/resolv.conf", Rel: "m/0", ReadOnly: true},
-		{Source: "/home/u/data", Rel: "m/1"},
+		{Source: "/var/lib/sax/c/1/resolv.conf", Rel: "m/0", ReadOnly: true, Recursive: true},
+		{Source: "/home/u/data", Rel: "m/1", Recursive: true},
 	}
 	if !reflect.DeepEqual(p.Binds, wantBinds) {
 		t.Fatalf("binds %+v", p.Binds)
@@ -110,5 +110,25 @@ func TestIsBind(t *testing.T) {
 		if got := isBind(c.m); got != c.want {
 			t.Errorf("%s: %v", name, got)
 		}
+	}
+}
+
+func TestRequestLimits(t *testing.T) {
+	mask := uint32(0o027)
+	proc := &specs.Process{
+		Args: []string{"sh"}, NoNewPrivileges: true,
+		User:         specs.User{UID: 1, Umask: &mask},
+		Capabilities: &specs.LinuxCapabilities{Bounding: []string{"CAP_CHOWN"}, Effective: []string{"CAP_CHOWN"}},
+		Rlimits:      []specs.POSIXRlimit{{Type: "RLIMIT_NOFILE", Hard: 10, Soft: 5}},
+	}
+	r := Request("e1", proc)
+	if !r.NoNewPrivs || r.Umask == nil || *r.Umask != mask || r.Caps == nil || r.Caps.Bounding[0] != "CAP_CHOWN" {
+		t.Fatalf("%+v", r)
+	}
+	if len(r.Rlimits) != 1 || r.Rlimits[0] != (proto.Rlimit{Type: "RLIMIT_NOFILE", Hard: 10, Soft: 5}) {
+		t.Fatalf("%+v", r.Rlimits)
+	}
+	if Request("e2", &specs.Process{Args: []string{"sh"}}).Caps != nil {
+		t.Fatal("caps without a spec set")
 	}
 }

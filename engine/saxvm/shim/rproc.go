@@ -51,6 +51,9 @@ func (p *rproc) start(ctx context.Context, dial func(context.Context) (net.Conn,
 	if p.started {
 		return errors.New("already started")
 	}
+	if _, _, done := p.exit(); done {
+		return errors.New("the process was killed before it started")
+	}
 	out, errw, in, err := p.openFifos(ctx)
 	if err != nil {
 		p.closeAll()
@@ -69,6 +72,10 @@ func (p *rproc) start(ctx context.Context, dial func(context.Context) (net.Conn,
 	p.conn, p.started = conn, true
 	if in != nil {
 		go p.pumpStdin(in)
+	} else if !p.terminal {
+		// no stdin: the process reads end-of-file, as from /dev/null
+		// (in its own goroutine: the guest may be writing output first)
+		go func() { _ = p.send(proto.TypeStdin, nil) }()
 	}
 	go p.relay(out, errw, onExit)
 	return nil
@@ -154,7 +161,8 @@ func (p *rproc) pumpStdin(in io.Reader) {
 			}
 		}
 		if err != nil {
-			_ = p.send(proto.TypeStdin, nil)
+			// (in its own goroutine: the guest may be writing output first)
+		go func() { _ = p.send(proto.TypeStdin, nil) }()
 			return
 		}
 	}

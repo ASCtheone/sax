@@ -19,9 +19,10 @@ const InitID = "init"
 // Bind is a host path the shim binds into the shared directory at Rel, for
 // the guest to mount at its destination.
 type Bind struct {
-	Source   string
-	Rel      string
-	ReadOnly bool
+	Source    string
+	Rel       string
+	ReadOnly  bool
+	Recursive bool // rbind: the source's submounts too
 }
 
 // Plan is a container's VM layout.
@@ -55,7 +56,10 @@ func Build(spec *specs.Spec) (Plan, error) {
 		if !filepath.IsAbs(m.Source) {
 			return Plan{}, fmt.Errorf("bind source %q is not absolute", m.Source)
 		}
-		b := Bind{Source: m.Source, Rel: fmt.Sprintf("m/%d", len(p.Binds)), ReadOnly: slices.Contains(m.Options, "ro")}
+		b := Bind{
+			Source: m.Source, Rel: fmt.Sprintf("m/%d", len(p.Binds)),
+			ReadOnly: slices.Contains(m.Options, "ro"), Recursive: slices.Contains(m.Options, "rbind"),
+		}
 		p.Binds = append(p.Binds, b)
 		var opts []string
 		for _, o := range m.Options {
@@ -81,6 +85,14 @@ func request(id string, proc *specs.Process) proto.Request {
 	if r.Cwd == "" {
 		r.Cwd = "/"
 	}
+	if c := proc.Capabilities; c != nil {
+		r.Caps = &proto.Caps{Bounding: c.Bounding, Effective: c.Effective, Permitted: c.Permitted, Inheritable: c.Inheritable, Ambient: c.Ambient}
+	}
+	r.NoNewPrivs = proc.NoNewPrivileges
+	for _, l := range proc.Rlimits {
+		r.Rlimits = append(r.Rlimits, proto.Rlimit{Type: l.Type, Hard: l.Hard, Soft: l.Soft})
+	}
+	r.Umask = proc.User.Umask
 	if proc.Terminal && proc.ConsoleSize != nil {
 		r.Size = proto.Size{Rows: uint16(proc.ConsoleSize.Height), Cols: uint16(proc.ConsoleSize.Width)}
 	}

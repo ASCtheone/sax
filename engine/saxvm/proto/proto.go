@@ -91,6 +91,28 @@ type Request struct {
 	Groups []uint32 `json:"groups,omitempty"`
 	TTY    bool     `json:"tty,omitempty"`
 	Size   Size     `json:"size"`
+
+	// the process's limits, from the OCI spec
+	Caps       *Caps    `json:"caps,omitempty"` // nil: every capability
+	NoNewPrivs bool     `json:"noNewPrivs,omitempty"`
+	Rlimits    []Rlimit `json:"rlimits,omitempty"`
+	Umask      *uint32  `json:"umask,omitempty"`
+}
+
+// Caps are capability sets, by name (CAP_CHOWN...).
+type Caps struct {
+	Bounding    []string `json:"bounding,omitempty"`
+	Effective   []string `json:"effective,omitempty"`
+	Permitted   []string `json:"permitted,omitempty"`
+	Inheritable []string `json:"inheritable,omitempty"`
+	Ambient     []string `json:"ambient,omitempty"`
+}
+
+// Rlimit is a resource limit by name (RLIMIT_NOFILE...).
+type Rlimit struct {
+	Type string `json:"type"`
+	Hard uint64 `json:"hard"`
+	Soft uint64 `json:"soft"`
 }
 
 // Size is a terminal size.

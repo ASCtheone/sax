@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -91,8 +92,11 @@ func Start(ctx context.Context, c Config, s Spec) (*VM, net.Conn, error) {
 	defer hello.Close()
 
 	vm.vfsd = exec.Command(c.Virtiofsd, VirtiofsdArgs(fsSock, s.ShareDir)...)
-	vm.vfsd.Stderr = logFile(s.Dir, "virtiofsd.log")
-	if err := vm.vfsd.Start(); err != nil {
+	vfsdLog := logFile(s.Dir, "virtiofsd.log")
+	vm.vfsd.Stderr = vfsdLog
+	err = vm.vfsd.Start()
+	closeLog(vfsdLog) // the child has its own descriptor
+	if err != nil {
 		return nil, nil, fmt.Errorf("start virtiofsd: %w", err)
 	}
 	vfsdDone := make(chan error, 1)
@@ -103,15 +107,19 @@ func Start(ctx context.Context, c Config, s Spec) (*VM, net.Conn, error) {
 	}
 
 	vm.clh = exec.Command(c.CloudHypervisor, CLHArgs(c, s, fsSock, vm.vsock)...)
-	vm.clh.Stderr = logFile(s.Dir, "cloud-hypervisor.log")
+	clhLog := logFile(s.Dir, "cloud-hypervisor.log")
+	vm.clh.Stderr = clhLog
 	for _, n := range s.NICs {
 		vm.clh.ExtraFiles = append(vm.clh.ExtraFiles, n.Tap)
 	}
-	if err := vm.clh.Start(); err != nil {
+	err = vm.clh.Start()
+	closeLog(clhLog)
+	if err != nil {
 		_ = vm.vfsd.Process.Kill()
 		return nil, nil, fmt.Errorf("start cloud-hypervisor: %w", err)
 	}
 	go vm.reap(vfsdDone)
+	go capLogs(s.Dir, vm.done)
 
 	ctl, err := accept(ctx, hello, vm.done)
 	if err != nil {
@@ -198,14 +206,53 @@ func logFile(dir, name string) *os.File {
 	return f
 }
 
+func closeLog(f *os.File) {
+	if f != nil {
+		f.Close()
+	}
+}
+
+// The logs live on /run, which is memory: the guest writes the console as
+// it likes, so each log is emptied once it passes logCap. A writer without
+// O_APPEND keeps its offset and leaves a hole, which takes no memory.
+var (
+	logCap      int64 = 1 << 20
+	logInterval       = 2 * time.Second
+	logNames          = []string{"console.log", "virtiofsd.log", "cloud-hypervisor.log"}
+)
+
+func capLogs(dir string, done <-chan struct{}) {
+	t := time.NewTicker(logInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-done:
+			return
+		case <-t.C:
+			for _, n := range logNames {
+				p := filepath.Join(dir, n)
+				if fi, err := os.Stat(p); err == nil && fi.Size() > logCap {
+					_ = os.Truncate(p, 0)
+				}
+			}
+		}
+	}
+}
+
 // consoleTail is the end of the guest console, for an error message.
 func consoleTail(dir string) string {
-	b, err := os.ReadFile(filepath.Join(dir, "console.log"))
-	if err != nil || len(b) == 0 {
+	const tail = 2048
+	f, err := os.Open(filepath.Join(dir, "console.log"))
+	if err != nil {
 		return ""
 	}
-	if len(b) > 2048 {
-		b = b[len(b)-2048:]
+	defer f.Close()
+	if fi, err := f.Stat(); err == nil && fi.Size() > tail {
+		_, _ = f.Seek(-tail, io.SeekEnd)
+	}
+	b, _ := io.ReadAll(io.LimitReader(f, tail))
+	if len(b) == 0 {
+		return ""
 	}
 	return " (guest console: " + strings.TrimSpace(string(b)) + ")"
 }

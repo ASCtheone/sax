@@ -281,9 +281,37 @@ func TestCreateErrors(t *testing.T) {
 	}
 }
 
-func TestMisc(t *testing.T) {
+// Without stdin the process reads end-of-file at once, as from /dev/null.
+func TestNoStdinEOF(t *testing.T) {
 	h := newHarness(t)
 	h.create(&taskAPI.CreateTaskRequest{ID: "c1", Bundle: bundle(t, "cat")})
+	if _, err := h.s.Start(h.ctx, &taskAPI.StartRequest{ID: "c1"}); err != nil {
+		t.Fatal(err)
+	}
+	if h.wait("") != 0 {
+		t.Fatal("cat did not end")
+	}
+}
+
+// A task killed before it started doesn't start.
+func TestStartAfterKill(t *testing.T) {
+	h := newHarness(t)
+	h.create(&taskAPI.CreateTaskRequest{ID: "c1", Bundle: bundle(t, "sleep")})
+	if _, err := h.s.Kill(h.ctx, &taskAPI.KillRequest{ID: "c1", Signal: 9}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.s.Start(h.ctx, &taskAPI.StartRequest{ID: "c1"}); err == nil {
+		t.Fatal("killed task started")
+	}
+}
+
+func TestMisc(t *testing.T) {
+	h := newHarness(t)
+	in := filepath.Join(t.TempDir(), "in")
+	if err := syscall.Mkfifo(in, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.create(&taskAPI.CreateTaskRequest{ID: "c1", Bundle: bundle(t, "cat"), Stdin: in})
 	if _, err := h.s.ResizePty(h.ctx, &taskAPI.ResizePtyRequest{ID: "c1", Width: 80, Height: 24}); err == nil {
 		t.Fatal("resize before start accepted")
 	}

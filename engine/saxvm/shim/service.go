@@ -43,6 +43,8 @@ type Service struct {
 
 	mu sync.Mutex
 	c  *container
+	// creating is set while Create boots the VM, without holding mu
+	creating bool
 }
 
 var empty = &emptypb.Empty{}
@@ -89,10 +91,17 @@ func readSpec(bundle string) (*specs.Spec, error) {
 // on Start.
 func (s *Service) Create(ctx context.Context, r *taskAPI.CreateTaskRequest) (*taskAPI.CreateTaskResponse, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.c != nil {
-		return nil, errgrpc.ToGRPC(errExists("container " + s.c.id))
+	if s.c != nil || s.creating {
+		s.mu.Unlock()
+		return nil, errgrpc.ToGRPC(errExists("container " + r.ID))
 	}
+	s.creating = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.creating = false
+		s.mu.Unlock()
+	}()
 	if r.Checkpoint != "" || r.ParentCheckpoint != "" {
 		return nil, errgrpc.ToGRPC(fmt.Errorf("checkpoints: %w", errdefs.ErrNotImplemented))
 	}
@@ -108,11 +117,14 @@ func (s *Service) Create(ctx context.Context, r *taskAPI.CreateTaskRequest) (*ta
 	if err != nil {
 		return nil, errgrpc.ToGRPC(err)
 	}
-	s.c = &container{
+	c := &container{
 		id: r.ID, bundle: r.Bundle, guest: g, execs: map[string]*rproc{},
 		init: newProc("", p.Init, r.Stdin, r.Stdout, r.Stderr, r.Terminal),
 	}
-	go s.watchVM(s.c)
+	s.mu.Lock()
+	s.c = c
+	s.mu.Unlock()
+	go s.watchVM(c)
 	s.send(&eventstypes.TaskCreate{
 		ContainerID: r.ID, Bundle: r.Bundle, Rootfs: r.Rootfs, Pid: uint32(g.Pid()),
 		IO: &eventstypes.TaskIO{Stdin: r.Stdin, Stdout: r.Stdout, Stderr: r.Stderr, Terminal: r.Terminal},
@@ -388,7 +400,7 @@ func (s *Service) Connect(ctx context.Context, r *taskAPI.ConnectRequest) (*task
 func (s *Service) Shutdown(ctx context.Context, r *taskAPI.ShutdownRequest) (*emptypb.Empty, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.c != nil {
+	if s.c != nil || s.creating {
 		return empty, nil
 	}
 	s.shutdown()

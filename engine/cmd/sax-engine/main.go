@@ -61,11 +61,11 @@ func (r *runtimeFlags) Set(v string) error { *r = append(*r, v); return nil }
 // VM. Found on PATH, it is the kata runtime and --isolation vm's.
 const kataShim = "containerd-shim-kata-v2"
 
-// runtimes builds the engine's runtime table from the flags.
 // saxvmShim is sax's own VM runtime (engine/saxvm): each container in its
 // own Cloud Hypervisor VM, booting in well under a second.
 const saxvmShim = "containerd-shim-saxvm-v1"
 
+// runtimes builds the engine's runtime table from the flags.
 func runtimes(o options, lookPath func(string) (string, error)) (containers.Runtimes, error) {
 	rt := containers.DefaultRuntimes()
 	if _, err := lookPath(saxvmShim); err == nil {

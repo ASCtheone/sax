@@ -142,13 +142,11 @@ func (Manager) Stop(ctx context.Context, id string) (shim.StopStatus, error) {
 	for _, name := range []string{"vmm.pid", "virtiofsd.pid"} {
 		killPidFile(ctx, filepath.Join(dir, name))
 	}
-	share := filepath.Join(dir, "share")
-	if entries, err := os.ReadDir(filepath.Join(share, "m")); err == nil {
-		for _, e := range entries {
-			_ = unmount(filepath.Join(share, "m", e.Name()))
-		}
+	// only mounts mountinfo lists under the share: nothing the guest
+	// wrote there is followed
+	if err := unmountTree(filepath.Join(dir, "share")); err != nil {
+		log.G(ctx).WithError(err).Warn("saxvm: could not unmount the shared directory")
 	}
-	_ = unmount(filepath.Join(share, "rootfs"))
 	if err := removeState(dir); err != nil {
 		log.G(ctx).WithError(err).Warn("saxvm: could not remove the state directory")
 	}
