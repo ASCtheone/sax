@@ -17,6 +17,8 @@ type guest interface {
 	// Shutdown powers the VM off (killing it if it doesn't go) and frees
 	// what the container held on the host.
 	Shutdown(ctx context.Context) error
+	// Kill ends the VM at once, from the host.
+	Kill()
 	// Done is closed once the VM is gone.
 	Done() <-chan struct{}
 	// Stats is the VM's resource use, as a cgroup metrics message.

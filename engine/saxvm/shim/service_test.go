@@ -205,6 +205,33 @@ func TestVMDies(t *testing.T) {
 	}
 }
 
+// SIGKILL to the container ends its VM from the host.
+func TestKillVM(t *testing.T) {
+	h := newHarness(t)
+	h.create(&taskAPI.CreateTaskRequest{ID: "c1", Bundle: bundle(t, "sleep")})
+	if _, err := h.s.Start(h.ctx, &taskAPI.StartRequest{ID: "c1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.s.Kill(h.ctx, &taskAPI.KillRequest{ID: "c1", Signal: 9}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.wait(""); got != 137 {
+		t.Fatalf("exit %d", got)
+	}
+	if h.g.killed != 1 || len(h.g.signals) != 0 {
+		t.Fatalf("killed %d, signals %v", h.g.killed, h.g.signals)
+	}
+	h.expectTopics("/tasks/create", "/tasks/start", "/tasks/exit")
+	select {
+	case e := <-h.pub.got:
+		t.Fatalf("extra event %s", e)
+	case <-time.After(100 * time.Millisecond):
+	}
+	if _, err := h.s.Kill(h.ctx, &taskAPI.KillRequest{ID: "c1", Signal: 9}); err == nil {
+		t.Fatal("second SIGKILL accepted")
+	}
+}
+
 func TestKillCreated(t *testing.T) {
 	h := newHarness(t)
 	h.create(&taskAPI.CreateTaskRequest{ID: "c1", Bundle: bundle(t, "sleep")})

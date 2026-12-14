@@ -30,6 +30,7 @@ type fakeGuest struct {
 	mu       sync.Mutex
 	done     chan struct{}
 	shutdown int
+	killed   int
 	dialErr  error
 	signals  []int32
 }
@@ -37,6 +38,7 @@ type fakeGuest struct {
 func newFakeGuest() *fakeGuest { return &fakeGuest{done: make(chan struct{})} }
 
 func (g *fakeGuest) Pid() int                           { return 4242 }
+func (g *fakeGuest) Kill()                              { g.mu.Lock(); g.killed++; g.mu.Unlock(); g.die() }
 func (g *fakeGuest) Done() <-chan struct{}              { return g.done }
 func (g *fakeGuest) Stats(context.Context) (any, error) { return &cgstats.Metrics{}, nil }
 func (g *fakeGuest) Shutdown(context.Context) error {

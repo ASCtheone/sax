@@ -187,6 +187,7 @@ func (g *vmGuest) Dial(ctx context.Context) (net.Conn, error) {
 }
 
 func (g *vmGuest) Pid() int              { return g.vm.Pid() }
+func (g *vmGuest) Kill()                 { g.vm.Kill() }
 func (g *vmGuest) Done() <-chan struct{} { return g.vm.Done() }
 
 func (g *vmGuest) Stats(context.Context) (any, error) {

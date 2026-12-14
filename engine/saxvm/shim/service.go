@@ -279,11 +279,24 @@ func (s *Service) Kill(ctx context.Context, r *taskAPI.KillRequest) (*emptypb.Em
 		}
 		return empty, nil
 	}
+	if p == c.init && r.Signal == sigkill {
+		// everything in the container dies: end the VM from the host, so
+		// it can't depend on the guest
+		if _, _, done := p.exit(); done {
+			return nil, errgrpc.ToGRPC(fmt.Errorf("%w: %v", errdefs.ErrNotFound, errProcessDone))
+		}
+		p.finish(128 + sigkill)
+		s.exited(c, p)
+		c.guest.Kill()
+		return empty, nil
+	}
 	if err := p.signal(r.Signal, r.All); err != nil {
 		return nil, errgrpc.ToGRPC(fmt.Errorf("%w: %v", errdefs.ErrNotFound, err))
 	}
 	return empty, nil
 }
+
+const sigkill = 9
 
 // Wait blocks until a process exits.
 func (s *Service) Wait(ctx context.Context, r *taskAPI.WaitRequest) (*taskAPI.WaitResponse, error) {
