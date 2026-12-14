@@ -40,6 +40,7 @@ func RegisterAllTools(s *Server, launchDaemon LaunchFunc, waitForSession func(na
 	registerCucDown(s)
 	registerCucStatus(s)
 	registerNet(s)
+	registerCM(s)
 }
 
 func registerListSessions(s *Server) {

@@ -562,6 +562,18 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - **Boot:** start to exit through the engine is about 480–530 ms on the laptopserver, against 374 ms for runc on the same machine and 1868 ms for Kata. The VM adds about 160 ms, in line with the spike. The rest is the engine and containerd path that runc pays too.
 - **Not yet:** pause and resume, live resource updates (`docker update` on a running VM), OOM events, checkpoints. A container's processes run as their user but keep every capability inside the VM. The VM is the boundary; seccomp and capability limits inside it come later.
 
+**7.3 (2026-12-14): MCP tools for `sax cm` and `sax cmm`.**
+- **36 tools in `sax mcp`**, next to the session tools. Each answers JSON (ids, names, states, ports, exit codes) and takes an optional `machine` (default `default`; on Linux the host engine).
+  - Machine: `sax_cm_machine_status | list | start | stop`.
+  - Images: `sax_cm_image_list | pull | rm`. Networks and volumes: `sax_cm_network_*`, `sax_cm_volume_*` (`list | create | rm`).
+  - Containers: `sax_cm_run | create | start | stop | restart | rm | ps | inspect | logs | exec`.
+  - Sandboxes: `sax_cm_sandbox_run | list | rm`.
+  - Compose: `sax_cmm_up | down | ps | logs | restart | stop | start | pull | exec | config`. A project is picked by `file`, `project_name`, `project_directory`, `profile` and `env_file`, as sax cmm's flags do.
+- **They reuse the CLI's code paths, not the binary:** the Docker API client `sax cmm` connects with, `cmm.Runner` for compose, `sandbox.Run/List/Remove`, and `machine.Manager`. The sandbox workspace checks moved to `internal/sandbox` so the CLI and MCP share them.
+- **Bounded, never streams:** logs are the last N lines (default 100, max 5000), and each output stream keeps its last 64 KiB, with `truncated` set when bytes are dropped. `run` and `sandbox_run` with `detach: false`, and `exec`, wait at most `timeout` seconds (default 120, max 600) and return the exit code with stdout/stderr.
+- **Destructive tools** (`rm`, `image_rm`, `network_rm`, `volume_rm`, `sandbox_rm`, `cmm_down`) need an explicit name or project, as the kill tools do. A running container needs `force`, and `down` removes volumes only with `volumes`.
+- **Limits:** `sax_cmm_up` is always detached (no `--view`/`--net`), and `sax_cmm_down` doesn't close a `sax cmm view` session. No TTY or stdin for exec and attached runs. Calls are synchronous: a long pull or `up` holds the server until it ends or times out (10 minutes).
+
 **7.2 plan (2026-12-12): agent sandboxes, in three PRs.**
 - **Where the proxy runs: in the engine, per network.** Like the embedded DNS, the engine serves a proxy on the gateway of each network created with `-o sax.egress.allow=...`. That's the host side of the container on every platform (the Mac's VM, a Linux host, rootlesskit's namespace) with no sidecar image to ship, and any Docker client (compose, `docker run`) gets the same sandbox. Only `--internal` networks may carry it, so the proxy is the only way out.
 - **Part 1 (this PR): egress policy and `sax cm sandbox`.**
