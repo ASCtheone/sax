@@ -480,13 +480,17 @@ sax --version
 
 ## Modules
 
-sax is built from modules: **term** (sessions, `sax mcp`, nx, cuc, `sax net`, `sax cmm`), **cm** (`sax cm`: machines, builds, sandboxes) and **vm** (the saxvm runtime). Today every install carries all of them. To list them with their versions and the latest release:
+sax is built from modules: **term** (sessions, `sax mcp`, nx, cuc, `sax net`, `sax cmm`), **cm** (`sax cm`: machines, builds, sandboxes) and **vm** (the saxvm runtime). Today every install carries all of them.
 
 ```bash
-sxp            # same as: sax plugin
+sxp            # each module: installed version, latest release (same as: sax plugin)
+sxp -i cm      # install a module into ~/.sax/modules, or update it
+sxp -i         # update sax and every installed module
 ```
 
-Short names: `sxcm` is `sax cm`, `sxvm` is `sax vm`, `sxp` is `sax plugin`. Installing modules one at a time (`sxp -i cm`) comes next; see [docs/plan/sax-modules.md](docs/plan/sax-modules.md).
+Modules move in lockstep with sax: `sxp -i` updates sax itself first when a newer release is out (or says which `brew`/pkg command does), then installs the modules at its version. Every download is checked against the release's signed `modules.json`. A command whose module is missing asks to install it.
+
+Short names: `sxcm` is `sax cm`, `sxvm` is `sax vm`, `sxp` is `sax plugin`. See [docs/plan/sax-modules.md](docs/plan/sax-modules.md).
 
 ## Architecture
 

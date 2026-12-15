@@ -104,11 +104,11 @@ func TestFindOrder(t *testing.T) {
 	packaged := writeBin(t, filepath.Join(prefix, "libexec", "sax"), bin)
 	assertFind(t, "package libexec", exe, home, "", packaged)
 
-	user := writeBin(t, Dir(home, "v1.0.0"), bin)
+	user := writeBin(t, filepath.Join(Dir(home, "v1.0.0"), "bin"), bin)
 	assertFind(t, "user modules dir", exe, home, "", user)
 
 	// another version's user dir is ignored
-	writeBin(t, Dir(home, "v0.9.0"), BinaryName("vm"))
+	writeBin(t, filepath.Join(Dir(home, "v0.9.0"), "bin"), BinaryName("vm"))
 	if p, ok := Find("vm", "v1.0.0", exe, envOf(map[string]string{"HOME": home})); ok {
 		t.Errorf("found another version's module %s", p)
 	}
@@ -259,27 +259,6 @@ func TestPluginListProbeError(t *testing.T) {
 	_, out, _ := runPlugin(t, env)
 	if !strings.Contains(out, "vm") || !strings.Contains(out, "?") {
 		t.Errorf("a failing probe isn't shown:\n%s", out)
-	}
-}
-
-func TestPluginInstall(t *testing.T) {
-	env := pluginEnv(t, nil, "", nil)
-	tests := []struct {
-		args []string
-		code int
-		msg  string
-	}{
-		{[]string{"-i"}, 2, "name a module"},
-		{[]string{"--install", "docker"}, 2, `no module "docker"`},
-		{[]string{"-i", "cm", "nope"}, 2, `no module "nope"`},
-		{[]string{"install", "cm"}, 1, "isn't available yet"},
-		{[]string{"-i", "term", "vm"}, 1, "isn't available yet"},
-	}
-	for _, tt := range tests {
-		code, _, errOut := runPlugin(t, env, tt.args...)
-		if code != tt.code || !strings.Contains(errOut, tt.msg) {
-			t.Errorf("%q: exit %d, %q; want %d, %q", tt.args, code, errOut, tt.code, tt.msg)
-		}
 	}
 }
 

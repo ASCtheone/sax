@@ -6,7 +6,7 @@ name: Machine
 # end-to-end tests run locally.
 on:
   pull_request:
-    paths: ["machine/**", "packaging/macos/**", "packaging/homebrew/**", ".github/workflows/machine.yml", ".github/workflows/release.yml"]
+    paths: ["machine/**", "packaging/macos/**", "packaging/homebrew/**", ".github/workflows/machine.yml", ".github/workflows/release.yml", "core.go", "internal/modules/**"]
   push:
     branches: [main]
     paths: ["machine/**", "packaging/macos/**"]
@@ -53,6 +53,9 @@ jobs:
           for arch in arm64 amd64; do
             GOARCH=$arch CGO_ENABLED=0 go build -ldflags='-s -w -X main.version=v0.0.0' -o dist/sax-darwin-$arch .
             GOARCH=$arch CGO_ENABLED=0 go build -ldflags='-s -w' -o dist/ss-darwin-$arch ./cmd/ss
+            for m in term cm vm; do
+              GOARCH=$arch CGO_ENABLED=0 go build -tags sax_$m -ldflags='-s -w -X main.version=v0.0.0' -o dist/sax-$m-darwin-$arch .
+            done
             SAX_PKG_UNSIGNED=1 packaging/macos/package.sh $arch dist v0.0.0
           done
           ls -la dist
@@ -63,6 +66,16 @@ jobs:
             grep -qx "$f" /tmp/arm64.txt || { echo "missing $f"; exit 1; }
           done
           ! tar -tzf dist/sax-darwin-amd64.tar.gz | grep -q libexec || exit 1
+          # module archives: cm carries the machine on arm64 only
+          tar -tzf dist/sax-cm-darwin-arm64.tar.gz | grep -qx ./libexec/sax/sax-machine
+          tar -tzf dist/sax-cm-darwin-arm64.tar.gz | grep -qx ./share/sax/machine/initrd.gz
+          ! tar -tzf dist/sax-cm-darwin-amd64.tar.gz | grep -q libexec || exit 1
+          for m in term cm vm; do for a in arm64 amd64; do
+            tar -tzf dist/sax-$m-darwin-$a.tar.gz | grep -qx ./bin/sax-$m
+            test ! -e dist/sax-$m-darwin-$a
+          done; done
+          mkdir xm && tar -xzf dist/sax-cm-darwin-arm64.tar.gz -C xm && xm/bin/sax-cm --module-version | grep -qx v0.0.0
+          codesign --verify --strict xm/bin/sax-cm
           mkdir x && tar -xzf dist/sax-darwin-arm64.tar.gz -C x
           codesign -d --entitlements - x/libexec/sax/sax-machine 2>&1 | grep -q com.apple.security.virtualization
           x/bin/sax --version | grep -q v0.0.0

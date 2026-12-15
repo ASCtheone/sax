@@ -34,6 +34,14 @@ func Known(name string) bool {
 	return false
 }
 
+// CoreEnv names the core binary that runs a module, for the module to
+// record or relaunch instead of its own versioned path.
+const CoreEnv = "SAX_CORE"
+
+// UpdatedEnv carries, into the core an update re-executes, the version it
+// replaced: one update per run, never a loop.
+const UpdatedEnv = "SAX_UPDATED_FROM"
+
 // PluginCommand is the core's own command; sxp is its short name.
 const PluginCommand = "plugin"
 
@@ -78,25 +86,41 @@ func BinaryName(name string) string {
 	return "sax-" + name
 }
 
-// Dir is where sxp installs the modules of one core version:
+// modulesRoot is ~/.sax/modules, which holds one directory per version.
+func modulesRoot(home string) string {
+	return filepath.Join(home, ".sax", "modules")
+}
+
+// Home is the user's home directory: $HOME, else the OS's idea of it; ""
+// if there is none.
+func Home(getenv func(string) string) string {
+	if home := getenv("HOME"); home != "" {
+		return home
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		return home
+	}
+	return ""
+}
+
+// Dir is where sxp installs the modules of one core version, laid out
+// like a package's prefix (bin/sax-cm, libexec/sax/..., share/sax/...):
 // ~/.sax/modules/<version>.
 func Dir(home, version string) string {
-	return filepath.Join(home, ".sax", "modules", version)
+	return filepath.Join(modulesRoot(home), version)
 }
 
 // Find locates module name's binary for a core of version running as exe:
-// $SAX_MODULES, then ~/.sax/modules/<version>, then the package's
-// libexec/sax, then next to exe. exe may be "" (unknown).
+// $SAX_MODULES, then ~/.sax/modules/<version>/bin (what sxp installs), then
+// the package's libexec/sax, then next to exe. exe may be "" (unknown).
 func Find(name, version, exe string, getenv func(string) string) (string, bool) {
 	bin := BinaryName(name)
 	var dirs []string
 	if d := getenv("SAX_MODULES"); d != "" {
 		dirs = append(dirs, d)
 	}
-	if home := getenv("HOME"); home != "" {
-		dirs = append(dirs, Dir(home, version))
-	} else if home, err := os.UserHomeDir(); err == nil {
-		dirs = append(dirs, Dir(home, version))
+	if home := Home(getenv); home != "" {
+		dirs = append(dirs, filepath.Join(Dir(home, version), "bin"))
 	}
 	if exe != "" {
 		if real, err := filepath.EvalSymlinks(exe); err == nil {

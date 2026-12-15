@@ -28,10 +28,23 @@ type Env struct {
 	Latest func(ctx context.Context) (string, error)
 	// Probe is the version of the module binary at path.
 	Probe func(ctx context.Context, path string) (string, error)
+	// Installer downloads modules; nil when this build trusts no release
+	// key, so it can't install.
+	Installer *Installer
+	// CoreManaged is how to update a core a package manager owns (brew,
+	// the Mac pkg), "" when sax updates itself.
+	CoreManaged string
+	// Reexec runs the (just updated) core again with args; it returns only
+	// on failure.
+	Reexec func(args []string) error
+	// UpdatedFrom is the version a re-executed core was updated from (see
+	// UpdatedEnv): it must not update itself again.
+	UpdatedFrom string
 }
 
 const pluginUsage = `usage: sax plugin [list]            modules: installed and latest versions (also: sxp)
-       sax plugin -i|--install NAME...  install a module, or update it (also: sxp -i NAME)
+       sax plugin -i|--install NAME...  install modules, or update them (also: sxp -i NAME)
+       sax plugin -i                    update sax and every installed module
 
 modules: term (sessions, sax mcp, nx, cuc, net, cmm), cm (sax cm, also sxcm),
 vm (the saxvm runtime, also sxvm)`
@@ -46,18 +59,17 @@ func Plugin(ctx context.Context, args []string, env Env, out, errOut io.Writer) 
 		return list(ctx, env, out)
 	case "-i", "--install", "install":
 		names := args[1:]
-		if len(names) == 0 {
-			fmt.Fprintln(errOut, "sax plugin: name a module to install:", moduleNames())
-			return 2
-		}
 		for _, n := range names {
 			if !Known(n) {
 				fmt.Fprintf(errOut, "sax plugin: no module %q (modules: %s)\n", n, moduleNames())
 				return 2
 			}
 		}
-		fmt.Fprintln(errOut, "sax plugin: installing modules isn't available yet: this release ships every module with sax")
-		return 1
+		if err := install(ctx, names, env, out); err != nil {
+			fmt.Fprintln(errOut, "sax plugin:", err)
+			return 1
+		}
+		return 0
 	case "-h", "--help", "help":
 		fmt.Fprintln(out, pluginUsage)
 		return 0

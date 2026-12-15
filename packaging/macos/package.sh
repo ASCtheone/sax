@@ -5,7 +5,9 @@
 #
 # Usage: packaging/macos/package.sh ARCH DIST VERSION
 #   DIST holds sax-darwin-ARCH and ss-darwin-ARCH (replaced by the signed
-#   ones); the tarball and pkg are written there too.
+#   ones), and optionally the modules sax-{term,cm,vm}-darwin-ARCH (turned
+#   into signed sax-MODULE-darwin-ARCH.tar.gz archives); the tarball and
+#   pkg are written there too.
 #
 # Layout (the pkg installs it under /usr/local/sax and links bin/sax and
 # bin/ss into /usr/local/bin; Homebrew installs it under its keg):
@@ -75,6 +77,22 @@ if [ -d "$stage/libexec/sax" ]; then
 fi
 for f in $(find "$stage" -type f -perm -u+x); do codesign --verify --strict "$f"; done
 
+# --- modules: DIST/sax-MODULE-darwin-ARCH (go build -tags sax_MODULE), each
+# laid out like the prefix; cm carries the machine's files too ---
+mods=()
+for m in term cm vm; do
+  [ -f "$dist/sax-$m-darwin-$arch" ] || continue
+  d="$work/mod-$m"
+  mkdir -p "$d/bin"
+  cp "$dist/sax-$m-darwin-$arch" "$d/bin/sax-$m"
+  if [ "$m" = cm ] && [ -d "$stage/libexec/sax" ]; then
+    cp -R "$stage/libexec" "$stage/share" "$d/" # signed above
+  fi
+  xattr -cr "$d" 2>/dev/null || true
+  sign "$d/bin/sax-$m"
+  mods+=("$m")
+done
+
 # --- notarize ---
 notary=()
 if [ -n "${MACOS_NOTARY_KEY:-}" ] && [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
@@ -99,12 +117,20 @@ notarize() { # notarize FILE (a zip or pkg)
   fi
   echo "notarized $(basename "$1") ($id)" >&2
 }
-(cd "$stage" && ditto -c -k --keepParent . "$work/notarize.zip")
+# one submission for sax and its modules
+mkdir -p "$work/notarize"
+cp -R "$stage" "$work/notarize/sax"
+for m in ${mods[@]+"${mods[@]}"}; do cp -R "$work/mod-$m" "$work/notarize/"; done
+ditto -c -k "$work/notarize" "$work/notarize.zip"
 notarize "$work/notarize.zip"
 
 cp "$stage/bin/sax" "$dist/sax-darwin-$arch"
 cp "$stage/bin/ss" "$dist/ss-darwin-$arch"
 tar -C "$stage" -czf "$dist/sax-darwin-$arch.tar.gz" .
+for m in ${mods[@]+"${mods[@]}"}; do
+  tar -C "$work/mod-$m" -czf "$dist/sax-$m-darwin-$arch.tar.gz" .
+  rm "$dist/sax-$m-darwin-$arch"
+done
 
 # --- pkg ---
 if [ -z "${MACOS_INSTALLER_IDENTITY:-}" ] && [ "${SAX_PKG_UNSIGNED:-}" != 1 ]; then

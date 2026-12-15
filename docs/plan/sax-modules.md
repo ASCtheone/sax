@@ -1,6 +1,6 @@
 # sax modules: a small core and installable modules
 
-Status: part 1 in progress (roadmap 8.1 part 2). Decisions agreed on 2026-12-15.
+Status: part 1 done, part 2 in progress (roadmap 8.1 part 2). Decisions agreed on 2026-12-15.
 
 ## Goal
 
@@ -64,6 +64,9 @@ The signature is ed25519. The private key is a GitHub secret (`SAX_RELEASE_SIGNI
    - `sax cmm` stays in term: it runs compose services as sax sessions on sax networks. `machine_client.go` holds what term and cm share: a machine's Docker API and BuildKit.
    - `sxp -i` answers "not available yet" until part 2.
 2. **Signed manifest and `sxp -i`.** The signing key, `modules.json` in release.yml, download and verify, install and update, the prompt on a missing module, the core's self-update through the same check.
+   - Each release publishes `sax-<module>-<os>-<arch>.tar.gz`. These are laid out like a prefix (`bin/sax-cm`, plus on Apple silicon `libexec/sax/` and `share/sax/machine/`), and the Mac ones are signed and notarized with sax. `cmd/sax-release manifest` lists them, with the core binaries for self-update, in `modules.json` and signs it (`SAX_RELEASE_SIGNING_KEY`). The public key is `internal/modules/release_keys.txt`.
+   - `sxp -i` installs into `~/.sax/modules/<version>/` and removes older versions. Archive entries may only be files and directories inside that folder. Size and sha256 are checked before anything is unpacked.
+   - With no trusted key built in, `sxp -i` and the prompt refuse, and `sax update` keeps its old unverified path. Once a key is there, `sax update` goes through the manifest too.
 3. **Core-only packages.** pkg, Homebrew, deb and rpm (plus the `sax-cm` and `sax-vm` packages), Windows. The machine's initrd is split between cm and vm.
 4. **Smaller payload.**
    - Done in part 1: the initrd's second copy of sax-init, `/bin/sax-init`, is now a symlink to `/init`, which keeps it on the guest's PATH for clock sync (21.4 MB → 18.7 MB).

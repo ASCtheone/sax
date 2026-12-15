@@ -1,0 +1,4 @@
+# ed25519 public keys (base64) that sign sax releases' modules.json, one per
+# line. The private key is the SAX_RELEASE_SIGNING_KEY secret; make a pair
+# with: go run ./cmd/sax-release keygen FILE
+bXI7M8r0OLSKVHl2jq8yFXI1LoqL/Mx6KrS0cLLZ1Kk=
