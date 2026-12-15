@@ -4,4 +4,10 @@ package machine
 
 // guestPin is the guest image release this sax downloads: run
 // machine/pin-guest.sh TAG after a guest-v* release. Empty: none yet.
-var guestPin = GuestPin{}
+var guestPin = GuestPin{
+	Tag: "guest-v1",
+	SHA256: map[string]string{
+		"vmlinux":      "5679f009595d79df5ef06745b33b749685ae81295d6ee86e617434199442235a",
+		"rootfs.erofs": "0b16e7b36666952a36d0dfaf30ec51ded6d7a4f34aa5c93624774876ca10d373",
+	},
+}

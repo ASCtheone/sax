@@ -33,7 +33,7 @@ arm64)
 *) echo "build-tarball.sh: unsupported arch $arch" >&2; exit 2 ;;
 esac
 
-version=$(git -C "$root" describe --tags --always --dirty)
+version=$(git -C "$root" describe --tags --match 'v[0-9]*' --always --dirty)
 commit=$(git -C "$root" rev-parse --short HEAD)
 date=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 name=sax-$version-linux-$arch

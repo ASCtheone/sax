@@ -16,7 +16,7 @@ bin=$(mktemp -d)
 trap 'rm -rf "$bin"' EXIT
 export CGO_ENABLED=0 GOOS=linux GOARCH="$arch"
 (cd "$here" && go build -trimpath -ldflags "-s -w" -o "$bin/sax-init" ./cmd/sax-init)
-version=$(git -C "$root" describe --tags --always --dirty 2>/dev/null || echo dev)
+version=$(git -C "$root" describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo dev)
 (cd "$root/engine" && go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$bin/sax-engine" ./cmd/sax-engine)
 (cd "$root/engine" && go build -trimpath -ldflags "-s -w" -o "$bin/containerd-shim-saxvm-v1" ./cmd/containerd-shim-saxvm-v1)
 (cd "$root/engine" && go build -trimpath -ldflags "-s -w" -o "$bin/saxvm-agent" ./cmd/saxvm-agent)
