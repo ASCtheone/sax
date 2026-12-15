@@ -1,3 +1,5 @@
+//go:build !sax_core && !sax_term && !sax_vm
+
 package main
 
 import (
@@ -34,6 +36,8 @@ machine running, docker.sock there is the Docker API (DOCKER_HOST=unix://...),
 and containerd.sock and buildkitd.sock reach the runtimes directly.
 --disk applies when the data disk is created. $HOME is shared at the same
 path unless --no-home.`
+
+func init() { builtinModules["cm"] = func(args []string) { doCM(args[1:]) } }
 
 func doCM(args []string) {
 	if len(args) > 0 && args[0] == "build" {

@@ -478,6 +478,16 @@ To check the current version:
 sax --version
 ```
 
+## Modules
+
+sax is built from modules: **term** (sessions, `sax mcp`, nx, cuc, `sax net`, `sax cmm`), **cm** (`sax cm`: machines, builds, sandboxes) and **vm** (the saxvm runtime). Today every install carries all of them. To list them with their versions and the latest release:
+
+```bash
+sxp            # same as: sax plugin
+```
+
+Short names: `sxcm` is `sax cm`, `sxvm` is `sax vm`, `sxp` is `sax plugin`. Installing modules one at a time (`sxp -i cm`) comes next; see [docs/plan/sax-modules.md](docs/plan/sax-modules.md).
+
 ## Architecture
 
 SAX uses a client-server model:

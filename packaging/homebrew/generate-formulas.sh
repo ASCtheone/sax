@@ -130,6 +130,8 @@ $(platforms sax)
     else
       bin.install Dir["sax-*"].first => "sax"
     end
+    # short names: sxp (sax plugin), sxcm (sax cm), sxvm (sax vm)
+    %w[sxp sxcm sxvm].each { |n| bin.install_symlink bin/"sax" => n }
   end
 
   def caveats
@@ -142,6 +144,7 @@ $(platforms sax)
 
   test do
     assert_match "sax", shell_output("#{bin}/sax --version")
+    assert_match "sax", shell_output("#{bin}/sxcm --version")
   end
 end
 EOF

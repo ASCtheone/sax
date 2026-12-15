@@ -1,3 +1,5 @@
+//go:build !sax_core && !sax_cm && !sax_vm
+
 package main
 
 import (
@@ -10,8 +12,6 @@ import (
 	"os/signal"
 	"strings"
 	"time"
-
-	"github.com/moby/moby/client"
 
 	"github.com/asc/sax/internal/cmm"
 	"github.com/asc/sax/internal/machine"
@@ -47,11 +47,6 @@ type cmmGlobal struct {
 	load    cmm.LoadOptions
 	machine string
 }
-
-type multiFlag []string
-
-func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
-func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
 func parseCMMGlobal(args []string) (cmmGlobal, []string, error) {
 	var g cmmGlobal
@@ -109,8 +104,6 @@ func runCMM(args []string, out, errOut io.Writer) int {
 	}
 	return 0
 }
-
-type usageError struct{ error }
 
 func cmmCommand(ctx context.Context, g cmmGlobal, cmd string, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
@@ -276,30 +269,6 @@ func cmmConfig(ctx context.Context, g cmmGlobal, servicesOnly bool, out io.Write
 	return err
 }
 
-// errMachineDown marks errors a running machine would not have.
-var errMachineDown = errors.New("machine")
-
-// cmmSocket is a machine's Docker API socket; tests point it elsewhere so
-// they never drive a real machine.
-var cmmSocket = cmmSocketReal
-
-// cmmSocketReal is machine name's Docker API socket: the host engine's on
-// Linux, else in the machine's directory.
-func cmmSocketReal(name string) (string, error) {
-	if machine.Native(name) {
-		sock, _ := machine.NativeSockets()
-		return sock, nil
-	}
-	if machine.NativeOnly() {
-		return "", errNoMachines(name)
-	}
-	m, err := machine.NewManager()
-	if err != nil {
-		return "", err
-	}
-	return machine.DockerSocket(m.Dir(name), name), nil
-}
-
 // cmmRunner loads the project and connects to the machine's Docker API.
 func cmmRunner(ctx context.Context, g cmmGlobal, out io.Writer) (*cmm.Runner, error) {
 	p, err := cmm.Load(ctx, g.load)
@@ -311,27 +280,4 @@ func cmmRunner(ctx context.Context, g cmmGlobal, out io.Writer) (*cmm.Runner, er
 		return nil, err
 	}
 	return &cmm.Runner{Engine: c, Project: p, Out: out, Builder: cmmBuilder(g.machine)}, nil
-}
-
-// cmmConnect is a client for machine name's Docker API; errMachineDown
-// marks a machine or engine that is not running.
-func cmmConnect(name string) (*client.Client, error) {
-	sock, err := cmmSocket(name)
-	if err != nil {
-		return nil, err
-	}
-	if machine.Native(name) {
-		if err := machine.CheckSocket(sock, "sax-engine"); errors.Is(err, machine.ErrNotRunning) {
-			return nil, fmt.Errorf("%w: %w", errMachineDown, err) // view tabs wait for it
-		} else if err != nil {
-			return nil, err // no access: waiting does not help
-		}
-	} else if !machine.Serving(sock) {
-		return nil, fmt.Errorf("%w: %q is not running (sax cm machine start %s)", errMachineDown, name, name)
-	}
-	c, err := cmm.Connect(machine.Endpoint(sock))
-	if err != nil {
-		return nil, fmt.Errorf("%w: connect to %s: %w", errMachineDown, name, err)
-	}
-	return c, nil
 }

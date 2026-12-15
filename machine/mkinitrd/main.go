@@ -1,8 +1,9 @@
 // mkinitrd writes a gzip'd newc cpio initramfs without needing root:
 //
-//	mkinitrd -o out/initrd.gz /init=out/sax-init /bin/ss=out/ss
+//	mkinitrd -o out/initrd.gz /init=out/sax-init /bin/ss=out/ss /bin/sax-init=@/init
 //
-// It always adds /dev/console (char 5:1) and the parent directories of every file.
+// /dst=@target makes /dst a symlink to target. It always adds /dev/console
+// (char 5:1) and the parent directories of every file.
 package main
 
 import (
@@ -21,6 +22,7 @@ const (
 	modeDir  = 0o040000
 	modeFile = 0o100000
 	modeChr  = 0o020000
+	modeLink = 0o120000
 )
 
 type writer struct {
@@ -93,6 +95,12 @@ func write(out string, dirs map[string]bool, files map[string]string) error {
 		return err
 	}
 	for _, dst := range sortedKeys(files) {
+		if target, ok := strings.CutPrefix(files[dst], "@"); ok {
+			if err := c.entry(dst, modeLink|0o777, 0, 0, []byte(target)); err != nil {
+				return err
+			}
+			continue
+		}
 		data, err := os.ReadFile(files[dst])
 		if err != nil {
 			return fmt.Errorf("read %s: %w", files[dst], err)

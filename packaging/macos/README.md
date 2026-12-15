@@ -66,7 +66,7 @@ MACOS_NOTARY_PROFILE=sax-notary MACOS_SIGN_IDENTITY=… MACOS_INSTALLER_IDENTITY
 ## Uninstalling a pkg install
 
 ```sh
-sudo rm -f /usr/local/bin/sax /usr/local/bin/ss
+sudo rm -f /usr/local/bin/{sax,ss,sxp,sxcm,sxvm}
 sudo rm -rf /usr/local/sax
 sudo pkgutil --forget io.github.asctheone.sax
 ```

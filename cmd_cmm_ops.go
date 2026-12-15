@@ -1,3 +1,5 @@
+//go:build !sax_core && !sax_cm && !sax_vm
+
 package main
 
 import (
@@ -8,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
-	"strings"
 
 	"golang.org/x/term"
 
@@ -255,18 +256,4 @@ func cmmRun(ctx context.Context, g cmmGlobal, args []string, out io.Writer) erro
 		return exitCodeError{code}
 	}
 	return nil
-}
-
-// resolveEnv takes a bare -e KEY from the host environment, and drops it
-// when the host has none, as docker compose does.
-func resolveEnv(env []string, lookup func(string) (string, bool)) []string {
-	out := make([]string, 0, len(env))
-	for _, kv := range env {
-		if strings.Contains(kv, "=") {
-			out = append(out, kv)
-		} else if v, ok := lookup(kv); ok {
-			out = append(out, kv+"="+v)
-		}
-	}
-	return out
 }

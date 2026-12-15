@@ -38,6 +38,16 @@ overrides:
 contents:
   - src: ${STAGE}/bin/sax
     dst: /usr/bin/sax
+  # short names: sxp (sax plugin), sxcm (sax cm), sxvm (sax vm)
+  - src: sax
+    dst: /usr/bin/sxp
+    type: symlink
+  - src: sax
+    dst: /usr/bin/sxcm
+    type: symlink
+  - src: sax
+    dst: /usr/bin/sxvm
+    type: symlink
   - src: ${STAGE}/bin/sax-build
     dst: /usr/bin/sax-build
   - src: ${STAGE}/libexec/sax-engine

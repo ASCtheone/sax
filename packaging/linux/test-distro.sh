@@ -107,6 +107,7 @@ docker cp "$pkg" "$name:$dest" # docker cp can't write into a tmpfs
 docker cp "$root/engine/compat/cli-suite.sh" "$name:/usr/local/bin/cli-suite.sh"
 inside "$installer"
 inside 'sax cm machine status'
+inside 'sxcm machine status && sxvm version && sxp --help >/dev/null' # the short names
 # a user in the sax group, not root, reaches the engine and BuildKit
 inside 'useradd -m -G sax saxuser && su saxuser -c "sax cm machine status && DOCKER_HOST=unix:///run/sax/engine.sock docker version --format {{.Server.Version}} && ls -l /run/sax/buildkit/buildkitd.sock"' ||
 	{ echo "== $distro: a sax group member can't use the engine"; inside 'ls -la /run/sax /run/sax/buildkit'; exit 1; }
