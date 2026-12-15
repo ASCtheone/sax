@@ -119,14 +119,10 @@ $(platforms sax)
     if build.head?
       ENV["CGO_ENABLED"] = "0"
       ldflags = "-s -w -X main.version=HEAD-#{Utils.git_short_head} -X main.commit=#{Utils.git_short_head}"
-      system "go", "build", *std_go_args(ldflags: ldflags, output: bin/"sax"), "."
+      system "go", "build", "-tags", "sax_core", *std_go_args(ldflags: ldflags, output: bin/"sax"), "."
     elsif OS.mac?
-      # the signed tarball: bin/sax, and on Apple silicon the container
-      # machine's helpers (libexec/sax) and initrd (share/sax/machine)
-      # Intel's tarball holds only bin/: Homebrew then unpacks into it
+      # the signed tarball: bin/sax (the core; its modules come from sxp -i)
       bin.install(File.exist?("bin/sax") ? "bin/sax" : "sax")
-      (libexec/"sax").install Dir["libexec/sax/*"] if Dir.exist?("libexec/sax")
-      (share/"sax/machine").install Dir["share/sax/machine/*"] if Dir.exist?("share/sax/machine")
     else
       bin.install Dir["sax-*"].first => "sax"
     end
@@ -136,9 +132,13 @@ $(platforms sax)
 
   def caveats
     <<~EOS
+      This is the sax core. Install the modules you use:
+        sxp -i term    # the terminal multiplexer (sessions, MCP)
+        sxp -i cm      # containers (sxcm)
+        sxp -i vm      # the microVM runtime (sxvm)
       sax updates are managed by Homebrew; 'sax update' is disabled.
-      To update:
-        brew upgrade sax
+      To update sax, then the modules:
+        brew upgrade sax && sxp -i
     EOS
   end
 

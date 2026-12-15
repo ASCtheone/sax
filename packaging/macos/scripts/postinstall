@@ -9,3 +9,7 @@ done
 for b in sxp sxcm sxvm; do
 	ln -sfn /usr/local/sax/bin/sax /usr/local/bin/$b
 done
+# sax 1.15 and older carried the container machine here: it's in the cm
+# module now (sxp -i cm)
+rm -rf /usr/local/sax/libexec/sax /usr/local/sax/share/sax/machine
+rmdir /usr/local/sax/libexec /usr/local/sax/share/sax /usr/local/sax/share 2>/dev/null || true
