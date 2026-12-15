@@ -43,6 +43,8 @@ Without the secrets below, a release still builds. The binaries are then ad-hoc 
 
 `keychain.sh` imports the `.p12` into a throwaway keychain. It passes the identities to `package.sh` by SHA-1 hash, so no name or team ID appears in the public log, and the keychain is deleted after the job.
 
+Each notarization waits up to 2 hours (`MACOS_NOTARY_TIMEOUT`, a notarytool duration such as `90m`). Apple can hold a team's first submissions for an hour or more; later ones usually take minutes.
+
 ## Locally
 
 ```sh
@@ -52,6 +54,14 @@ MACOS_SIGN_IDENTITY="Developer ID Application: …" MACOS_INSTALLER_IDENTITY="De
 ```
 
 `dist` must hold `sax-darwin-ARCH` and `ss-darwin-ARCH`.
+
+To notarize locally too, save the API key in a notarytool keychain profile once and name it in `MACOS_NOTARY_PROFILE`:
+
+```sh
+xcrun notarytool store-credentials sax-notary --key AuthKey_XXXX.p8 --key-id KEY_ID --issuer ISSUER_ID
+MACOS_NOTARY_PROFILE=sax-notary MACOS_SIGN_IDENTITY=… MACOS_INSTALLER_IDENTITY=… \
+  packaging/macos/package.sh arm64 dist v1.2.3
+```
 
 ## Uninstalling a pkg install
 
