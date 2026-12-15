@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !sax_core && !sax_term && !sax_vm
 
 package main
 

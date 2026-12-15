@@ -56,7 +56,7 @@ MACOS_SIGN_IDENTITY="Developer ID Application: …" MACOS_INSTALLER_IDENTITY="De
 ## Uninstalling a pkg install
 
 ```sh
-sudo rm -f /usr/local/bin/sax /usr/local/bin/ss
+sudo rm -f /usr/local/bin/{sax,ss,sxp,sxcm,sxvm}
 sudo rm -rf /usr/local/sax
 sudo pkgutil --forget io.github.asctheone.sax
 ```

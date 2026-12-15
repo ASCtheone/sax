@@ -1,3 +1,5 @@
+//go:build !sax_core && !sax_cm && !sax_vm
+
 package main
 
 import (
@@ -24,39 +26,21 @@ import (
 	"github.com/asc/sax/internal/scrollback"
 	"github.com/asc/sax/internal/server"
 	"github.com/asc/sax/internal/theme"
-	"github.com/asc/sax/internal/updater"
 	"github.com/asc/sax/internal/vnet"
 
 	tea "github.com/charmbracelet/bubbletea"
 )
 
-// Set via ldflags at build time.
-var (
-	version = "dev"
-	commit  = "unknown"
-	date    = "unknown"
-)
+func init() { builtinModules["term"] = termMain }
 
-func main() {
-	args := os.Args[1:]
+// termMain is the term module: sessions, the session picker, sax mcp, nx,
+// cuc, sax net and sax cmm.
+func termMain(args []string) {
 	ipc.TargetAlias = netTargetAlias // sax -a/--tail/--send <project>[.app]
-
-	// Version flag (earliest check)
-	if len(args) > 0 && (args[0] == "--version" || args[0] == "-v") {
-		fmt.Printf("sax %s (commit %s, built %s)\n", version, commit, date)
-		return
-	}
 
 	// Help: sax -h | --help | help
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
 		printUsage()
-		return
-	}
-
-	// Self-update command
-	if len(args) > 0 && args[0] == "update" {
-		force := len(args) > 1 && args[1] == "--force"
-		doSelfUpdate(force)
 		return
 	}
 
@@ -155,12 +139,6 @@ func main() {
 	// Compose on a machine: sax cmm <command>
 	if len(args) > 0 && args[0] == "cmm" {
 		doCMM(args[1:])
-		return
-	}
-
-	// Container machines: sax cm machine <command>
-	if len(args) > 0 && args[0] == "cm" {
-		doCM(args[1:])
 		return
 	}
 
@@ -1409,85 +1387,6 @@ func doListThemes(args []string) {
 }
 
 // --- Update ---
-
-func doSelfUpdate(force bool) {
-	if updater.HomebrewManaged() {
-		fmt.Fprintf(os.Stderr, "sax: installed with Homebrew — run '%s' instead\n", updater.HomebrewUpgradeCommand)
-		os.Exit(1)
-	}
-	if updater.PkgManaged() {
-		fmt.Fprintf(os.Stderr, "sax: installed from the Mac package — %s\n", updater.PkgUpgradeHint)
-		os.Exit(1)
-	}
-	if version == "dev" && !force {
-		fmt.Fprintln(os.Stderr, "sax: cannot update a dev build — install from a release binary (use --force to override)")
-		os.Exit(1)
-	}
-
-	fmt.Printf("sax: checking for updates (current: %s)...\n", version)
-
-	latest, downloadURL, err := updater.CheckForUpdate(version)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "sax: %v\n", err)
-		os.Exit(1)
-	}
-
-	if !force && !updater.IsNewer(version, latest) {
-		fmt.Printf("sax: already up to date (%s)\n", version)
-		return
-	}
-
-	fmt.Printf("sax: downloading %s...\n", latest)
-	if err := updater.DownloadAndReplace(downloadURL); err != nil {
-		fmt.Fprintf(os.Stderr, "sax: update failed: %v\n", err)
-		os.Exit(1)
-	}
-
-	fmt.Printf("sax: updated %s -> %s\n", version, latest)
-}
-
-func checkForUpdateBackground() {
-	if version == "dev" {
-		return
-	}
-
-	cfg, err := config.Load()
-	if err != nil || !cfg.AutoUpdate {
-		return
-	}
-
-	// If checked within the last 24 hours, use cached result
-	if time.Since(cfg.LastCheckTime) < 24*time.Hour {
-		if cfg.LatestVersion != "" && updater.IsNewer(version, cfg.LatestVersion) {
-			fmt.Fprintf(os.Stderr, "sax: update available %s -> %s (run '%s')\n", version, cfg.LatestVersion, updateCommand())
-		}
-		return
-	}
-
-	latest, _, err := updater.CheckForUpdate(version)
-	if err != nil {
-		return
-	}
-
-	cfg.LastCheckTime = time.Now()
-	cfg.LatestVersion = latest
-	_ = cfg.Save()
-
-	if updater.IsNewer(version, latest) {
-		fmt.Fprintf(os.Stderr, "sax: update available %s -> %s (run '%s')\n", version, latest, updateCommand())
-	}
-}
-
-// updateCommand is the upgrade command to suggest for this install.
-func updateCommand() string {
-	if updater.HomebrewManaged() {
-		return updater.HomebrewUpgradeCommand
-	}
-	if updater.PkgManaged() {
-		return updater.PkgUpgradeHint
-	}
-	return "sax update"
-}
 
 // --- Helpers ---
 

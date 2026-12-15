@@ -72,10 +72,12 @@ jobs:
           grep -q 'hostArchitectures="x86_64"' pkg-amd64/Distribution
           grep -q 'install-location="/usr/local/sax"' pkg-arm64/*.pkg/PackageInfo
           test -x pkg-arm64/*.pkg/Scripts/postinstall
+          grep -q 'sxp sxcm sxvm' pkg-arm64/*.pkg/Scripts/postinstall
           for f in sax-linux-arm64 sax-linux-amd64 ss-linux-arm64 ss-linux-amd64; do echo stub > dist/$f; done
           packaging/homebrew/generate-formulas.sh v0.0.0 dist formulas
           ruby -c formulas/sax.rb formulas/ss.rb
           grep -q 'sax-darwin-arm64.tar.gz' formulas/sax.rb
+          grep -q 'install_symlink' formulas/sax.rb
 
   # sax-init's own tests (linux only), on both architectures it ships for
   guest:

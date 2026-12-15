@@ -1,0 +1,97 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// TestModuleBinaries builds the core and each module as their own
+// binaries, as a core-only install with modules lays them out, and runs
+// them through the core and its short names.
+func TestModuleBinaries(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds five binaries")
+	}
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinked short names")
+	}
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	bin := filepath.Join(root, "bin")
+	libexec := filepath.Join(root, "libexec", "sax")
+	build := func(tags, out string) {
+		t.Helper()
+		cmd := exec.Command("go", "build", "-tags", tags, "-ldflags", "-X main.version=v7.7.7", "-o", out, ".")
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("build %s: %v\n%s", tags, err, b)
+		}
+	}
+	build("sax_core", filepath.Join(bin, "sax"))
+	for _, short := range []string{"sxp", "sxcm", "sxvm"} {
+		if err := os.Symlink("sax", filepath.Join(bin, short)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(prog string, args ...string) (string, int) {
+		t.Helper()
+		cmd := exec.Command(filepath.Join(bin, prog), args...)
+		cmd.Env = append(os.Environ(), "HOME="+home, "SAX_MODULES=")
+		b, err := cmd.CombinedOutput()
+		code := 0
+		if exit, ok := err.(*exec.ExitError); ok {
+			code = exit.ExitCode()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		return string(b), code
+	}
+
+	// core only: modules are missing
+	if out, code := run("sxcm", "machine", "ls"); code != 1 || !strings.Contains(out, "the cm module isn't installed: run sxp -i cm") {
+		t.Errorf("core only, sxcm: exit %d, %q", code, out)
+	}
+	if out, code := run("sax", "-l"); code != 1 || !strings.Contains(out, "the term module isn't installed") {
+		t.Errorf("core only, sax -l: exit %d, %q", code, out)
+	}
+	if out, _ := run("sax", "--module-version"); strings.TrimSpace(out) != "v7.7.7" {
+		t.Errorf("--module-version = %q", out)
+	}
+	if out, code := run("sxcm", "--version"); code != 0 || !strings.Contains(out, "sax v7.7.7") {
+		t.Errorf("sxcm --version: exit %d, %q", code, out)
+	}
+	// a core copied to a module's name must not run itself forever
+	build("sax_core", filepath.Join(libexec, "sax-vm"))
+	if out, code := run("sxvm", "version"); code != 1 || !strings.Contains(out, "isn't the vm module") {
+		t.Errorf("core as sax-vm: exit %d, %q", code, out)
+	}
+
+	build("sax_term", filepath.Join(libexec, "sax-term"))
+	build("sax_cm", filepath.Join(libexec, "sax-cm"))
+	build("sax_vm", filepath.Join(libexec, "sax-vm"))
+
+	if out, code := run("sxvm", "version"); code != 0 || !strings.Contains(out, "sax vm v7.7.7") {
+		t.Errorf("sxvm version: exit %d, %q", code, out)
+	}
+	if out, code := run("sxcm", "machine", "help"); code != 0 || !strings.Contains(out, "sax cm machine") {
+		t.Errorf("sxcm machine help: exit %d, %q", code, out)
+	}
+	out, code := run("sxp")
+	if code != 0 {
+		t.Fatalf("sxp: exit %d, %q", code, out)
+	}
+	for _, m := range []string{"core", "term", "cm", "vm"} {
+		line := ""
+		for _, l := range strings.Split(out, "\n") {
+			if strings.HasPrefix(l, m+" ") {
+				line = l
+			}
+		}
+		if !strings.Contains(line, "v7.7.7") {
+			t.Errorf("sxp row %s = %q in:\n%s", m, line, out)
+		}
+	}
+}

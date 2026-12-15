@@ -1,3 +1,5 @@
+//go:build !sax_core && !sax_cm && !sax_vm
+
 package main
 
 import (

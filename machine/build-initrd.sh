@@ -23,6 +23,6 @@ go build -trimpath -ldflags='-s -w' -o "$OUT/sax-init" ./cmd/sax-init
 (cd "$REPO/engine" && go build -trimpath -ldflags='-s -w' -o "$OUT/containerd-shim-saxvm-v1" ./cmd/containerd-shim-saxvm-v1)
 (cd "$REPO/engine" && go build -trimpath -ldflags='-s -w' -o "$OUT/saxvm-agent" ./cmd/saxvm-agent)
 unset GOOS GOARCH
-go run ./mkinitrd -o "$OUT/initrd.gz" /init="$OUT/sax-init" /bin/sax-init="$OUT/sax-init" /bin/ss="$OUT/ss" \
+go run ./mkinitrd -o "$OUT/initrd.gz" /init="$OUT/sax-init" /bin/sax-init=@/init /bin/ss="$OUT/ss" \
   /bin/sax-engine="$OUT/sax-engine" /bin/containerd-shim-saxvm-v1="$OUT/containerd-shim-saxvm-v1" \
   /bin/saxvm-agent="$OUT/saxvm-agent" /etc/ssl/certs/ca-certificates.crt=/etc/ssl/cert.pem
