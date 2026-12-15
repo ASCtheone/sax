@@ -482,7 +482,7 @@ sax --version
 
 ## Modules
 
-sax is built from modules: **term** (sessions, `sax mcp`, nx, cuc, `sax net`, `sax cmm`), **cm** (`sax cm`: machines, builds, sandboxes; on Apple silicon it brings the container machine) and **vm** (the saxvm runtime). The release binaries, the Mac pkg and Homebrew install only the core, and you add the modules you use. The Linux deb/rpm packages and tarballs, and `go install`, still carry every module.
+sax is built from modules: **term** (sessions, `sax mcp`, nx, cuc, `sax net`, `sax cmm`), **cm** (`sax cm`: machines, builds, sandboxes; on Apple silicon it brings the container machine) and **vm** (the saxvm runtime). The release binaries, the Mac pkg and Homebrew install only the core, and you add the modules you use. On Linux the deb/rpm packages are split the same way (`sax`, `sax-term`, `sax-cm`, `sax-vm`; see [packaging/linux](packaging/linux/README.md)); the Linux tarball installs the core with every module, and `go install` builds sax with every module built in.
 
 ```bash
 sxp            # each module: installed version, latest release (same as: sax plugin)

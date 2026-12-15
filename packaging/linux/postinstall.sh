@@ -1,5 +1,5 @@
 #!/bin/sh
-# After installing or upgrading the sax package: the sax group, then the
+# After installing or upgrading the sax-cm package: the sax group, then the
 # services (when systemd runs; containerd is started, never restarted).
 getent group sax >/dev/null || groupadd --system sax
 # The rootless engine's AppArmor profile, where AppArmor restricts

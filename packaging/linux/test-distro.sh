@@ -3,7 +3,9 @@
 # Linux distribution, with no VM: the distribution boots with systemd in a
 # privileged container, sax is installed on the distribution's own
 # containerd, and the suite runs against it. PACKAGE is the tarball
-# (installed with install.sh), a .deb or an .rpm (the package manager).
+# (installed with install.sh), or the sax (core) .deb or .rpm: the core is
+# installed alone and checked, then the sax-term and sax-cm packages next
+# to it (the package manager).
 #   packaging/linux/test-distro.sh ubuntu|fedora|arch PACKAGE
 # Needs docker (the host's engine runs the test container). KEEP=1 keeps
 # the container afterwards (sax-distro-<name>). ROOTLESS=1 runs the suite
@@ -95,17 +97,40 @@ until inside 'systemctl is-system-running 2>/dev/null | grep -Eq "running|degrad
 	i=$((i + 1))
 done
 
+dir=$(dirname "$pkg")
+# core_check: the core alone has no module, and leaves updates to the
+# package manager
+core_check() {
+	inside 'sax plugin | grep -Eq "^term +- " && sax plugin | grep -Eq "^cm +- "' ||
+		{ echo "== $distro: the core package carries modules"; inside 'sax plugin'; exit 1; }
+	inside "sax update 2>&1 | grep -q '$1'" ||
+		{ echo "== $distro: sax update doesn't point at the package manager"; inside 'sax update'; exit 1; }
+}
 case $pkg in
-*.deb) installer='apt-get install -y /root/sax.deb' ;;
-*.rpm) installer='dnf install -y /root/sax.rpm' ;;
-*.tar.gz) installer='mkdir -p /opt/sax && tar -xzf /root/sax.tar.gz -C /opt/sax --strip-components=1 && /opt/sax/install.sh' ;;
+*.deb)
+	docker cp "$pkg" "$name:/root/sax.deb" # docker cp can't write into a tmpfs
+	for m in term cm; do docker cp "$(ls "$dir"/sax-${m}_*.deb)" "$name:/root/sax-$m.deb"; done
+	inside 'apt-get install -y /root/sax.deb'
+	core_check 'apt-get install --only-upgrade sax'
+	inside 'apt-get install -y /root/sax-term.deb /root/sax-cm.deb'
+	;;
+*.rpm)
+	docker cp "$pkg" "$name:/root/sax.rpm"
+	for m in term cm; do docker cp "$(ls "$dir"/sax-$m-[0-9]*.rpm)" "$name:/root/sax-$m.rpm"; done
+	inside 'dnf install -y /root/sax.rpm'
+	core_check 'dnf upgrade sax'
+	inside 'dnf install -y /root/sax-term.rpm /root/sax-cm.rpm'
+	;;
+*.tar.gz)
+	docker cp "$pkg" "$name:/root/sax.tar.gz"
+	inside 'mkdir -p /opt/sax && tar -xzf /root/sax.tar.gz -C /opt/sax --strip-components=1 && /opt/sax/install.sh'
+	;;
 *) echo "test-distro.sh: $pkg is not a .tar.gz, .deb or .rpm" >&2; exit 2 ;;
 esac
-dest=/root/sax.${pkg##*.}
-[ "${pkg%.tar.gz}" = "$pkg" ] || dest=/root/sax.tar.gz
-docker cp "$pkg" "$name:$dest" # docker cp can't write into a tmpfs
 docker cp "$root/engine/compat/cli-suite.sh" "$name:/usr/local/bin/cli-suite.sh"
-inside "$installer"
+# the modules are installed, next to the core
+inside 'sax plugin | grep -Eq "^term +v" && sax plugin | grep -Eq "^cm +v"' ||
+	{ echo "== $distro: the core doesn't find its modules"; inside 'sax plugin; ls -la /usr/libexec/sax /usr/local/libexec/sax 2>&1'; exit 1; }
 inside 'sax cm machine status'
 inside 'sxcm machine status && sxvm version && sxp --help >/dev/null' # the short names
 # a user in the sax group, not root, reaches the engine and BuildKit

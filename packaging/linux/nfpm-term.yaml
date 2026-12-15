@@ -1,0 +1,28 @@
+# The sax-term package: sax's term module (terminal sessions, dev servers,
+# sax mcp, nx, sax net, sax cmm). A template, filled in like nfpm.yaml.
+name: sax-term
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+version_schema: semver
+section: admin
+priority: optional
+maintainer: sax maintainers <noreply@github.com>
+description: |
+  sax's terminal module: persistent terminal sessions, dev servers, sax mcp
+  and compose projects as sessions (sax cmm).
+vendor: sax
+homepage: https://github.com/ASCtheone/sax
+license: Apache-2.0
+# modules move in lockstep with the core
+overrides:
+  deb:
+    depends:
+      - sax (= ${VERSION})
+  rpm:
+    depends:
+      - sax = ${VERSION}
+
+contents:
+  - src: ${STAGE}/libexec/sax-term
+    dst: /usr/libexec/sax/sax-term

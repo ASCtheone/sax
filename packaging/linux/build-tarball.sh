@@ -1,8 +1,9 @@
 #!/bin/sh
-# Builds sax-<version>-linux-<arch>.tar.gz: sax, sax-build, the engine,
-# BuildKit and the CNI plugins it needs, the systemd units and install.sh;
-# with --packages, also sax_<version>_<arch>.deb and sax-<version>.<arch>.rpm
-# (installed in /usr, services enabled by the package scripts).
+# Builds sax-<version>-linux-<arch>.tar.gz: the sax core, the term and cm
+# modules, sax-build, the engine, BuildKit and the CNI plugins it needs,
+# the systemd units and install.sh; with --packages, also the deb and rpm
+# packages sax (the core), sax-term and sax-cm (the module and the engine,
+# its services enabled by the package scripts), installed in /usr.
 # With SAXVM_ASSETS set to packaging/saxvm/build-assets.sh's output, the
 # tarball also carries saxvm (vm/: its shim, agent, kernel, Cloud
 # Hypervisor and virtiofsd), and --packages also makes the sax-vm packages.
@@ -45,7 +46,10 @@ out=$(cd "$out" && pwd) # nfpm runs from the repo root
 
 export GOOS=linux GOARCH=$arch CGO_ENABLED=0
 ldflags="-s -w -X main.version=$version -X main.commit=$commit -X main.date=$date"
-(cd "$root" && go build -trimpath -ldflags "$ldflags" -o "$stage/bin/sax" .)
+(cd "$root" && go build -trimpath -tags sax_core -ldflags "$ldflags" -o "$stage/bin/sax" .)
+for m in term cm; do # the modules: found in ../libexec/sax from sax
+	(cd "$root" && go build -trimpath -tags "sax_$m" -ldflags "$ldflags" -o "$stage/libexec/sax-$m" .)
+done
 (cd "$root/engine" && go build -trimpath -ldflags "-s -w" -o "$stage/bin/sax-build" ./cmd/sax-build)
 (cd "$root/engine" && go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$stage/libexec/sax-engine" ./cmd/sax-engine)
 
@@ -75,6 +79,7 @@ if [ -n "$vm" ]; then
 	done
 	grep -qx "arch $arch" "$vm/VERSIONS" || { echo "build-tarball.sh: $vm is not for $arch" >&2; exit 1; }
 	mkdir -p "$stage/vm/bin" "$stage/vm/libexec"
+	(cd "$root" && go build -trimpath -tags sax_vm -ldflags "$ldflags" -o "$stage/vm/libexec/sax-vm" .)
 	(cd "$root/engine" && go build -trimpath -ldflags "-s -w" -o "$stage/vm/bin/containerd-shim-saxvm-v1" ./cmd/containerd-shim-saxvm-v1)
 	(cd "$root/engine" && go build -trimpath -ldflags "-s -w" -o "$stage/vm/libexec/saxvm-agent" ./cmd/saxvm-agent)
 	install -m 0755 "$vm/cloud-hypervisor" "$vm/virtiofsd" "$stage/vm/libexec/"
@@ -112,15 +117,13 @@ for u in sax-engine.service sax-buildkitd.service sax-rootless.service sax-rootl
 done
 cp "$here/postinstall.sh" "$here/preremove.sh" "$here/postremove.sh" "$pkgdir/"
 # nfpm expands no variables in file paths: fill the template in
-sed -e "s#\${STAGE}#$stage#g" -e "s#\${PKGDIR}#$pkgdir#g" \
-	-e "s#\${ARCH}#$arch#g" -e "s#\${VERSION}#$(pkg_version "$version")#g" "$here/nfpm.yaml" >"$pkgdir/nfpm.yaml"
 cp "$here/vm-postinstall.sh" "$pkgdir/"
-configs=nfpm.yaml
-if [ -n "$vm" ]; then
+configs="nfpm.yaml nfpm-term.yaml nfpm-cm.yaml"
+[ -z "$vm" ] || configs="$configs nfpm-vm.yaml"
+for c in $configs; do
 	sed -e "s#\${STAGE}#$stage#g" -e "s#\${PKGDIR}#$pkgdir#g" \
-		-e "s#\${ARCH}#$arch#g" -e "s#\${VERSION}#$(pkg_version "$version")#g" "$here/nfpm-vm.yaml" >"$pkgdir/nfpm-vm.yaml"
-	configs="$configs nfpm-vm.yaml"
-fi
+		-e "s#\${ARCH}#$arch#g" -e "s#\${VERSION}#$(pkg_version "$version")#g" "$here/$c" >"$pkgdir/$c"
+done
 for c in $configs; do
 	for p in deb rpm; do
 		(cd "$root" && GOOS= GOARCH= go run "github.com/goreleaser/nfpm/v2/cmd/nfpm@v$nfpm_version" package \

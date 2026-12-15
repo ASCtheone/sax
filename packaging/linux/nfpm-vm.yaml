@@ -1,4 +1,4 @@
-# The sax-vm package: saxvm, sax's own VM runtime (docker run --isolation vm,
+# The sax-vm package: sax's vm module and saxvm, sax's own VM runtime (docker run --isolation vm,
 # --runtime saxvm): its containerd shim and agent, a guest kernel, Cloud
 # Hypervisor and virtiofsd. A template, filled in like nfpm.yaml.
 name: sax-vm
@@ -17,16 +17,18 @@ homepage: https://github.com/ASCtheone/sax
 # sax's shim and agent; the kernel (GPL-2.0-only); Cloud Hypervisor and
 # virtiofsd, with libseccomp and libcap-ng linked in (LGPL-2.1)
 license: Apache-2.0 AND BSD-3-Clause AND GPL-2.0-only AND LGPL-2.1-or-later
-# the engine of the same release finds the saxvm shim
+# the engine (sax-cm) of the same release finds the saxvm shim
 overrides:
   deb:
     depends:
-      - sax (= ${VERSION})
+      - sax-cm (= ${VERSION})
   rpm:
     depends:
-      - sax = ${VERSION}
+      - sax-cm = ${VERSION}
 
 contents:
+  - src: ${STAGE}/vm/libexec/sax-vm
+    dst: /usr/libexec/sax/sax-vm
   - src: ${STAGE}/vm/bin/containerd-shim-saxvm-v1
     dst: /usr/bin/containerd-shim-saxvm-v1
   - src: ${STAGE}/vm/libexec/saxvm-agent

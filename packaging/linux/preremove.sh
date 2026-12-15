@@ -1,5 +1,5 @@
 #!/bin/sh
-# Before removing the sax package (not on upgrade): stop the services.
+# Before removing the sax-cm package (not on upgrade): stop the services.
 # deb passes "remove"/"upgrade", rpm the number of versions left (0: removal).
 case "${1:-}" in
 remove | 0)

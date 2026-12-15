@@ -1,0 +1,70 @@
+# The sax-cm package: sax's cm module and the container engine (Docker
+# API) and its BuildKit, as systemd services on the system containerd.
+# A template, filled in like nfpm.yaml.
+name: sax-cm
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+version_schema: semver
+section: admin
+priority: optional
+maintainer: sax maintainers <noreply@github.com>
+description: |
+  sax's container module (sxcm): a Docker-compatible container engine. On
+  Linux the engine (Docker API) and its BuildKit run as systemd services
+  on the system containerd.
+vendor: sax
+homepage: https://github.com/ASCtheone/sax
+license: Apache-2.0
+
+# modules move in lockstep with the core
+overrides:
+  deb:
+    depends:
+      - sax (= ${VERSION})
+      - containerd | containerd.io
+      - iptables
+      - uidmap # newuidmap/newgidmap, for rootless mode
+      - iproute2 # ip, for rootlesskit
+    recommends:
+      - slirp4netns # rootless networking that keeps containers off the host's loopback
+  rpm:
+    depends:
+      - sax = ${VERSION}
+      - containerd
+      - iptables
+      - shadow-utils # newuidmap/newgidmap, for rootless mode
+      - iproute
+    recommends:
+      - slirp4netns
+
+contents:
+  - src: ${STAGE}/libexec/sax-cm
+    dst: /usr/libexec/sax/sax-cm
+  - src: ${STAGE}/bin/sax-build
+    dst: /usr/bin/sax-build
+  - src: ${STAGE}/libexec/sax-engine
+    dst: /usr/libexec/sax/sax-engine
+  - src: ${STAGE}/libexec/buildkitd
+    dst: /usr/libexec/sax/buildkitd
+  - src: ${STAGE}/libexec/rootlesskit
+    dst: /usr/libexec/sax/rootlesskit
+  - src: ${STAGE}/libexec/sax-rootless.sh
+    dst: /usr/libexec/sax/sax-rootless.sh
+  - src: ${PKGDIR}/sax-rootless.service
+    dst: /usr/lib/systemd/user/sax-rootless.service
+  - src: ${PKGDIR}/sax-rootlesskit.apparmor
+    dst: /usr/share/sax/apparmor/sax-rootlesskit
+  - src: ${STAGE}/libexec/cni/
+    dst: /usr/libexec/sax/cni/
+  - src: ${PKGDIR}/sax-engine.service
+    dst: /usr/lib/systemd/system/sax-engine.service
+  - src: ${PKGDIR}/sax-buildkitd.service
+    dst: /usr/lib/systemd/system/sax-buildkitd.service
+  - src: ${STAGE}/README.md
+    dst: /usr/share/doc/sax-cm/README.md
+
+scripts:
+  postinstall: ${PKGDIR}/postinstall.sh
+  preremove: ${PKGDIR}/preremove.sh
+  postremove: ${PKGDIR}/postremove.sh
