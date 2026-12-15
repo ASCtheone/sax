@@ -55,6 +55,14 @@ MACOS_SIGN_IDENTITY="Developer ID Application: …" MACOS_INSTALLER_IDENTITY="De
 
 `dist` must hold `sax-darwin-ARCH` and `ss-darwin-ARCH`.
 
+To notarize locally too, save the API key in a notarytool keychain profile once and name it in `MACOS_NOTARY_PROFILE`:
+
+```sh
+xcrun notarytool store-credentials sax-notary --key AuthKey_XXXX.p8 --key-id KEY_ID --issuer ISSUER_ID
+MACOS_NOTARY_PROFILE=sax-notary MACOS_SIGN_IDENTITY=… MACOS_INSTALLER_IDENTITY=… \
+  packaging/macos/package.sh arm64 dist v1.2.3
+```
+
 ## Uninstalling a pkg install
 
 ```sh

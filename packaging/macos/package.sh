@@ -19,6 +19,9 @@
 #   MACOS_KEYCHAIN            the keychain holding them
 #   MACOS_NOTARY_KEY          base64 App Store Connect API key (.p8)
 #   MACOS_NOTARY_KEY_ID, MACOS_NOTARY_ISSUER
+#   MACOS_NOTARY_PROFILE      instead of the key: a notarytool keychain profile
+#                             (xcrun notarytool store-credentials NAME ...)
+#   MACOS_NOTARY_TIMEOUT      how long to wait for Apple (default 2h)
 #   SAX_PKG_UNSIGNED=1        build an unsigned pkg anyway (local tests)
 set -euo pipefail
 
@@ -78,6 +81,8 @@ if [ -n "${MACOS_NOTARY_KEY:-}" ] && [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
   : "${MACOS_NOTARY_KEY_ID:?}" "${MACOS_NOTARY_ISSUER:?}"
   printf '%s' "$MACOS_NOTARY_KEY" | base64 --decode > "$work/notary.p8"
   notary=(--key "$work/notary.p8" --key-id "$MACOS_NOTARY_KEY_ID" --issuer "$MACOS_NOTARY_ISSUER")
+elif [ -n "${MACOS_NOTARY_PROFILE:-}" ] && [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
+  notary=(--keychain-profile "$MACOS_NOTARY_PROFILE")
 fi
 notarize() { # notarize FILE (a zip or pkg)
   [ ${#notary[@]} -gt 0 ] || { echo "not notarized: $(basename "$1") (no MACOS_NOTARY_KEY)" >&2; return 0; }
