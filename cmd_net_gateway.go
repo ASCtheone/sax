@@ -154,7 +154,7 @@ func ensureGateway(w io.Writer, s vnet.Store, run sessionRunner) error {
 	if !needsGateway(s) || run.Alive(gateway.SessionName) {
 		return nil
 	}
-	exe, err := os.Executable()
+	exe, err := saxExe()
 	if err != nil {
 		return fmt.Errorf("start gateway: %w", err)
 	}

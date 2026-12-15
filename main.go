@@ -1394,7 +1394,7 @@ func doListThemes(args []string) {
 // caller's environment, minus any vnet settings inherited from a networked
 // pane (so a session never silently joins its parent's router).
 func launchDaemon(name string, command []string, workDir string, extraEnv ...string) error {
-	exe, err := os.Executable()
+	exe, err := saxExe()
 	if err != nil {
 		return fmt.Errorf("get executable: %w", err)
 	}

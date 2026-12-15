@@ -67,6 +67,26 @@ jobs:
           go build \
             -ldflags="-s -w" \
             -o dist/ss-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }} ./cmd/ss
+          # the modules (sxp -i): one binary each, at sax's version
+          for m in term cm vm; do
+            go build -tags "sax_$m" \
+              -ldflags="-s -w \
+              -X main.version=${{ steps.vars.outputs.version }} \
+              -X main.commit=${{ steps.vars.outputs.commit }} \
+              -X main.date=${{ steps.vars.outputs.date }}" \
+              -o "dist/sax-$m-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" .
+          done
+
+      - name: Module archives
+        if: matrix.goos != 'darwin' # package.sh makes the Mac's, signed
+        shell: bash
+        run: |
+          for m in term cm vm; do
+            stage="mod-$m"
+            mkdir -p "$stage/bin"
+            mv "dist/sax-$m-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" "$stage/bin/sax-$m${{ matrix.ext }}"
+            tar -C "$stage" -czf "dist/sax-$m-${{ matrix.goos }}-${{ matrix.goarch }}.tar.gz" .
+          done
 
       - name: Import the Developer ID certificates
         if: matrix.goos == 'darwin'
@@ -110,6 +130,26 @@ jobs:
           (cd release && sha256sum * > SHA256SUMS)
           chmod +x release/sax-linux-* release/sax-darwin-* release/ss-linux-* release/ss-darwin-* || true
           ls -la release/
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - name: Sign the module manifest
+        env:
+          SAX_RELEASE_SIGNING_KEY: ${{ secrets.SAX_RELEASE_SIGNING_KEY }}
+        run: |
+          if [ -z "$SAX_RELEASE_SIGNING_KEY" ]; then
+            # sax that trusts a key needs every release's modules.json to update
+            if grep -qv '^[[:space:]]*\(#\|$\)' internal/modules/release_keys.txt; then
+              echo "::error::SAX_RELEASE_SIGNING_KEY is not set, but sax trusts a release key: sax update and sxp -i would fail on this release"
+              exit 1
+            fi
+            echo "::warning::SAX_RELEASE_SIGNING_KEY is not set: no modules.json, so sxp -i can't install from this release"
+            exit 0
+          fi
+          go run ./cmd/sax-release manifest "${{ github.ref_name }}" release
+          (cd release && sha256sum modules.json modules.json.sig >> SHA256SUMS)
 
       - name: Create Release
         uses: softprops/action-gh-release@v3

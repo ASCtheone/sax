@@ -29,7 +29,7 @@ func cmmSystemd(ctx context.Context, g cmmGlobal, fs *flag.FlagSet, args []strin
 	if err != nil {
 		return err
 	}
-	exe, err := os.Executable()
+	exe, err := saxExe()
 	if err != nil {
 		return fmt.Errorf("locate sax: %w", err)
 	}

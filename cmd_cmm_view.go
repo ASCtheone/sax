@@ -147,7 +147,7 @@ func cmmTab(g cmmGlobal, p *types.Project, svc string) server.TabSpec {
 
 // cmmArgv is `sax cmm` with the flags that select project p from anywhere.
 func cmmArgv(g cmmGlobal, p *types.Project) []string {
-	exe, err := os.Executable()
+	exe, err := saxExe()
 	if err != nil {
 		exe = "sax"
 	}

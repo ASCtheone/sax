@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"runtime"
+
+	"golang.org/x/term"
 
 	"github.com/asc/sax/internal/modules"
 	"github.com/asc/sax/internal/updater"
@@ -53,12 +56,20 @@ func main() {
 // runModule runs module name with args: built in, else its binary in
 // place of this process.
 func runModule(name string, args []string) {
+	exe, _ := os.Executable()
+	if exe != "" {
+		// modules record and relaunch this core, not their own versioned
+		// file, which an update removes
+		os.Setenv(modules.CoreEnv, exe)
+	}
 	if run := builtinModules[name]; run != nil {
 		run(args)
 		return
 	}
-	exe, _ := os.Executable()
 	path, ok := modules.Find(name, version, exe, os.Getenv)
+	if !ok {
+		path, ok = offerModule(name, exe)
+	}
 	if !ok {
 		fmt.Fprintf(os.Stderr, "sax: the %s module isn't installed: run sxp -i %s (or sax plugin -i %s)\n", name, name, name)
 		os.Exit(1)
@@ -73,22 +84,70 @@ func runModule(name string, args []string) {
 	}
 }
 
+// offerModule asks, on a terminal, to install missing module name, and
+// returns its binary once installed.
+func offerModule(name, exe string) (string, bool) {
+	ctx := context.Background() // Ctrl-C at the prompt or during the download ends sax
+	interactive := term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stderr.Fd()))
+	installed, err := modules.Offer(ctx, name, pluginEnv(exe), interactive, os.Stdin, os.Stderr)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "sax: install the %s module: %v\n", name, err)
+		return "", false
+	}
+	if !installed {
+		return "", false
+	}
+	return modules.Find(name, version, exe, os.Getenv)
+}
+
 func doPlugin(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	exe, _ := os.Executable()
+	return modules.Plugin(ctx, args, pluginEnv(exe), os.Stdout, os.Stderr)
+}
+
+// pluginEnv is what sax plugin needs to know about this core.
+func pluginEnv(exe string) modules.Env {
 	builtin := make(map[string]bool, len(builtinModules))
 	for name := range builtinModules {
 		builtin[name] = true
 	}
-	return modules.Plugin(ctx, args, modules.Env{
-		Version: version,
-		Builtin: builtin,
-		Exe:     exe,
-		Getenv:  os.Getenv,
-		Latest:  latestRelease,
-		Probe:   modules.ProbeBinary,
-	}, os.Stdout, os.Stderr)
+	env := modules.Env{
+		Version:     version,
+		Builtin:     builtin,
+		Exe:         exe,
+		Getenv:      os.Getenv,
+		Latest:      latestRelease,
+		Probe:       modules.ProbeBinary,
+		CoreManaged: coreManaged(),
+		Reexec: func(args []string) error {
+			os.Setenv(modules.UpdatedEnv, version)
+			return modules.Exec(exe, args)
+		},
+		UpdatedFrom: os.Getenv(modules.UpdatedEnv),
+	}
+	if keys := modules.TrustedKeys(); len(keys) > 0 {
+		env.Installer = &modules.Installer{
+			Home:     modules.Home(os.Getenv),
+			Platform: modules.Platform(runtime.GOOS, runtime.GOARCH),
+			Keys:     keys,
+			Base:     modules.ReleaseBase,
+		}
+	}
+	return env
+}
+
+// coreManaged is the command that updates a core a package manager owns,
+// "" when sax updates itself.
+func coreManaged() string {
+	switch {
+	case updater.HomebrewManaged():
+		return updater.HomebrewUpgradeCommand
+	case updater.PkgManaged():
+		return updater.PkgUpgradeHint
+	}
+	return ""
 }
 
 // latestRelease is the newest sax release's version.
@@ -111,4 +170,16 @@ func latestRelease(ctx context.Context) (string, error) {
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
+}
+
+// saxExe is the sax to record in a unit file or command line, or to
+// relaunch: the core that started this module ($SAX_CORE), else this
+// binary.
+func saxExe() (string, error) {
+	if core := os.Getenv(modules.CoreEnv); core != "" {
+		if st, err := os.Stat(core); err == nil && !st.IsDir() {
+			return core, nil
+		}
+	}
+	return os.Executable()
 }

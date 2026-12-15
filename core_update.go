@@ -1,11 +1,14 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/signal"
 	"time"
 
 	"github.com/asc/sax/internal/config"
+	"github.com/asc/sax/internal/modules"
 	"github.com/asc/sax/internal/updater"
 )
 
@@ -26,6 +29,23 @@ func doSelfUpdate(force bool) {
 	}
 
 	fmt.Printf("sax: checking for updates (current: %s)...\n", version)
+
+	// a release build checks the update against the signed manifest, and
+	// brings its installed modules along
+	if version != "dev" && len(modules.TrustedKeys()) > 0 {
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+		defer stop()
+		exe, _ := os.Executable()
+		updated, err := modules.Update(ctx, pluginEnv(exe), os.Stdout)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "sax: update failed: %v\n", err)
+			os.Exit(1)
+		}
+		if !updated {
+			fmt.Printf("sax: already up to date (%s)\n", version)
+		}
+		return
+	}
 
 	latest, downloadURL, err := updater.CheckForUpdate(version)
 	if err != nil {

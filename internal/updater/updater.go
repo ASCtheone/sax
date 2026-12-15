@@ -156,3 +156,10 @@ func DownloadAndReplace(url string) error {
 
 	return replaceBinary(exe, tmpFile)
 }
+
+// ReplaceExecutable replaces the executable exe with the file tmpFile (in
+// exe's directory, so the rename stays on one filesystem). tmpFile is
+// gone afterwards, whether or not it worked.
+func ReplaceExecutable(exe, tmpFile string) error {
+	return replaceBinary(exe, tmpFile)
+}
