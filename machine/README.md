@@ -19,13 +19,13 @@ sax cm machine ssh [name] [-- cmd...]     # login shell, or a command (exit code
 - **Start:** `start` runs `sax-machine -cm -daemon -state DIR ...` detached in its own session, so the VM outlives `sax`, then waits for `machine.json`.
 - **Stop:** SIGTERM, which powers the guest off cleanly. The helper is killed after 15 s.
 - **ssh:** runs `sax-machine attach -state DIR`, which talks to sax-init's exec service through `agent.sock`.
-- **Lookup:** `sax` finds the helper at `$SAX_MACHINE_BIN`, then in the assets dir, then next to `sax`, then on PATH.
+- **Lookup:** `sax` finds the helper at `$SAX_MACHINE_BIN`, then in a package's `libexec/sax` (`<prefix>/bin/sax`, following a Homebrew or pkg link), then in the assets dir, then next to `sax`, then on PATH. The initrd comes from the package's `share/sax/machine`, else the assets dir. A package's files win because its initrd carries its own engine. The kernel and root filesystem come from the assets dir. When they are missing, `sax cm machine start` downloads them from the `guest-v*` release pinned in `internal/machine/guest_pin.go` (`machine/pin-guest.sh TAG`) and checks their sha256. A stamp file marks what sax downloaded, so a newer pin replaces only those, never the files `install-dev.sh` put there.
 
 Measured (M-series, 4 vCPU / 4 GiB): `start` to ready in 0.8 s (VM boot 0.7 s, including containerd + buildkitd).
 
+Releases sign `sax-machine` (Developer ID, hardened runtime) and ship it with the initrd in the Mac tarball, `.pkg` and Homebrew formula: see `packaging/macos/README.md`. `machine/build-initrd.sh` builds the initrd alone.
+
 Not done yet:
-- Signing `sax-machine` in the release workflow, installers and Homebrew.
-- Downloading released assets (the `guest-v*` image) instead of `install-dev.sh`.
 - Auto-start from other `sax cm` commands, and idle stop.
 
 ## Layout (module)

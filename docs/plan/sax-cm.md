@@ -571,6 +571,35 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
 - **Checked:** unit tests (the API client against a fake server, sizing, the service's pause, update and OOM paths, the agent's onlining and OOM watcher), and `vm-suite.sh` with `VM_RUNTIME=saxvm`: pause, an exec refused while paused, 1 to 2 CPUs and 256 MiB to 1 GiB live, an OOM kill with exit 137 and OOMKilled true.
 - **Not yet:** checkpoints.
 
+**8.1 part 1 (2026-12-14): the Mac release, signed and notarized.**
+- **What a release ships for the Mac:**
+  - the signed `sax-darwin-ARCH` and `ss-darwin-ARCH` (for `sax update`);
+  - `sax-darwin-ARCH.tar.gz`;
+  - `sax-VERSION-darwin-ARCH.pkg`, which installs under its own prefix, `/usr/local/sax`, and links `sax` and `ss` into `/usr/local/bin`. It is signed with the Installer identity, notarized and stapled, and installs only on its own architecture. Because it keeps to its own prefix, it never resets the owner of `/usr/local/bin` and the like, which Homebrew owns on Intel Macs.
+
+  On Apple silicon the tarball and pkg also hold the container machine:
+  - `libexec/sax/sax-machine`, Developer ID-signed with the hardened runtime and the virtualization entitlement;
+  - `libexec/sax/sax-build`;
+  - `share/sax/machine/initrd.gz`, which carries this version's engine (`machine/build-initrd.sh`).
+
+  The guest is arm64, so Intel Macs get `sax` and `ss` only. `packaging/macos/package.sh` does all of it. `keychain.sh` imports the Developer ID `.p12` into a throwaway keychain and passes identities by SHA-1, so no name or team ID appears in the public log. The secrets are listed in `packaging/macos/README.md`. Without them, a release still builds: the binaries are ad-hoc signed and not notarized, and no pkg is made.
+- **The guest image is downloaded, not packaged:**
+  - `sax cm machine start` fetches the kernel and root filesystem from the `guest-v*` release pinned in `internal/machine/guest_pin.go`, which `machine/pin-guest.sh TAG` writes from the release's `.sha256` files. The hashes are compiled into the signed binary, and each download is checked before it replaces anything.
+  - A stamp file marks what sax downloaded, so a newer pin replaces only those files, never a dev install's. While a file is swapped the stamp reads `replacing`, so a swap cut short is downloaded again. Partial files are cleared before a download.
+  - Only Apple silicon downloads the guest.
+  - The packaged layout is found from `<prefix>/bin/sax`, following Homebrew's link into its keg. Its helper and initrd win over the ones an older `install-dev.sh` left in `~/.sax/machine`, since the initrd carries this sax's engine.
+- **Homebrew:** your formulas (`packaging/homebrew/generate-formulas.sh`, published to the tap when `HOMEBREW_TAP_TOKEN` is set) now install the Mac tarball: `bin/sax`, plus the machine's helpers and initrd under the keg. `sax update` is refused for Homebrew and pkg installs, and its hints name `brew upgrade sax` or the new pkg.
+- **Also:**
+  - The release builds with the Go of `engine/go.mod` (the newest of the three modules).
+  - The release publishes a `SHA256SUMS` file.
+- **Checked:**
+  - Unit tests: the packaged and linked layouts, downloads verified, stamped, kept and replaced, a bad hash refused with nothing left behind, the pkg receipt.
+  - `package.sh` locally: arm64 and amd64 tarballs and an unsigned pkg; `sax-machine` carries the entitlement. The payload check fails CI if AppleDouble files reach the pkg.
+- **Not yet:**
+  - A `guest-v*` release has to be cut, then pinned (`machine/pin-guest.sh`). Until then a packaged machine has no guest to download, and `sax cm machine start` says what's missing.
+  - Notarization runs only once the secrets exist.
+  - apt and rpm repositories, winget, and auto-update of a pkg install come in the next parts.
+
 **7.2 part 3 (2026-12-14): sandbox logs, live policy, presets, VMs.**
 - **`sax cm sandbox logs [-f] [--tail N] NAME`**: the proxy's decisions for the sandbox (time, `allow`, `credential`, `deny` or `error`, method, `host:port`, and why it was refused). The engine keeps the last 1000 per network in memory and serves them as JSON lines at `GET /sax/networks/{ref}/egress/log?tail=N&follow=1`. With `follow`, the watch starts before the backlog is read, so a decision may show twice but is never missed. A slow reader drops decisions rather than slowing the proxy. The engine log still has every decision.
 - **`sax cm sandbox policy NAME [--add RULE]... [--remove RULE]... | [--set RULE,...]`** prints or changes the allow-list while the sandbox runs (`PUT /sax/networks/{ref}/egress`). The engine stores it on the network (so it survives an engine restart) and swaps it into the running proxy atomically. New connections follow it at once; open tunnels keep going. Credential hosts stay on the list whatever the change (removing one warns), and `--set ""` denies everything else. Rules match as the engine reads them (case, a trailing dot); removing a `@preset` takes off whichever of its hosts are there. The CLI reads, changes and writes the whole list, so two changes at the same moment can lose one.

@@ -1,0 +1,7 @@
+#!/bin/sh
+# sax's pkg installs under /usr/local/sax; put sax and ss on PATH.
+set -e
+mkdir -p /usr/local/bin
+for b in sax ss; do
+	ln -sfn /usr/local/sax/bin/$b /usr/local/bin/$b
+done

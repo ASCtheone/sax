@@ -6,10 +6,10 @@ name: Machine
 # end-to-end tests run locally.
 on:
   pull_request:
-    paths: ["machine/**", ".github/workflows/machine.yml"]
+    paths: ["machine/**", "packaging/macos/**", "packaging/homebrew/**", ".github/workflows/machine.yml", ".github/workflows/release.yml"]
   push:
     branches: [main]
-    paths: ["machine/**"]
+    paths: ["machine/**", "packaging/macos/**"]
 
 permissions:
   contents: read
@@ -36,6 +36,46 @@ jobs:
         run: |
           GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -o /tmp/sax-init ./cmd/sax-init
           go build -o /tmp/sax-machine ./cmd/sax-machine
+
+  # the release's Mac packaging, unsigned (the signing secrets are only
+  # for tags): the tarball's layout, the entitlement, a clean pkg payload,
+  # and the Homebrew formula rendered from the result
+  package:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: engine/go.mod # the newest of the three modules
+      - name: Package (arm64, amd64)
+        run: |
+          mkdir -p dist
+          for arch in arm64 amd64; do
+            GOARCH=$arch CGO_ENABLED=0 go build -ldflags='-s -w -X main.version=v0.0.0' -o dist/sax-darwin-$arch .
+            GOARCH=$arch CGO_ENABLED=0 go build -ldflags='-s -w' -o dist/ss-darwin-$arch ./cmd/ss
+            SAX_PKG_UNSIGNED=1 packaging/macos/package.sh $arch dist v0.0.0
+          done
+          ls -la dist
+      - name: Check
+        run: |
+          tar -tzf dist/sax-darwin-arm64.tar.gz | sort > /tmp/arm64.txt
+          for f in ./bin/sax ./bin/ss ./libexec/sax/sax-machine ./libexec/sax/sax-build ./share/sax/machine/initrd.gz; do
+            grep -qx "$f" /tmp/arm64.txt || { echo "missing $f"; exit 1; }
+          done
+          ! tar -tzf dist/sax-darwin-amd64.tar.gz | grep -q libexec || exit 1
+          mkdir x && tar -xzf dist/sax-darwin-arm64.tar.gz -C x
+          codesign -d --entitlements - x/libexec/sax/sax-machine 2>&1 | grep -q com.apple.security.virtualization
+          x/bin/sax --version | grep -q v0.0.0
+          pkgutil --payload-files dist/sax-0.0.0-darwin-arm64.pkg | grep -qx './libexec/sax/sax-machine'
+          pkgutil --expand dist/sax-0.0.0-darwin-arm64.pkg pkg-arm64 && pkgutil --expand dist/sax-0.0.0-darwin-amd64.pkg pkg-amd64
+          grep -q 'hostArchitectures="arm64"' pkg-arm64/Distribution
+          grep -q 'hostArchitectures="x86_64"' pkg-amd64/Distribution
+          grep -q 'install-location="/usr/local/sax"' pkg-arm64/*.pkg/PackageInfo
+          test -x pkg-arm64/*.pkg/Scripts/postinstall
+          for f in sax-linux-arm64 sax-linux-amd64 ss-linux-arm64 ss-linux-amd64; do echo stub > dist/$f; done
+          packaging/homebrew/generate-formulas.sh v0.0.0 dist formulas
+          ruby -c formulas/sax.rb formulas/ss.rb
+          grep -q 'sax-darwin-arm64.tar.gz' formulas/sax.rb
 
   # sax-init's own tests (linux only), on both architectures it ships for
   guest:

@@ -18,6 +18,17 @@ curl -fsSL https://hexl.io/fx/l-sax | bash
 irm https://hexl.io/fx/w-sax | iex
 ```
 
+**Mac installer**: download `sax-<version>-darwin-arm64.pkg` (Apple silicon) or `-amd64.pkg` (Intel) from [Releases](https://github.com/ASCtheone/sax/releases/latest) and open it. It is signed and notarized, and installs `sax`, `ss` and, on Apple silicon, the container machine under `/usr/local/sax`, with `sax` and `ss` linked into `/usr/local/bin`. Install a newer pkg to update.
+
+**Homebrew** (macOS / Linux):
+
+```bash
+brew install tekcore-technologie/tap/sax   # sax
+brew install tekcore-technologie/tap/ss    # the sax shell
+```
+
+Update with `brew upgrade sax ss` (`sax update` is disabled for Homebrew installs). Add `--HEAD` to build from source.
+
 **Manual**: Download the latest binary from [Releases](https://github.com/ASCtheone/sax/releases) and add it to your PATH.
 
 **From source**:

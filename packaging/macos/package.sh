@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# Package sax for one Mac architecture: sign (Developer ID, hardened
+# runtime; sax-machine with the virtualization entitlement), notarize,
+# and build sax-darwin-ARCH.tar.gz and sax-VERSION-darwin-ARCH.pkg.
+#
+# Usage: packaging/macos/package.sh ARCH DIST VERSION
+#   DIST holds sax-darwin-ARCH and ss-darwin-ARCH (replaced by the signed
+#   ones); the tarball and pkg are written there too.
+#
+# Layout (the pkg installs it under /usr/local/sax and links bin/sax and
+# bin/ss into /usr/local/bin; Homebrew installs it under its keg):
+#   bin/sax, bin/ss
+#   libexec/sax/sax-machine, libexec/sax/sax-build     (arm64: the machine)
+#   share/sax/machine/initrd.gz                         (arm64: the engine)
+#
+# Env, all optional (without them: ad-hoc signed, not notarized, no pkg):
+#   MACOS_SIGN_IDENTITY       Developer ID Application identity (name or SHA-1)
+#   MACOS_INSTALLER_IDENTITY  Developer ID Installer identity, for the pkg
+#   MACOS_KEYCHAIN            the keychain holding them
+#   MACOS_NOTARY_KEY          base64 App Store Connect API key (.p8)
+#   MACOS_NOTARY_KEY_ID, MACOS_NOTARY_ISSUER
+#   SAX_PKG_UNSIGNED=1        build an unsigned pkg anyway (local tests)
+set -euo pipefail
+
+if [ "$#" -ne 3 ]; then
+  echo "usage: $0 ARCH DIST VERSION" >&2
+  exit 2
+fi
+arch=$1 dist=$(cd "$2" && pwd) version=$3
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+case "$arch" in arm64 | amd64) ;; *) echo "error: arch '$arch'" >&2; exit 1 ;; esac
+pkgversion=${version#v}
+[[ "$pkgversion" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || pkgversion=0.0.0
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+stage="$work/root"
+mkdir -p "$stage/bin"
+cp "$dist/sax-darwin-$arch" "$stage/bin/sax"
+cp "$dist/ss-darwin-$arch" "$stage/bin/ss"
+
+if [ "$arch" = arm64 ]; then # the machine's guest is arm64: Apple silicon only
+  mkdir -p "$stage/libexec/sax" "$stage/share/sax/machine"
+  (cd "$repo/machine" && GOARCH=arm64 CGO_ENABLED=1 go build -trimpath -ldflags='-s -w' -o "$stage/libexec/sax/sax-machine" ./cmd/sax-machine)
+  (cd "$repo/engine" && GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$stage/libexec/sax/sax-build" ./cmd/sax-build)
+  VERSION=$version "$repo/machine/build-initrd.sh" "$work/initrd" >/dev/null
+  cp "$work/initrd/initrd.gz" "$stage/share/sax/machine/initrd.gz"
+fi
+
+# no extended attributes (quarantine, provenance) or AppleDouble files in
+# the tarball and pkg
+export COPYFILE_DISABLE=1
+xattr -cr "$stage" 2>/dev/null || true
+
+# --- sign ---
+kc=()
+[ -n "${MACOS_KEYCHAIN:-}" ] && kc=(--keychain "$MACOS_KEYCHAIN")
+sign() { # sign FILE [ENTITLEMENTS]
+  local ent=()
+  [ -n "${2:-}" ] && ent=(--entitlements "$2")
+  if [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
+    codesign --force --options runtime --timestamp ${kc[@]+"${kc[@]}"} ${ent[@]+"${ent[@]}"} -s "$MACOS_SIGN_IDENTITY" "$1"
+  else
+    codesign --force ${ent[@]+"${ent[@]}"} -s - "$1"
+  fi
+}
+sign "$stage/bin/sax"
+sign "$stage/bin/ss"
+if [ -d "$stage/libexec/sax" ]; then
+  sign "$stage/libexec/sax/sax-machine" "$repo/machine/vz.entitlements"
+  sign "$stage/libexec/sax/sax-build"
+fi
+for f in $(find "$stage" -type f -perm -u+x); do codesign --verify --strict "$f"; done
+
+# --- notarize ---
+notary=()
+if [ -n "${MACOS_NOTARY_KEY:-}" ] && [ -n "${MACOS_SIGN_IDENTITY:-}" ]; then
+  : "${MACOS_NOTARY_KEY_ID:?}" "${MACOS_NOTARY_ISSUER:?}"
+  printf '%s' "$MACOS_NOTARY_KEY" | base64 --decode > "$work/notary.p8"
+  notary=(--key "$work/notary.p8" --key-id "$MACOS_NOTARY_KEY_ID" --issuer "$MACOS_NOTARY_ISSUER")
+fi
+notarize() { # notarize FILE (a zip or pkg)
+  [ ${#notary[@]} -gt 0 ] || { echo "not notarized: $(basename "$1") (no MACOS_NOTARY_KEY)" >&2; return 0; }
+  local out id status
+  # a non-zero exit (Invalid, a timeout) still prints the log below
+  out=$(xcrun notarytool submit "$1" "${notary[@]}" --wait --timeout 30m --output-format json) || true
+  id=$(plutil -extract id raw - <<<"$out" 2>/dev/null || true)
+  status=$(plutil -extract status raw - <<<"$out" 2>/dev/null || echo "no answer: $out")
+  if [ "$status" != Accepted ]; then
+    [ -z "$id" ] || xcrun notarytool log "$id" "${notary[@]}" >&2 || true
+    echo "error: notarization of $(basename "$1"): $status" >&2
+    return 1
+  fi
+  echo "notarized $(basename "$1") ($id)" >&2
+}
+(cd "$stage" && ditto -c -k --keepParent . "$work/notarize.zip")
+notarize "$work/notarize.zip"
+
+cp "$stage/bin/sax" "$dist/sax-darwin-$arch"
+cp "$stage/bin/ss" "$dist/ss-darwin-$arch"
+tar -C "$stage" -czf "$dist/sax-darwin-$arch.tar.gz" .
+
+# --- pkg ---
+if [ -z "${MACOS_INSTALLER_IDENTITY:-}" ] && [ "${SAX_PKG_UNSIGNED:-}" != 1 ]; then
+  echo "no MACOS_INSTALLER_IDENTITY: no .pkg" >&2
+  exit 0
+fi
+pkg="$dist/sax-$pkgversion-darwin-$arch.pkg"
+# its own prefix, so the pkg never resets /usr/local/{bin,share,libexec}'s
+# owner (Homebrew's, on Intel); the postinstall links sax and ss
+pkgbuild --root "$stage" --install-location /usr/local/sax --identifier io.github.asctheone.sax \
+  --version "$pkgversion" --scripts "$repo/packaging/macos/scripts" --filter '\.DS_Store$' \
+  "$work/sax-component.pkg" >/dev/null
+if pkgutil --payload-files "$work/sax-component.pkg" | grep -q '/\._'; then
+  # AppleDouble files from an attribute xattr -c couldn't remove (macOS's
+  # com.apple.provenance, in sandboxed shells)
+  echo "${CI:+::error::}the pkg's payload holds ._ files" >&2
+  [ -z "${CI:-}" ] || exit 1
+fi
+# installable only on the architecture it was built for
+hostarch=arm64
+[ "$arch" = amd64 ] && hostarch=x86_64
+productbuild --synthesize --package "$work/sax-component.pkg" "$work/distribution.xml" >/dev/null
+sed -i '' -E "s/hostArchitectures=\"[^\"]*\"/hostArchitectures=\"$hostarch\"/" "$work/distribution.xml"
+grep -q "hostArchitectures=\"$hostarch\"" "$work/distribution.xml" || { echo "error: no hostArchitectures in the distribution" >&2; exit 1; }
+sign_pkg=()
+[ -n "${MACOS_INSTALLER_IDENTITY:-}" ] && sign_pkg=(${kc[@]+"${kc[@]}"} --sign "$MACOS_INSTALLER_IDENTITY")
+productbuild --distribution "$work/distribution.xml" --package-path "$work" ${sign_pkg[@]+"${sign_pkg[@]}"} "$pkg" >/dev/null
+if [ -n "${MACOS_INSTALLER_IDENTITY:-}" ]; then
+  notarize "$pkg"
+  [ ${#notary[@]} -eq 0 ] || xcrun stapler staple "$pkg"
+fi
+echo "built $pkg" >&2

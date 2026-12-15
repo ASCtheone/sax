@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"time"
@@ -23,7 +24,10 @@ type machineManager interface {
 // Tests replace these so they never start a VM.
 var (
 	newMachineManager = func() (machineManager, error) { return machine.NewManager() }
-	findMachineAssets = func() (machine.Assets, error) {
+	findMachineAssets = func(ctx context.Context) (machine.Assets, error) {
+		if err := machine.EnsureGuest(ctx, os.Getenv, io.Discard); err != nil {
+			return machine.Assets{}, err
+		}
 		exe, _ := os.Executable()
 		return machine.FindAssets(os.Getenv, exe)
 	}
@@ -136,7 +140,7 @@ func startConfig(m machineManager, name string, a toolArgs) (machine.Config, err
 	return cfg, cfg.Validate()
 }
 
-func cmMachineStart(_ context.Context, a toolArgs) (any, error) {
+func cmMachineStart(ctx context.Context, a toolArgs) (any, error) {
 	name := a.machineName()
 	if machine.NativeOnly() {
 		return nil, fmt.Errorf("on Linux the engine is a systemd service: sudo systemctl start sax-engine sax-buildkitd")
@@ -155,7 +159,7 @@ func cmMachineStart(_ context.Context, a toolArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	assets, err := findMachineAssets()
+	assets, err := findMachineAssets(ctx)
 	if err != nil {
 		return nil, err
 	}
