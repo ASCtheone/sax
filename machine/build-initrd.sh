@@ -11,7 +11,7 @@ REPO=$(cd .. && pwd)
 OUT=${1:-out}
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
-VERSION=${VERSION:-$(cd "$REPO" && git describe --tags --always --dirty 2>/dev/null || echo dev)}
+VERSION=${VERSION:-$(cd "$REPO" && git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo dev)}
 COMMIT=${COMMIT:-$(cd "$REPO" && git rev-parse --short HEAD 2>/dev/null || echo "")}
 export GOOS=linux GOARCH=arm64 CGO_ENABLED=0
 
