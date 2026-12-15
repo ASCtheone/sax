@@ -492,7 +492,25 @@ sxp -i         # update sax and every installed module
 
 Modules move in lockstep with sax: `sxp -i` updates sax itself first when a newer release is out (or says which `brew`/pkg command does), then installs the modules at its version. Every download is checked against the release's signed `modules.json`. A command whose module is missing asks to install it.
 
-Short names: `sxcm` is `sax cm`, `sxvm` is `sax vm`, `sxp` is `sax plugin`. See [docs/plan/sax-modules.md](docs/plan/sax-modules.md).
+### Short names and short forms
+
+Each module command has a short name, and its commands have short forms. Every command works both ways, and help and error messages name it the way you typed it: `sxcm help` shows `usage: sxcm build ...`, while `sax cm help` shows `usage: sax cm build ...`.
+
+| Command | Short name | Short forms |
+|---|---|---|
+| `sax plugin` | `sxp` | `ls` (list), `i` (install, also `-i`) |
+| `sax cm` | `sxcm` | `b` (build), `ctx` (context), `sb` (sandbox), `m` (machine) |
+| `sax cm machine` | `sxcm m` | `up` (start), `down` (stop), `st` (status), `sh` (ssh), `ls`, `rm`, `df` |
+| `sax vm` | `sxvm` | `st` (status), `v` (version) |
+
+```bash
+sax cm machine status     # the long way
+sxcm m st                 # the same
+sax plugin install cm     # = sxp i cm = sxp -i cm
+sxvm v                    # = sax vm version
+```
+
+See [docs/plan/sax-modules.md](docs/plan/sax-modules.md).
 
 ## Architecture
 

@@ -75,6 +75,12 @@ The signature is ed25519. The private key is a GitHub secret (`SAX_RELEASE_SIGNI
    - Done in part 1: the initrd's second copy of sax-init, `/bin/sax-init`, is now a symlink to `/init`, which keeps it on the guest's PATH for clock sync (21.4 MB → 18.7 MB).
    - Later: the engine's `POST /build`, so the Mac needs no `sax-build`.
 
+## Names
+
+- **Short names** (`sxp`, `sxcm`, `sxvm`) are links to the core; it reads its argv[0] (`modules.Alias`).
+- **Help follows the name typed.** The core puts how the command was typed in `SAX_PROG` ("sxcm" or "sax cm", from `modules.InvokedAs`) before it runs the module; a module binary (`sax-cm`) keeps it. `modules.Says` rewrites "sax cm" (not "sax cmm") in help and error messages, and `modules.Usage` adds "sxcm is short for sax cm.".
+- **Short forms** (`modules.Expand`): plugin `ls`, `i`; cm `b`, `ctx`, `sb`, `m`; cm machine `up`, `down`, `st`, `sh`; vm `st`, `v`. Only the first word of each level is expanded.
+
 ## Open risks
 
 - Existing `sax mcp` setups point at the `sax` binary. Dispatch keeps `sax mcp` working, but the term module has to be installed. The first run offers it.
