@@ -82,8 +82,9 @@ fi
 notarize() { # notarize FILE (a zip or pkg)
   [ ${#notary[@]} -gt 0 ] || { echo "not notarized: $(basename "$1") (no MACOS_NOTARY_KEY)" >&2; return 0; }
   local out id status
-  # a non-zero exit (Invalid, a timeout) still prints the log below
-  out=$(xcrun notarytool submit "$1" "${notary[@]}" --wait --timeout 30m --output-format json) || true
+  # a non-zero exit (Invalid, a timeout) still prints the log below. A
+  # team's first submissions can sit "In Progress" for an hour or more.
+  out=$(xcrun notarytool submit "$1" "${notary[@]}" --wait --timeout "${MACOS_NOTARY_TIMEOUT:-2h}" --output-format json) || true
   id=$(plutil -extract id raw - <<<"$out" 2>/dev/null || true)
   status=$(plutil -extract status raw - <<<"$out" 2>/dev/null || echo "no answer: $out")
   if [ "$status" != Accepted ]; then

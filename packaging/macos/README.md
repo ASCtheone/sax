@@ -43,6 +43,8 @@ Without the secrets below, a release still builds. The binaries are then ad-hoc 
 
 `keychain.sh` imports the `.p12` into a throwaway keychain. It passes the identities to `package.sh` by SHA-1 hash, so no name or team ID appears in the public log, and the keychain is deleted after the job.
 
+Each notarization waits up to 2 hours (`MACOS_NOTARY_TIMEOUT`, a notarytool duration such as `90m`). Apple can hold a team's first submissions for an hour or more; later ones usually take minutes.
+
 ## Locally
 
 ```sh
