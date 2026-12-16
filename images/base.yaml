@@ -1,0 +1,6 @@
+# ghcr.io/asctheone/sax-agent:base: Debian 13, the tools every image has
+# (git, curl, jq, ...), gh, ripgrep and fd. No language, no agent CLI.
+# sax cm image build -f images/base.yaml
+name: base
+versions: native
+tools: [gh, ripgrep, fd]

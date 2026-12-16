@@ -149,6 +149,13 @@ Published to `ghcr.io/asctheone/sax-agent`, for linux/arm64 and linux/amd64:
    - The MCP tools.
    - Done (2026-12-16): `@image` / `--allow-preset image` reads `io.sax.image.presets` from the image when the sandbox starts (only known presets: a label naming a host or `*` is refused; policy changes refuse `@image`). The `google` and `copilot` presets. The image's `USER agent` applies unless `-u` overrides it, so no change was needed there. MCP tools `sax_cm_image_catalog`, `sax_cm_image_dockerfile`, `sax_cm_image_build`, and `allow_preset ["image"]` on `sax_cm_sandbox_run`.
 4. **Prebuilt images.** The `images/` recipes, the weekly workflow, and ghcr publishing.
+   - Done (2026-12-16):
+     - `sax cm build` takes `--platform`, `--push`, `--sbom` and `--provenance`.
+     - `sax cm image build` takes `--platform` and `--push` (which adds an SBOM and max provenance, and needs `-t`).
+     - Recipes `base`, `node` and `python` join the three `full` ones; a recipe's name is its tag.
+     - `agent-images.yml` builds and tests every recipe on both architectures for PRs and main. Weekly (Mondays) or on a manual run with `publish`, it rebuilds without the cache, pushes each architecture by digest with an SBOM and provenance, then tags `RECIPE` and `RECIPE-YYYY-MM-DD` over both.
+     - The MCP build tool doesn't push: publishing stays a person's call.
+     - New ghcr packages start private: the package is made public once, by hand, after the first publish.
 5. **More components.** Java, Ruby, Bun, Deno, PHP, .NET, C/C++ (clang, cmake), Zig, and Playwright.
 
 ## Risks

@@ -501,6 +501,14 @@ sax cm image build -f images/full-native.yaml     # sax-agent/full
 sax cm sandbox run --vm --allow-preset image sax-agent/full claude
 ```
 
+Prebuilt images, rebuilt every week with updated packages, for amd64 and arm64: `ghcr.io/asctheone/sax-agent:base`, `node`, `python`, `full`, `full-mise` and `full-pyenv` (each also dated, `full-2026-12-21`). `sax cm sandbox run` pulls them:
+
+```sh
+sax cm sandbox run --vm --allow-preset image ghcr.io/asctheone/sax-agent:full claude
+```
+
+`sax cm image build --platform linux/amd64,linux/arm64 --push -t REGISTRY/NAME:TAG` publishes your own, with an SBOM and provenance.
+
 `--allow-preset image` opens the network hosts the image's tools need (npm, PyPI, the agents' APIs), read from the label the build sets. Agents reach the same through the MCP tools `sax_cm_image_catalog`, `sax_cm_image_dockerfile` and `sax_cm_image_build`.
 
 `sax cm image dockerfile` prints the Dockerfile a recipe makes. Every build ends by running each component's check, so an image is tagged only when everything in it works.

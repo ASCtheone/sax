@@ -1,0 +1,7 @@
+# ghcr.io/asctheone/sax-agent:python: base, with Python 3.13 (uv).
+# sax cm image build -f images/python.yaml
+name: python
+versions: native
+languages:
+  python: "3.13"
+tools: [gh, ripgrep, fd]

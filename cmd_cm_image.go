@@ -17,13 +17,15 @@ import (
 
 const cmImageUsage = `usage: sax cm image new [--from FILE] [-o FILE] [--force] [-t TAG] [--machine M]
        sax cm image build [-f sax-image.yaml] [-t TAG] [--refresh] [--machine M]
+                          [--platform P,...] [--push]
        sax cm image dockerfile [-f sax-image.yaml]
        sax cm image catalog
 
 An agent image is a development environment for agents: a base, a
 version-manager style, and the languages, tools and agent CLIs a recipe
 (sax-image.yaml) picks. It is an OCI image; run it as a microVM sandbox:
-sax cm sandbox run --vm sax-agent/NAME.
+sax cm sandbox run --vm sax-agent/NAME. Prebuilt ones, rebuilt weekly:
+ghcr.io/asctheone/sax-agent:base, node, python, full (full-mise, full-pyenv).
 
 new         the builder: asks for a name, a base, the version managers, the
             languages and their versions, tools and agent CLIs, then saves
@@ -31,6 +33,9 @@ new         the builder: asks for a name, a base, the version managers, the
 build       builds the recipe (default ./sax-image.yaml) on the machine's
             BuildKit as sax-agent/NAME (-t: another tag). --refresh builds
             without the cache, for updated packages and the newest versions.
+            --platform builds for others too (linux/amd64,linux/arm64; the
+            machine keeps its own); --push sends the image to -t's registry
+            with an SBOM and provenance.
 dockerfile  prints the Dockerfile the recipe makes.
 catalog     what a recipe can pick, and the version-manager styles.
 
@@ -70,7 +75,8 @@ func doCMImage(args []string, out, errOut io.Writer, build func([]string) int) i
 // imageFlags are the flags image's commands share.
 type imageFlags struct {
 	file, tag, machine string
-	refresh            bool
+	platform           string // --platform, passed to sax cm build
+	refresh, push      bool
 }
 
 func parseImageFlags(cmd string, args []string, errOut io.Writer, withBuild bool) (imageFlags, error) {
@@ -82,16 +88,24 @@ func parseImageFlags(cmd string, args []string, errOut io.Writer, withBuild bool
 		fs.StringVar(&f.tag, "t", "", "the image's tag (default sax-agent/NAME)")
 		fs.StringVar(&f.machine, "machine", "default", "the machine to build on")
 		fs.BoolVar(&f.refresh, "refresh", false, "build without the cache")
+		fs.StringVar(&f.platform, "platform", "", "platforms to build, such as linux/amd64,linux/arm64")
+		fs.BoolVar(&f.push, "push", false, "push to the -t registry, with an SBOM and provenance")
 	}
 	if err := fs.Parse(args); err != nil {
 		return f, err
 	}
-	if fs.NArg() > 0 {
-		err := fmt.Errorf("unexpected %q", fs.Arg(0))
-		fmt.Fprintln(errOut, says("cm", "sax cm image "+cmd+": "+err.Error()))
-		return f, err
+	var err error
+	switch {
+	case fs.NArg() > 0:
+		err = fmt.Errorf("unexpected %q", fs.Arg(0))
+	case f.push && f.tag == "":
+		// sax-agent/NAME would mean Docker Hub's sax-agent account
+		err = errors.New("--push needs -t REGISTRY/NAME:TAG")
 	}
-	return f, nil
+	if err != nil {
+		fmt.Fprintln(errOut, says("cm", "sax cm image "+cmd+": "+err.Error()))
+	}
+	return f, err
 }
 
 // readRecipe reads and checks the recipe file.
@@ -161,8 +175,17 @@ func cmImageBuild(args []string, out, errOut io.Writer, build func([]string) int
 	if f.refresh {
 		buildArgs = append(buildArgs, "--no-cache", "--pull")
 	}
+	if f.platform != "" {
+		buildArgs = append(buildArgs, "--platform", f.platform)
+	}
+	if f.push {
+		buildArgs = append(buildArgs, "--push", "--sbom", "--provenance=mode=max")
+	}
 	if code := build(append(buildArgs, dir)); code != 0 {
 		return code
+	}
+	if f.push {
+		fmt.Fprintf(out, "pushed %s\n", tag)
 	}
 	fmt.Fprintf(out, "built %s (needs %s): sax cm sandbox run --vm --allow-preset image %s\n", tag, strings.Join(r.Presets(), ","), tag)
 	return 0
