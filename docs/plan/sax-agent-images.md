@@ -141,7 +141,7 @@ Published to `ghcr.io/asctheone/sax-agent`, for linux/arm64 and linux/amd64:
    - Components: Node/TS, Python, Go, Rust, the always-present tools, gh/ripgrep/jq/fd, and the four agent CLIs.
    - Commands: `sax cm image build`, `dockerfile`, `catalog`.
    - CI builds one recipe per style on Linux and runs the checks.
-2. **The builder.** `sax cm image new`, with `--from`.
+2. **The builder.** `sax cm image new`, with `--from`. Done (2026-12-16): `internal/imageform`, a bubbletea form with one screen per question and the summary (size, what's added, the network presets). It saves the recipe (`-o`, or `--from`'s file; it won't overwrite another file without `--force`), then builds it or not.
 3. **Sandbox integration.**
    - The image's labels feed `--allow-preset image`.
    - The `google` and `copilot` presets.
