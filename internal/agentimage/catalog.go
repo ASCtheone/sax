@@ -107,6 +107,11 @@ func npmGlobal(s Style, pkgs ...string) Steps {
 	return Steps{User: []string{"npm install -g " + strings.Join(pkgs, " ")}}
 }
 
+// nodeApt is what Node's official binaries load besides glibc: slim
+// bases lack libatomic (build-essential brings it, so only images without
+// it showed).
+var nodeApt = []string{"libatomic1"}
+
 var node = Component{
 	Name: "node", Kind: Language, Default: "lts", SizeMB: 250,
 	Summary: "Node.js with npm (JavaScript)",
@@ -114,7 +119,9 @@ var node = Component{
 	Checks:  []string{"node --version", "npm --version"},
 	Steps: func(s Style, v string) Steps {
 		if s == Mise {
-			return miseUse("node@" + v)
+			st := miseUse("node@" + v)
+			st.Apt = nodeApt
+			return st
 		}
 		install, alias := v, v
 		switch v {
@@ -125,6 +132,7 @@ var node = Component{
 		}
 		nvm := Home + "/.nvm"
 		return Steps{
+			Apt: nodeApt,
 			User: []string{
 				"curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/" + nvmVersion + "/install.sh | PROFILE=/dev/null bash",
 				fmt.Sprintf(`. "$NVM_DIR/nvm.sh" && nvm install %s && nvm alias default %s && ln -sfn "$NVM_DIR/versions/node/$(nvm version default)" "$NVM_DIR/current"`, install, alias),
