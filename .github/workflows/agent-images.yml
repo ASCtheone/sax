@@ -41,6 +41,14 @@ jobs:
           mkdir ctx
           go run . cm image dockerfile -f images/${{ matrix.recipe }}.yaml > ctx/Dockerfile
           cat ctx/Dockerfile
+      - name: The base image, from Docker Hub's mirror
+        # the runners' Docker Hub login can fail (401, then 429 for every
+        # job): take the base from mirror.gcr.io, anonymously
+        run: |
+          docker logout || true
+          base=$(sed -n 's/^FROM //p' ctx/Dockerfile)
+          docker pull "mirror.gcr.io/library/$base"
+          docker tag "mirror.gcr.io/library/$base" "$base"
       - name: Build (runs every component's check)
         run: docker build --progress plain -t agent-test ctx
       - name: Run as an agent does
