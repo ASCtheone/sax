@@ -490,7 +490,7 @@ sxp -i cm      # install a module into ~/.sax/modules, or update it
 sxp -i         # update sax and every installed module
 ```
 
-Modules move in lockstep with sax: `sxp -i` updates sax itself first when a newer release is out (or says which `brew`, `apt` or `dnf` command does), then installs the modules at its version. Every download is checked against the release's signed `modules.json`. A command whose module is missing asks to install it.
+Modules move in lockstep with sax: `sxp -i` updates sax itself first when a newer release is out (or says which `brew`, `apt` or `dnf` command does), then installs the modules at its version. Every download is checked against the release's signed `modules.json`. A command whose module is missing asks to install it. `sax help` works without any module: it lists every command and the module it comes from (with term installed, it is term's full help). A word that isn't a command shows that help, with the closest command: `sax pluggin` says `did you mean "plugin"?`.
 
 ### Short names and short forms
 
