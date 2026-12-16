@@ -1,0 +1,56 @@
+name: Agent images
+
+# sax cm image (docs/plan/sax-agent-images.md): the recipes in images/
+# build for real, one per version-manager style on each architecture. The
+# Dockerfile's last step runs every component's check, so a build only
+# passes when node, python, go, cargo and the agent CLIs all work.
+on:
+  pull_request:
+    paths:
+      - "internal/agentimage/**"
+      - "images/**"
+      - "cmd_cm_image.go"
+      - ".github/workflows/agent-images.yml"
+  push:
+    branches: [main]
+    paths:
+      - "internal/agentimage/**"
+      - "images/**"
+      - "cmd_cm_image.go"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        recipe: [full-native, full-mise, full-pyenv]
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Generate the Dockerfile
+        run: |
+          mkdir ctx
+          go run . cm image dockerfile -f images/${{ matrix.recipe }}.yaml > ctx/Dockerfile
+          cat ctx/Dockerfile
+      - name: Build (runs every component's check)
+        run: docker build --progress plain -t agent-test ctx
+      - name: Run as an agent does
+        run: |
+          set -e
+          test "$(docker run --rm agent-test id -u)" = 1000
+          # a plain exec, no shell profile: the tools must be on PATH
+          docker run --rm agent-test node -e 'console.log(process.version)'
+          docker run --rm agent-test python -c 'import sys; print(sys.version)'
+          docker run --rm agent-test go version
+          docker run --rm agent-test cargo --version
+          docker run --rm agent-test claude --version
+          docker images agent-test --format '{{.Size}}'

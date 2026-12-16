@@ -23,6 +23,7 @@ const cmUsage = `usage: sax cm build [--machine name] [docker build flags] PATH
                                              build a Dockerfile on the machine's BuildKit
        sax cm context [name|ls|rm|default]  point the docker CLI at a machine
        sax cm sandbox run|ls|rm ...         agent sandboxes: egress allow-list, workspace at the same path
+       sax cm image build|dockerfile|catalog  agent images: languages, tools and agent CLIs from a recipe
        sax cm machine <command> [name]      container machines (Linux VMs for containers)
        sax cm machine start [name] [--cpus N] [--mem MiB] [--disk GiB] [--no-home]
        sax cm machine stop [name]
@@ -32,7 +33,7 @@ const cmUsage = `usage: sax cm build [--machine name] [docker build flags] PATH
        sax cm machine df [name]                     data disk usage
        sax cm machine rm [name] [-f]                delete it and its data disk (-f: stop first)
 
-short forms: b (build), ctx (context), sb (sandbox), m (machine);
+short forms: b (build), ctx (context), sb (sandbox), m (machine), img (image);
 machine: up (start), down (stop), st (status), sh (ssh). sax cm m st is
 sax cm machine status.
 
@@ -46,7 +47,7 @@ func init() { builtinModules["cm"] = func(args []string) { doCM(args[1:]) } }
 
 // cmAliases and cmMachineAliases are the short forms of cm's commands.
 var (
-	cmAliases        = map[string]string{"b": "build", "ctx": "context", "sb": "sandbox", "m": "machine"}
+	cmAliases        = map[string]string{"b": "build", "ctx": "context", "sb": "sandbox", "m": "machine", "img": "image"}
 	cmMachineAliases = map[string]string{"up": "start", "down": "stop", "st": "status", "sh": "ssh"}
 )
 
@@ -57,6 +58,9 @@ func doCM(args []string) {
 	}
 	if len(args) > 0 && args[0] == "sandbox" {
 		os.Exit(doCMSandbox(args[1:], os.Stdout, os.Stderr))
+	}
+	if len(args) > 0 && args[0] == "image" {
+		os.Exit(doCMImage(args[1:], os.Stdout, os.Stderr, cmBuild))
 	}
 	if len(args) > 0 && args[0] == "context" {
 		os.Exit(doCMContext(args[1:], os.Stdout))

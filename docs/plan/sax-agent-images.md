@@ -70,7 +70,6 @@ languages:
 tools: [gh, ripgrep, jq]
 agents: [claude-code, codex]
 sudo: false
-platforms: [linux/arm64]   # add linux/amd64 for both
 ```
 
 ## Commands
@@ -79,12 +78,13 @@ The new group is `sax cm image`, short form `sxcm img`.
 
 ```
 sax cm image new [--from sax-image.yaml]     the builder: asks, saves the recipe, builds
-sax cm image build [-f sax-image.yaml] [--push REF] [--refresh] [--platform P,...]
+sax cm image build [-f sax-image.yaml] [-t TAG] [--refresh] [--machine M]
 sax cm image dockerfile [-f sax-image.yaml]  print the generated Dockerfile
 sax cm image catalog                         languages, tools and agents, with versions
 ```
 
 - `--refresh` builds without cache, to pick up updated packages and the newest LTS versions.
+- `sax cm build` has no `--platform` or `--push` yet, so phase 1 builds for the machine's own architecture. Push with the Docker CLI on the machine's context (`sax cm context`). `--push` and `--platform` come with phase 4.
 - Running an image stays with sandboxes: `sax cm sandbox run --vm --allow-preset image sax-agent/agent-web claude`. `--allow-preset image` allows the hosts from the image's `io.sax.image.presets` label. Nothing is allowed by default, as today.
 
 ### The builder (`sax cm image new`)
@@ -97,7 +97,7 @@ A bubbletea form, one step per screen (bubbletea is already a dependency of sax)
 4. **Languages** (multi-select). Then a version for each one picked: default lts or latest, editable.
 5. **Tools** (multi-select).
 6. **Agent CLIs** (multi-select).
-7. **Options.** sudo on or off, and the platforms.
+7. **Options.** sudo on or off.
 8. **Summary.** The recipe, the image size estimate, and the dependencies added automatically (Node for Codex). Then: save the recipe, build, or build and push.
 
 `--from` starts from a recipe, to edit it. Without a terminal, `new` refuses and points to `build -f`.
@@ -105,7 +105,7 @@ A bubbletea form, one step per screen (bubbletea is already a dependency of sax)
 ## Where the code goes
 
 - **`internal/agentimage`** (new, pure Go, no I/O):
-  - **The catalogue:** components as data, embedded YAML. Each component has its install steps per style, dependencies, check command, egress presets and size hint.
+  - **The catalogue:** components as Go data (`catalog.go`). Each component has its install steps per style, dependencies, check commands, egress presets and size hint. The version managers' versions are pinned there.
   - **The recipe:** parse and validate.
   - **`Dockerfile(recipe)`:** deterministic output, with steps ordered so the BuildKit cache is reused across recipes.
   - Fully unit-tested, with golden Dockerfiles per style.
@@ -136,7 +136,7 @@ Published to `ghcr.io/asctheone/sax-agent`, for linux/arm64 and linux/amd64:
 
 ## Phases
 
-1. **Generator and `build`.**
+1. **Generator and `build`.** Done (2026-12-16): `internal/agentimage`, `sax cm image build|dockerfile|catalog`, the recipes `images/full-{native,mise,pyenv}.yaml`, and `agent-images.yml`, which builds each on amd64 and arm64 and runs an agent's plain exec against it.
    - The catalogue, recipe and Dockerfile generator, with the three styles.
    - Components: Node/TS, Python, Go, Rust, the always-present tools, gh/ripgrep/jq/fd, and the four agent CLIs.
    - Commands: `sax cm image build`, `dockerfile`, `catalog`.
