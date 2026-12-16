@@ -37,9 +37,10 @@ type Installer struct {
 	Base     string       // ReleaseBase, or a test server
 	Client   *http.Client // nil: a client with a 30 minute timeout
 	Progress io.Writer    // nil: quiet
-	// InstallPkg installs a downloaded Mac pkg; set when the core came
-	// from the pkg, which updates by installing the release's new pkg.
-	InstallPkg func(ctx context.Context, pkg string) error
+	// InstallPkg installs a downloaded Mac pkg whose sha256 (hex) is sum;
+	// set when the core came from the pkg, which updates by installing the
+	// release's new pkg.
+	InstallPkg func(ctx context.Context, pkg, sum string) error
 }
 
 func (in Installer) client() *http.Client {

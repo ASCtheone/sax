@@ -38,13 +38,23 @@ func install(ctx context.Context, names []string, env Env, out io.Writer) error 
 		if env.Exe == "" || env.Reexec == nil {
 			return errors.New("can't find this sax to update it")
 		}
-		if err := in.UpdateCore(ctx, latest, env.Exe); err != nil {
+		err := in.UpdateCore(ctx, latest, env.Exe)
+		if err == nil {
+			fmt.Fprintf(out, "updated sax %s -> %s\n", env.Version, latest.Version)
+			// the new core installs the modules at its version, with
+			// those this one had built in: the new one may not
+			return env.Reexec(append([]string{PluginCommand, "-i"}, union(carry, builtinNames(env))...))
+		}
+		if in.InstallPkg == nil {
 			return err
 		}
-		fmt.Fprintf(out, "updated sax %s -> %s\n", env.Version, latest.Version)
-		// the new core installs the modules at its version, with those
-		// this one had built in: the new one may not
-		return env.Reexec(append([]string{PluginCommand, "-i"}, union(carry, builtinNames(env))...))
+		// the Mac pkg needs a terminal and the password: without them the
+		// modules still install, at this core's version
+		fmt.Fprintf(out, "sax %s is out, but the Mac package didn't update: %v\ninstalling for %s now\n",
+			latest.Version, err, env.Version)
+		if target, err = in.FetchManifest(ctx, env.Version); err != nil {
+			return err
+		}
 	case updater.IsNewer(env.Version, latest.Version):
 		fmt.Fprintf(out, "sax %s is out: update sax with %s, then run sxp -i again; installing for %s now\n",
 			latest.Version, env.CoreManaged, env.Version)

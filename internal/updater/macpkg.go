@@ -2,10 +2,14 @@ package updater
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -15,16 +19,39 @@ import (
 // install's receipt right and its files owned by root. The pkg must be
 // signed by the same Developer ID team as the running sax and notarized.
 
-// PkgRunner runs a command and returns its combined output; tests stub
-// it.
+// The tools, by path: a directory early on the user's PATH mustn't stand
+// in for them.
+const (
+	sudoBin      = "/usr/bin/sudo"
+	installerBin = "/usr/sbin/installer"
+	pkgutilBin   = "/usr/sbin/pkgutil"
+	codesignBin  = "/usr/bin/codesign"
+	shBin        = "/bin/sh"
+	rmBin        = "/bin/rm"
+)
+
+// stageScript (as root) copies the pkg $1 into a new directory under $2
+// that only root can write, and prints the copy's path: checked there, the
+// pkg can't change before the installer reads it.
+const stageScript = `set -e
+d=$(/usr/bin/mktemp -d "$2/sax-pkg.XXXXXX")
+/bin/chmod 755 "$d"
+/bin/cp "$1" "$d/sax.pkg" || { /bin/rm -rf "$d"; exit 1; }
+/bin/chmod 644 "$d/sax.pkg"
+echo "$d/sax.pkg"`
+
+// stageRoot is where stageScript makes its directory.
+var stageRoot = "/private/tmp"
+
+// PkgRunner runs a command and returns its output; tests stub it.
 type PkgRunner func(ctx context.Context, name string, args ...string) (string, error)
 
 // PkgInstaller installs a downloaded Mac pkg over this sax.
 type PkgInstaller struct {
 	Exe string    // the running sax, whose signing team the pkg must share
 	Run PkgRunner // nil: exec
-	// Interactive runs the installer with sudo, which may ask for the
-	// password: it needs a terminal. nil: one is there if /dev/tty opens.
+	// Interactive: sudo may ask for the password, which needs a terminal.
+	// nil: one is there if /dev/tty opens.
 	Interactive func() bool
 }
 
@@ -35,9 +62,9 @@ var (
 	pkgNotarized = "Notarization: trusted by the Apple notary service"
 )
 
-// errNoTerminal is an update that needs the password but has no terminal
+// ErrNoTerminal is an update that needs the password but has no terminal
 // to ask in.
-var errNoTerminal = errors.New("updating the Mac package needs your password: run sax update in a terminal")
+var ErrNoTerminal = errors.New("updating the Mac package needs your password: run sax update in a terminal")
 
 func (p PkgInstaller) run(ctx context.Context, name string, args ...string) (string, error) {
 	if p.Run != nil {
@@ -45,6 +72,23 @@ func (p PkgInstaller) run(ctx context.Context, name string, args ...string) (str
 	}
 	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
 	return string(out), err
+}
+
+// sudo runs args as root on the terminal, and returns what it printed when
+// capture is set. Ctrl-C reaches sudo from the terminal: a cancelled
+// context mustn't kill sudo and leave its installer running.
+func (p PkgInstaller) sudo(ctx context.Context, capture bool, args ...string) (string, error) {
+	if p.Run != nil {
+		return p.Run(ctx, sudoBin, args...)
+	}
+	cmd := exec.Command(sudoBin, args...)
+	cmd.Stdin, cmd.Stderr = os.Stdin, os.Stderr
+	if capture {
+		out, err := cmd.Output()
+		return string(out), err
+	}
+	cmd.Stdout = os.Stdout
+	return "", cmd.Run()
 }
 
 func (p PkgInstaller) interactive() bool {
@@ -59,27 +103,52 @@ func (p PkgInstaller) interactive() bool {
 	return true
 }
 
-// Install checks pkg and installs it with sudo installer.
-func (p PkgInstaller) Install(ctx context.Context, pkg string) error {
-	if err := p.Verify(ctx, pkg); err != nil {
+// Install copies pkg where only root can write, checks the copy's sha256
+// (hex) and that it is notarized and signed by this sax's Developer ID
+// team, and installs it with sudo installer.
+func (p PkgInstaller) Install(ctx context.Context, pkg, sha string) error {
+	if !p.interactive() {
+		return ErrNoTerminal
+	}
+	team, err := p.exeTeam(ctx)
+	if err != nil {
 		return err
 	}
-	if !p.interactive() {
-		return errNoTerminal
-	}
-	args := []string{"installer", "-pkg", pkg, "-target", "/"}
-	var err error
-	if p.Run != nil {
-		_, err = p.Run(ctx, "sudo", args...)
-	} else {
-		// sudo asks for the password on the terminal, installer reports
-		// there
-		cmd := exec.CommandContext(ctx, "sudo", args...)
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-		err = cmd.Run()
-	}
+	out, err := p.sudo(ctx, true, shBin, "-c", stageScript, "sh", pkg, stageRoot)
 	if err != nil {
+		return fmt.Errorf("copy the new pkg: %w", err)
+	}
+	staged := strings.TrimSpace(out)
+	dir := filepath.Dir(staged)
+	if filepath.Base(staged) != "sax.pkg" || filepath.Dir(dir) != stageRoot || !strings.HasPrefix(filepath.Base(dir), "sax-pkg.") {
+		return fmt.Errorf("copy the new pkg: unexpected path %q", staged)
+	}
+	defer p.sudo(context.Background(), true, rmBin, "-rf", dir)
+	if err := checkSHA256(staged, sha); err != nil {
+		return err
+	}
+	if err := p.verifyPkg(ctx, staged, team); err != nil {
+		return err
+	}
+	if _, err := p.sudo(ctx, false, installerBin, "-pkg", staged, "-target", "/"); err != nil {
 		return fmt.Errorf("sudo installer: %w", err)
+	}
+	return nil
+}
+
+// checkSHA256 checks file's sha256 is want (hex).
+func checkSHA256(file, want string) error {
+	f, err := os.Open(file)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return err
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != want {
+		return fmt.Errorf("the new pkg changed after download: sha256 %s, want %s", got, want)
 	}
 	return nil
 }
@@ -91,7 +160,11 @@ func (p PkgInstaller) Verify(ctx context.Context, pkg string) error {
 	if err != nil {
 		return err
 	}
-	out, err := p.run(ctx, "pkgutil", "--check-signature", pkg)
+	return p.verifyPkg(ctx, pkg, team)
+}
+
+func (p PkgInstaller) verifyPkg(ctx context.Context, pkg, team string) error {
+	out, err := p.run(ctx, pkgutilBin, "--check-signature", pkg)
 	if err != nil {
 		if strings.Contains(out, "Status:") {
 			return fmt.Errorf("the new pkg isn't signed: %s", statusLine(out))
@@ -110,7 +183,10 @@ func (p PkgInstaller) Verify(ctx context.Context, pkg string) error {
 
 // exeTeam is the Developer ID team that signed the running sax.
 func (p PkgInstaller) exeTeam(ctx context.Context) (string, error) {
-	out, err := p.run(ctx, "codesign", "-dv", "--verbose=2", p.Exe)
+	if out, err := p.run(ctx, codesignBin, "--verify", "--strict", p.Exe); err != nil {
+		return "", fmt.Errorf("this sax's signature doesn't verify: %s", firstLine(out, err))
+	}
+	out, err := p.run(ctx, codesignBin, "-dv", "--verbose=2", p.Exe)
 	if err != nil {
 		return "", fmt.Errorf("this sax's signature: %s", firstLine(out, err))
 	}

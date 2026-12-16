@@ -38,7 +38,7 @@ func pkgEnv(t *testing.T, r *release, version string, fail error) (Env, *[]strin
 	t.Helper()
 	env, reexecs := installEnv(t, r, version)
 	var installs []string
-	env.Installer.InstallPkg = func(_ context.Context, pkg string) error {
+	env.Installer.InstallPkg = func(_ context.Context, pkg, _ string) error {
 		b, err := os.ReadFile(pkg)
 		if err != nil {
 			return err
@@ -87,6 +87,26 @@ func TestInstallCommandUpdatesPkgCore(t *testing.T) {
 	}
 }
 
+func TestInstallCommandPkgCoreFallsBack(t *testing.T) {
+	r := newRelease(t, "v1.17.0", map[string][]byte{"cm": moduleArchive(t, "cm", "v1.17.0")})
+	r.addVersion(t, "v1.16.0", map[string][]byte{"cm": moduleArchive(t, "cm", "v1.16.0")})
+	r.addPackages(t, "v1.17.0", []byte("the pkg"))
+	env, installs, reexecs := pkgEnv(t, r, "v1.16.0", errors.New("no terminal"))
+	code, out, errOut := runPlugin(t, env, "-i", "cm")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if len(*installs) != 1 || len(*reexecs) != 0 {
+		t.Errorf("installs %v, reexecs %v", *installs, *reexecs)
+	}
+	if !strings.Contains(out, "didn't update: no terminal") || !strings.Contains(out, "installed cm v1.16.0") {
+		t.Errorf("out = %q", out)
+	}
+	if got := Installed(env.Installer.Home, "v1.16.0"); strings.Join(got, ",") != "cm" {
+		t.Errorf("Installed = %v", got)
+	}
+}
+
 func TestUpdatePkgRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -130,7 +150,10 @@ func TestUpdatePkgCleansUp(t *testing.T) {
 	r.addPackages(t, "v1.17.0", []byte("the pkg"))
 	env, _, _ := pkgEnv(t, r, "v1.16.0", nil)
 	var seen string
-	env.Installer.InstallPkg = func(_ context.Context, pkg string) error {
+	env.Installer.InstallPkg = func(_ context.Context, pkg, sum string) error {
+		if want := sha256.Sum256([]byte("the pkg")); sum != hex.EncodeToString(want[:]) {
+			t.Errorf("sum %s", sum)
+		}
 		seen = pkg
 		return nil
 	}

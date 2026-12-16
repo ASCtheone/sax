@@ -41,5 +41,5 @@ func (in Installer) updatePkg(ctx context.Context, version string) error {
 		return err
 	}
 	fmt.Fprintf(in.progress(), "installing it (sudo may ask for your password)...\n")
-	return in.InstallPkg(ctx, pkg)
+	return in.InstallPkg(ctx, pkg, a.SHA256)
 }

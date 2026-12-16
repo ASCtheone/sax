@@ -2,7 +2,11 @@ package updater
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -36,32 +40,88 @@ type fakeMac struct {
 	codesign, pkgutil string
 	codesignErr       error
 	pkgutilErr        error
+	stageErr          error
 	installErr        error
+	tamper            bool // the staged copy differs from the download
 	calls             []string
+	installed         bool
+	removed           string
 }
 
 func (f *fakeMac) run(_ context.Context, name string, args ...string) (string, error) {
 	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
 	switch name {
-	case "codesign":
+	case codesignBin:
 		return f.codesign, f.codesignErr
-	case "pkgutil":
+	case pkgutilBin:
 		return f.pkgutil, f.pkgutilErr
-	case "sudo":
-		return "", f.installErr
+	case sudoBin:
+		switch args[0] {
+		case shBin: // stageScript: sh -c SCRIPT sh PKG ROOT
+			if f.stageErr != nil {
+				return "", f.stageErr
+			}
+			dir := filepath.Join(args[5], "sax-pkg.test")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				return "", err
+			}
+			b, err := os.ReadFile(args[4])
+			if err != nil {
+				return "", err
+			}
+			if f.tamper {
+				b = append(b, '!')
+			}
+			return filepath.Join(dir, "sax.pkg") + "\n", os.WriteFile(filepath.Join(dir, "sax.pkg"), b, 0o644)
+		case rmBin:
+			f.removed = args[2]
+			return "", nil
+		case installerBin:
+			f.installed = f.installErr == nil
+			return "", f.installErr
+		}
 	}
 	return "", errors.New("unexpected " + name)
 }
 
-func TestPkgInstallerInstalls(t *testing.T) {
-	f := &fakeMac{codesign: signedExe, pkgutil: signedPkg}
-	p := PkgInstaller{Exe: "/usr/local/sax/bin/sax", Run: f.run, Interactive: func() bool { return true }}
-	if err := p.Install(context.Background(), "/tmp/x/sax.pkg"); err != nil {
+// newPkg is a downloaded pkg and its sha256; stageRoot moves to a temp dir.
+func newPkg(t *testing.T) (string, string) {
+	t.Helper()
+	old := stageRoot
+	stageRoot = t.TempDir()
+	t.Cleanup(func() { stageRoot = old })
+	pkg := filepath.Join(t.TempDir(), "sax-v1.17.0.pkg")
+	if err := os.WriteFile(pkg, []byte("the pkg"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	want := "sudo installer -pkg /tmp/x/sax.pkg -target /"
-	if last := f.calls[len(f.calls)-1]; last != want {
-		t.Errorf("ran %q, want %q", last, want)
+	sum := sha256.Sum256([]byte("the pkg"))
+	return pkg, hex.EncodeToString(sum[:])
+}
+
+func installer(f *fakeMac, tty bool) PkgInstaller {
+	return PkgInstaller{Exe: "/usr/local/sax/bin/sax", Run: f.run, Interactive: func() bool { return tty }}
+}
+
+func TestPkgInstallerInstalls(t *testing.T) {
+	pkg, sum := newPkg(t)
+	f := &fakeMac{codesign: signedExe, pkgutil: signedPkg}
+	if err := installer(f, true).Install(context.Background(), pkg, sum); err != nil {
+		t.Fatal(err)
+	}
+	staged := filepath.Join(stageRoot, "sax-pkg.test", "sax.pkg")
+	want := []string{
+		codesignBin + " --verify --strict /usr/local/sax/bin/sax",
+		pkgutilBin + " --check-signature " + staged,
+		sudoBin + " " + installerBin + " -pkg " + staged + " -target /",
+	}
+	all := strings.Join(f.calls, "\n")
+	for _, w := range want {
+		if !strings.Contains(all, w) {
+			t.Errorf("didn't run %q in\n%s", w, all)
+		}
+	}
+	if !f.installed || f.removed != filepath.Dir(staged) {
+		t.Errorf("installed %v, removed %q", f.installed, f.removed)
 	}
 }
 
@@ -77,42 +137,59 @@ func TestPkgInstallerRefuses(t *testing.T) {
 		{"not for distribution", fakeMac{codesign: signedExe, pkgutil: strings.Replace(signedPkg, pkgStatusOK, "Status: signed by untrusted certificate", 1)}, "Status: signed by untrusted"},
 		{"no installer cert", fakeMac{codesign: signedExe, pkgutil: strings.Replace(signedPkg, "Developer ID Installer", "Apple Development", 1)}, "Developer ID Installer"},
 		{"unsigned pkg", fakeMac{codesign: signedExe, pkgutil: "Package \"x.pkg\":\n   Status: no signature\n", pkgutilErr: errors.New("exit 1")}, "Status: no signature"},
+		{"not a pkg", fakeMac{codesign: signedExe, pkgutil: "Could not open package\n", pkgutilErr: errors.New("exit 1")}, "Could not open package"},
 		{"ad-hoc sax", fakeMac{codesign: "Signature=adhoc\nTeamIdentifier=not set\n", pkgutil: signedPkg}, "isn't signed by a Developer ID team"},
-		{"unsigned sax", fakeMac{codesignErr: errors.New("exit 1")}, "exit 1"},
+		{"unsigned sax", fakeMac{codesignErr: errors.New("exit 1")}, "doesn't verify"},
+		{"changed after download", fakeMac{codesign: signedExe, pkgutil: signedPkg, tamper: true}, "changed after download"},
+		{"copy cancelled", fakeMac{codesign: signedExe, pkgutil: signedPkg, stageErr: errors.New("exit 1")}, "copy the new pkg"},
+		{"installer fails", fakeMac{codesign: signedExe, pkgutil: signedPkg, installErr: errors.New("exit 1")}, "sudo installer"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			pkg, sum := newPkg(t)
 			f := tc.f
-			p := PkgInstaller{Exe: "/usr/local/sax/bin/sax", Run: f.run, Interactive: func() bool { return true }}
-			err := p.Install(context.Background(), "/tmp/x/sax.pkg")
+			err := installer(&f, true).Install(context.Background(), pkg, sum)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("err = %v, want %q", err, tc.want)
 			}
-			for _, c := range f.calls {
-				if strings.HasPrefix(c, "sudo") {
-					t.Errorf("installed anyway: %s", c)
-				}
+			if f.installed {
+				t.Error("installed anyway")
 			}
 		})
 	}
 }
 
-func TestPkgInstallerNoTerminal(t *testing.T) {
+func TestPkgInstallerBadStagePath(t *testing.T) {
+	pkg, sum := newPkg(t)
 	f := &fakeMac{codesign: signedExe, pkgutil: signedPkg}
-	p := PkgInstaller{Exe: "/usr/local/sax/bin/sax", Run: f.run, Interactive: func() bool { return false }}
-	if err := p.Install(context.Background(), "/tmp/x/sax.pkg"); !errors.Is(err, errNoTerminal) {
+	run := func(ctx context.Context, name string, args ...string) (string, error) {
+		if name == sudoBin && args[0] == shBin {
+			return "/etc/sax.pkg\n", nil
+		}
+		return f.run(ctx, name, args...)
+	}
+	p := PkgInstaller{Exe: "/usr/local/sax/bin/sax", Run: run, Interactive: func() bool { return true }}
+	if err := p.Install(context.Background(), pkg, sum); err == nil || !strings.Contains(err.Error(), "unexpected path") {
 		t.Errorf("err = %v", err)
 	}
-	for _, c := range f.calls {
-		if strings.HasPrefix(c, "sudo") {
-			t.Errorf("ran %s", c)
-		}
+	if f.installed || f.removed != "" {
+		t.Errorf("installed %v, removed %q", f.installed, f.removed)
 	}
 }
 
-func TestPkgInstallerInstallFails(t *testing.T) {
-	f := &fakeMac{codesign: signedExe, pkgutil: signedPkg, installErr: errors.New("exit 1")}
-	p := PkgInstaller{Exe: "/usr/local/sax/bin/sax", Run: f.run, Interactive: func() bool { return true }}
-	if err := p.Install(context.Background(), "/tmp/x/sax.pkg"); err == nil || !strings.Contains(err.Error(), "sudo installer") {
+func TestPkgInstallerNoTerminal(t *testing.T) {
+	pkg, sum := newPkg(t)
+	f := &fakeMac{codesign: signedExe, pkgutil: signedPkg}
+	if err := installer(f, false).Install(context.Background(), pkg, sum); !errors.Is(err, ErrNoTerminal) {
 		t.Errorf("err = %v", err)
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("ran %v", f.calls)
+	}
+}
+
+func TestPkgInstallerVerify(t *testing.T) {
+	f := &fakeMac{codesign: signedExe, pkgutil: signedPkg}
+	if err := installer(f, false).Verify(context.Background(), "/x.pkg"); err != nil {
+		t.Error(err)
 	}
 }
