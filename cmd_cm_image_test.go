@@ -83,7 +83,7 @@ func TestCMImageErrors(t *testing.T) {
 		code int
 		want string
 	}{
-		{nil, 2, "usage: sax cm image build"},
+		{nil, 2, "usage: sax cm image new"},
 		{[]string{"bogus"}, 2, `unknown command "bogus"`},
 		{[]string{"build", "-f", filepath.Join(t.TempDir(), "none.yaml")}, 1, "no recipe"},
 		{[]string{"build", "-f", bad}, 1, `no language "cobol"`},

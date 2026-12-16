@@ -494,7 +494,7 @@ Modules move in lockstep with sax: `sxp -i` updates sax itself first when a newe
 
 ### Agent images
 
-`sax cm image` builds a development environment for agents from a recipe (`sax-image.yaml`): a base, a version-manager style (`native`: nvm, uv, rustup; `mise`; or `native-pyenv`), and the languages, tools and agent CLIs (Claude Code, Codex, Gemini, Copilot) you pick. `sax cm image catalog` lists them. The image runs as a microVM sandbox:
+`sax cm image new` asks what you want (a name, a base, the version managers, languages and their versions, tools, agent CLIs) and builds it. `sax cm image` builds a development environment for agents from that recipe (`sax-image.yaml`): a base, a version-manager style (`native`: nvm, uv, rustup; `mise`; or `native-pyenv`), and the languages, tools and agent CLIs (Claude Code, Codex, Gemini, Copilot) you pick. `sax cm image catalog` lists them. The image runs as a microVM sandbox:
 
 ```sh
 sax cm image build -f images/full-native.yaml     # sax-agent/full

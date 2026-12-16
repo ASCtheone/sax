@@ -117,8 +117,8 @@ func (r Recipe) WithDefaults() Recipe {
 // Dockerfile, so they must match their patterns exactly.
 func (r Recipe) Validate() error {
 	var errs []error
-	if !nameRe.MatchString(r.Name) || len(r.Name) > 64 {
-		errs = append(errs, fmt.Errorf("name %q: use lowercase letters, digits and . _ - (at most 64)", r.Name))
+	if err := r.ValidateName(); err != nil {
+		errs = append(errs, err)
 	}
 	if _, ok := baseImages[r.Base]; !ok {
 		errs = append(errs, fmt.Errorf("base %q: one of %s", r.Base, joinStrings(Bases)))
@@ -141,6 +141,14 @@ func (r Recipe) Validate() error {
 		errs = append(errs, errors.New("the recipe picks nothing: add languages, tools or agents"))
 	}
 	return errors.Join(errs...)
+}
+
+// ValidateName checks the recipe's name, which names its image.
+func (r Recipe) ValidateName() error {
+	if !nameRe.MatchString(r.Name) || len(r.Name) > 64 {
+		return fmt.Errorf("name %q: use lowercase letters, digits and . _ - (at most 64)", r.Name)
+	}
+	return nil
 }
 
 func validStyle(s Style) bool {
@@ -181,7 +189,16 @@ func (r Recipe) Image() string { return ImagePrefix + r.Name }
 
 // Marshal is the recipe as YAML, for sax-image.yaml.
 func (r Recipe) Marshal() ([]byte, error) {
-	return yaml.Marshal(r)
+	var b bytes.Buffer
+	enc := yaml.NewEncoder(&b)
+	enc.SetIndent(2)
+	if err := enc.Encode(r); err != nil {
+		return nil, err
+	}
+	if err := enc.Close(); err != nil {
+		return nil, err
+	}
+	return b.Bytes(), nil
 }
 
 func sortedKeys(m map[string]string) []string {

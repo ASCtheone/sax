@@ -23,7 +23,7 @@ const cmUsage = `usage: sax cm build [--machine name] [docker build flags] PATH
                                              build a Dockerfile on the machine's BuildKit
        sax cm context [name|ls|rm|default]  point the docker CLI at a machine
        sax cm sandbox run|ls|rm ...         agent sandboxes: egress allow-list, workspace at the same path
-       sax cm image build|dockerfile|catalog  agent images: languages, tools and agent CLIs from a recipe
+       sax cm image new|build|dockerfile|catalog  agent images: languages, tools and agent CLIs
        sax cm machine <command> [name]      container machines (Linux VMs for containers)
        sax cm machine start [name] [--cpus N] [--mem MiB] [--disk GiB] [--no-home]
        sax cm machine stop [name]

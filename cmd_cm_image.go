@@ -15,7 +15,8 @@ import (
 	"github.com/asc/sax/internal/agentimage"
 )
 
-const cmImageUsage = `usage: sax cm image build [-f sax-image.yaml] [-t TAG] [--refresh] [--machine M]
+const cmImageUsage = `usage: sax cm image new [--from FILE] [-o FILE] [--force] [-t TAG] [--machine M]
+       sax cm image build [-f sax-image.yaml] [-t TAG] [--refresh] [--machine M]
        sax cm image dockerfile [-f sax-image.yaml]
        sax cm image catalog
 
@@ -24,6 +25,9 @@ version-manager style, and the languages, tools and agent CLIs a recipe
 (sax-image.yaml) picks. It is an OCI image; run it as a microVM sandbox:
 sax cm sandbox run --vm sax-agent/NAME.
 
+new         the builder: asks for a name, a base, the version managers, the
+            languages and their versions, tools and agent CLIs, then saves
+            the recipe (sax-image.yaml, or --from's file) and builds it.
 build       builds the recipe (default ./sax-image.yaml) on the machine's
             BuildKit as sax-agent/NAME (-t: another tag). --refresh builds
             without the cache, for updated packages and the newest versions.
@@ -46,6 +50,8 @@ func doCMImage(args []string, out, errOut io.Writer, build func([]string) int) i
 		return 2
 	}
 	switch args[0] {
+	case "new":
+		return cmImageNew(args[1:], out, errOut, build)
 	case "build":
 		return cmImageBuild(args[1:], out, errOut, build)
 	case "dockerfile":

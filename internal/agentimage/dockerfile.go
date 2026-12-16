@@ -20,8 +20,8 @@ var basePackages = []string{"bash", "ca-certificates", "curl", "git", "jq", "les
 // systemPath is the base images' PATH.
 const systemPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-// install is one component of a recipe, with its version and steps.
-type install struct {
+// Install is one component of a recipe, with its version and steps.
+type Install struct {
 	Component
 	Version string
 	Steps   Steps
@@ -29,7 +29,7 @@ type install struct {
 
 // Resolve is everything r installs, in catalog order: the picked
 // components, what they need, and the style's version manager.
-func (r Recipe) Resolve() []install {
+func (r Recipe) Resolve() []Install {
 	want := map[string]string{}
 	var add func(name, v string)
 	add = func(name, v string) {
@@ -60,10 +60,10 @@ func (r Recipe) Resolve() []install {
 	for _, n := range append(append([]string(nil), r.Tools...), r.Agents...) {
 		add(n, "")
 	}
-	var out []install
+	var out []Install
 	for _, c := range catalog {
 		if v, ok := want[c.Name]; ok {
-			out = append(out, install{Component: c, Version: v, Steps: c.Steps(r.Versions, v)})
+			out = append(out, Install{Component: c, Version: v, Steps: c.Steps(r.Versions, v)})
 		}
 	}
 	return out
@@ -148,14 +148,14 @@ func (r Recipe) Dockerfile() (string, error) {
 }
 
 // describe is a comment line for a component's steps.
-func describe(in install) string {
+func describe(in Install) string {
 	if in.Version != "" {
 		return in.Name + " " + in.Version
 	}
 	return in.Name
 }
 
-func aptInstall(r Recipe, ins []install) string {
+func aptInstall(r Recipe, ins []Install) string {
 	seen := map[string]bool{}
 	var pkgs []string
 	addPkgs := func(ps ...string) {
@@ -195,7 +195,7 @@ func userSetup(r Recipe) string {
 
 // envs are the image's environment: the managers' variables, and PATH
 // with every component's directories first.
-func envs(ins []install) []string {
+func envs(ins []Install) []string {
 	path := []string{Home + "/.local/bin"}
 	var env []string
 	for _, in := range ins {
@@ -213,7 +213,7 @@ func envs(ins []install) []string {
 	return append(env, "PATH="+strings.Join(dirs, ":")+":"+systemPath)
 }
 
-func profile(ins []install) []string {
+func profile(ins []Install) []string {
 	var lines []string
 	for _, in := range ins {
 		for _, l := range in.Steps.Profile {
@@ -223,7 +223,7 @@ func profile(ins []install) []string {
 	return lines
 }
 
-func checks(ins []install) string {
+func checks(ins []Install) string {
 	var cmds []string
 	for _, in := range ins {
 		cmds = append(cmds, in.Checks...)
