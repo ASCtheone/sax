@@ -265,7 +265,7 @@ func TestPluginListProbeError(t *testing.T) {
 func TestPluginHelpAndUnknown(t *testing.T) {
 	env := pluginEnv(t, nil, "", nil)
 	for _, h := range []string{"-h", "--help", "help"} {
-		if code, out, _ := runPlugin(t, env, h); code != 0 || !strings.Contains(out, "sxp -i") {
+		if code, out, _ := runPlugin(t, env, h); code != 0 || !strings.Contains(out, "sax plugin -i") || !strings.Contains(out, "sxp is short for sax plugin.") {
 			t.Errorf("%s: exit %d, %q", h, code, out)
 		}
 	}

@@ -60,12 +60,12 @@ func runCMContext(machinesRoot, cfgDir string, args []string, out io.Writer) int
 		fmt.Fprintln(out, "docker now uses its default context")
 		return 0
 	case "help", "-h", "--help":
-		fmt.Fprintln(out, cmContextUsage)
+		fmt.Fprintln(out, helpText("cm", cmContextUsage))
 		return 0
 	}
 	name, extra := splitMachineName(args)
 	if len(extra) > 0 {
-		fmt.Fprintln(os.Stderr, cmContextUsage)
+		fmt.Fprintln(os.Stderr, helpText("cm", cmContextUsage))
 		return 2
 	}
 	return cmContextUse(machinesRoot, cfgDir, name, out)
@@ -132,7 +132,7 @@ func cmContextLink(machinesRoot string, args []string, out io.Writer, link func(
 	}
 	name, extra := splitMachineName(rest)
 	if len(extra) > 0 {
-		fmt.Fprintln(os.Stderr, cmContextUsage)
+		fmt.Fprintln(os.Stderr, helpText("cm", cmContextUsage))
 		return 2
 	}
 	sock, err := machineDockerSock(machinesRoot, name)
@@ -189,6 +189,6 @@ func cmContextFail(err error) int {
 	if err == nil {
 		return 0
 	}
-	fmt.Fprintln(os.Stderr, "sax cm context:", err)
+	fmt.Fprintln(os.Stderr, says("cm", "sax cm context: "+err.Error()))
 	return 1
 }

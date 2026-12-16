@@ -40,6 +40,11 @@ func main() {
 			return
 		}
 	}
+	// the module says its commands the way the user typed them (sxcm ...);
+	// a module binary keeps what the core that ran it set
+	if !modules.IsModuleBinary(os.Args[0]) {
+		os.Setenv(modules.ProgEnv, modules.InvokedAs(os.Args[0], os.Args[1:]))
+	}
 	args := modules.Alias(os.Args[0], os.Args[1:])
 	if len(args) > 0 {
 		switch args[0] {

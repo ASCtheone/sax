@@ -42,12 +42,12 @@ type Env struct {
 	UpdatedFrom string
 }
 
-const pluginUsage = `usage: sax plugin [list]            modules: installed and latest versions (also: sxp)
-       sax plugin -i|--install NAME...  install modules, or update them (also: sxp -i NAME)
+const pluginUsage = `usage: sax plugin [list|ls]          modules: installed and latest versions
+       sax plugin -i|i|install NAME...  install modules, or update them
        sax plugin -i                    update sax and every installed module
 
-modules: term (sessions, sax mcp, nx, cuc, net, cmm), cm (sax cm, also sxcm),
-vm (the saxvm runtime, also sxvm)`
+modules: term (sessions, sax mcp, nx, cuc, net, cmm), cm (sax cm, short:
+sxcm), vm (the saxvm runtime, short: sxvm)`
 
 // Plugin is `sax plugin` (sxp). It returns the exit code.
 func Plugin(ctx context.Context, args []string, env Env, out, errOut io.Writer) int {
@@ -57,24 +57,24 @@ func Plugin(ctx context.Context, args []string, env Env, out, errOut io.Writer) 
 	switch args[0] {
 	case "list", "ls":
 		return list(ctx, env, out)
-	case "-i", "--install", "install":
+	case "-i", "i", "--install", "install":
 		names := args[1:]
 		for _, n := range names {
 			if !Known(n) {
-				fmt.Fprintf(errOut, "sax plugin: no module %q (modules: %s)\n", n, moduleNames())
+				fmt.Fprintf(errOut, "%s: no module %q (modules: %s)\n", env.says("sax plugin"), n, moduleNames())
 				return 2
 			}
 		}
 		if err := install(ctx, names, env, out); err != nil {
-			fmt.Fprintln(errOut, "sax plugin:", err)
+			fmt.Fprintln(errOut, env.says("sax plugin: "+err.Error()))
 			return 1
 		}
 		return 0
 	case "-h", "--help", "help":
-		fmt.Fprintln(out, pluginUsage)
+		fmt.Fprintln(out, Usage(pluginUsage, PluginCommand, env.getenv()))
 		return 0
 	}
-	fmt.Fprintf(errOut, "sax plugin: unknown command %q\n%s\n", args[0], pluginUsage)
+	fmt.Fprintf(errOut, "%s: unknown command %q\n%s\n", env.says("sax plugin"), args[0], Usage(pluginUsage, PluginCommand, env.getenv()))
 	return 2
 }
 
@@ -182,3 +182,14 @@ func ProbeBinary(ctx context.Context, path string) (string, error) {
 	}
 	return v, nil
 }
+
+// getenv is env.Getenv, or no variables at all.
+func (env Env) getenv() func(string) string {
+	if env.Getenv != nil {
+		return env.Getenv
+	}
+	return func(string) string { return "" }
+}
+
+// says rewrites "sax plugin" in s the way the user typed it (sxp).
+func (env Env) says(s string) string { return Says(s, PluginCommand, env.getenv()) }

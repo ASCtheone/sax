@@ -124,7 +124,7 @@ func parseSandboxRun(args []string, cwd string, wsEnv workspaceEnv) (sandboxRun,
 // doCMSandbox is sax cm sandbox.
 func doCMSandbox(args []string, out, errOut io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(errOut, cmSandboxUsage)
+		fmt.Fprintln(errOut, helpText("cm", cmSandboxUsage))
 		return 2
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -143,7 +143,7 @@ func doCMSandbox(args []string, out, errOut io.Writer) int {
 	case "policy":
 		err = cmSandboxPolicy(ctx, args[1:], out, errOut)
 	case "help", "-h", "--help":
-		fmt.Fprintln(out, cmSandboxUsage)
+		fmt.Fprintln(out, helpText("cm", cmSandboxUsage))
 		return 0
 	default:
 		err = fmt.Errorf("unknown command %q", args[0])
@@ -151,10 +151,10 @@ func doCMSandbox(args []string, out, errOut io.Writer) int {
 	var usage usageError
 	switch {
 	case errors.As(err, &usage):
-		fmt.Fprintf(errOut, "sax cm sandbox: %v\n%s\n", err, cmSandboxUsage)
+		fmt.Fprintf(errOut, "%s\n%s\n", says("cm", "sax cm sandbox: "+err.Error()), helpText("cm", cmSandboxUsage))
 		return 2
 	case err != nil:
-		fmt.Fprintln(errOut, "sax cm sandbox:", err)
+		fmt.Fprintln(errOut, says("cm", "sax cm sandbox: "+err.Error()))
 		return 1
 	}
 	return code

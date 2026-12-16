@@ -122,7 +122,7 @@ func cmSandboxPolicy(ctx context.Context, args []string, out, errOut io.Writer) 
 		return err
 	}
 	for _, r := range res.Kept {
-		fmt.Fprintf(errOut, "sax cm sandbox: %s stays allowed: it has a credential (--cred)\n", r)
+		fmt.Fprintln(errOut, says("cm", fmt.Sprintf("sax cm sandbox: %s stays allowed: it has a credential (--cred)", r)))
 	}
 	rules := res.Allow
 	if len(rules) == 0 {

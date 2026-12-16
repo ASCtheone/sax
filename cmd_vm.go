@@ -9,14 +9,16 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+
+	"github.com/asc/sax/internal/modules"
 )
 
 func init() {
 	builtinModules["vm"] = func(args []string) { os.Exit(doVM(args[1:], os.Stdout, os.Stderr)) }
 }
 
-const vmUsage = `usage: sax vm status    where the saxvm runtime is (also: sxvm status)
-       sax vm version   this module's version
+const vmUsage = `usage: sax vm status    where the saxvm runtime is (short: st)
+       sax vm version   this module's version (short: v)
 
 saxvm runs containers and agent sandboxes in their own micro-VMs
 (docker run --isolation vm, sax cm sandbox). On Linux the runtime is on
@@ -30,7 +32,11 @@ var vmRuntimeDirs = []string{"/usr/libexec/sax", "/opt/sax/vm"}
 var vmRuntimeFiles = []string{"saxvm-agent", "cloud-hypervisor", "virtiofsd", "vmlinux"}
 
 // doVM is the vm module: `sax vm` / sxvm.
+// vmAliases are the short forms of vm's commands.
+var vmAliases = map[string]string{"st": "status", "v": "version"}
+
 func doVM(args []string, out, errOut io.Writer) int {
+	args = modules.Expand(args, vmAliases)
 	cmd := "status"
 	if len(args) > 0 {
 		cmd = args[0]
@@ -39,13 +45,13 @@ func doVM(args []string, out, errOut io.Writer) int {
 	case "status":
 		return vmStatus(runtime.GOOS, vmRuntimeDirs, exec.LookPath, out)
 	case "version":
-		fmt.Fprintf(out, "sax vm %s\n", version)
+		fmt.Fprintf(out, "%s %s\n", says("vm", "sax vm"), version)
 		return 0
 	case "-h", "--help", "help":
-		fmt.Fprintln(out, vmUsage)
+		fmt.Fprintln(out, helpText("vm", vmUsage))
 		return 0
 	}
-	fmt.Fprintf(errOut, "sax vm: unknown command %q\n%s\n", cmd, vmUsage)
+	fmt.Fprintf(errOut, "%s: unknown command %q\n%s\n", says("vm", "sax vm"), cmd, helpText("vm", vmUsage))
 	return 2
 }
 

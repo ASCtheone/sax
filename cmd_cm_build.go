@@ -18,7 +18,7 @@ import (
 func cmBuild(args []string) int {
 	name, rest, err := splitBuildMachine(args)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "sax cm build:", err)
+		fmt.Fprintln(os.Stderr, says("cm", "sax cm build: "+err.Error()))
 		return 2
 	}
 	addr, err := machineBuildkit(name)

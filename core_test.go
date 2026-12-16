@@ -73,11 +73,33 @@ func TestModuleBinaries(t *testing.T) {
 	build("sax_cm", filepath.Join(libexec, "sax-cm"))
 	build("sax_vm", filepath.Join(libexec, "sax-vm"))
 
-	if out, code := run("sxvm", "version"); code != 0 || !strings.Contains(out, "sax vm v7.7.7") {
-		t.Errorf("sxvm version: exit %d, %q", code, out)
-	}
-	if out, code := run("sxcm", "machine", "help"); code != 0 || !strings.Contains(out, "sax cm machine") {
-		t.Errorf("sxcm machine help: exit %d, %q", code, out)
+	// help and messages name the command the way it was typed, and the
+	// short forms work
+	for _, tt := range []struct {
+		prog string
+		args []string
+		want []string
+		code int
+	}{
+		{"sxvm", []string{"version"}, []string{"sxvm v7.7.7"}, 0},
+		{"sxvm", []string{"v"}, []string{"sxvm v7.7.7"}, 0},
+		{"sax", []string{"vm", "v"}, []string{"sax vm v7.7.7"}, 0},
+		{"sxcm", []string{"machine", "help"}, []string{"usage: sxcm build", "sxcm m st is\nsxcm machine status", "sxcm is short for sax cm."}, 0},
+		{"sxcm", []string{"m", "help"}, []string{"usage: sxcm build"}, 0},
+		{"sxcm", []string{"help"}, []string{"usage: sxcm build"}, 0},
+		{"sax", []string{"cm", "help"}, []string{"usage: sax cm build", "sxcm is short for sax cm."}, 0},
+		{"sxcm", []string{"m", "bogus"}, []string{"sxcm machine: unknown command \"bogus\""}, 2},
+		{"sxvm", []string{"bogus"}, []string{"sxvm: unknown command"}, 2},
+		{"sxp", []string{"help"}, []string{"usage: sxp [list|ls]", "sxp is short for sax plugin."}, 0},
+		{"sax", []string{"plugin", "help"}, []string{"usage: sax plugin [list|ls]"}, 0},
+		{"sxp", []string{"i", "nope"}, []string{"sxp: no module \"nope\""}, 2},
+	} {
+		out, code := run(tt.prog, tt.args...)
+		for _, w := range tt.want {
+			if code != tt.code || !strings.Contains(out, w) {
+				t.Errorf("%s %v: exit %d (want %d), want %q in:\n%s", tt.prog, tt.args, code, tt.code, w, out)
+			}
+		}
 	}
 	out, code := run("sxp")
 	if code != 0 {

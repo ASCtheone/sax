@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/asc/sax/internal/machine"
+	"github.com/asc/sax/internal/modules"
 )
 
 const cmUsage = `usage: sax cm build [--machine name] [docker build flags] PATH
@@ -31,6 +32,10 @@ const cmUsage = `usage: sax cm build [--machine name] [docker build flags] PATH
        sax cm machine df [name]                     data disk usage
        sax cm machine rm [name] [-f]                delete it and its data disk (-f: stop first)
 
+short forms: b (build), ctx (context), sb (sandbox), m (machine);
+machine: up (start), down (stop), st (status), sh (ssh). sax cm m st is
+sax cm machine status.
+
 name defaults to "default". State lives in ~/.sax/machines/<name>/; with the
 machine running, docker.sock there is the Docker API (DOCKER_HOST=unix://...),
 and containerd.sock and buildkitd.sock reach the runtimes directly.
@@ -39,7 +44,14 @@ path unless --no-home.`
 
 func init() { builtinModules["cm"] = func(args []string) { doCM(args[1:]) } }
 
+// cmAliases and cmMachineAliases are the short forms of cm's commands.
+var (
+	cmAliases        = map[string]string{"b": "build", "ctx": "context", "sb": "sandbox", "m": "machine"}
+	cmMachineAliases = map[string]string{"up": "start", "down": "stop", "st": "status", "sh": "ssh"}
+)
+
 func doCM(args []string) {
+	args = modules.Expand(args, cmAliases)
 	if len(args) > 0 && args[0] == "build" {
 		os.Exit(cmBuild(args[1:]))
 	}
@@ -49,8 +61,12 @@ func doCM(args []string) {
 	if len(args) > 0 && args[0] == "context" {
 		os.Exit(doCMContext(args[1:], os.Stdout))
 	}
+	if len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help") {
+		fmt.Println(helpText("cm", cmUsage))
+		os.Exit(0)
+	}
 	if len(args) == 0 || args[0] != "machine" {
-		fmt.Fprintln(os.Stderr, cmUsage)
+		fmt.Fprintln(os.Stderr, helpText("cm", cmUsage))
 		os.Exit(2)
 	}
 	os.Exit(doCMMachine(args[1:], os.Stdout))
@@ -58,9 +74,10 @@ func doCM(args []string) {
 
 func doCMMachine(args []string, out io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(os.Stderr, cmUsage)
+		fmt.Fprintln(os.Stderr, helpText("cm", cmUsage))
 		return 2
 	}
+	args = modules.Expand(args, cmMachineAliases)
 	cmd, rest := args[0], args[1:]
 	if machine.NativeOnly() {
 		return cmNativeMachine(cmd, rest, out)
@@ -88,10 +105,10 @@ func doCMMachine(args []string, out io.Writer) int {
 	case machine.WSLDaemonCommand: // the machine's helper on Windows (hidden)
 		return cmMachineWSLDaemon(rest)
 	case "help", "-h", "--help":
-		fmt.Fprintln(out, cmUsage)
+		fmt.Fprintln(out, helpText("cm", cmUsage))
 		return 0
 	}
-	fmt.Fprintf(os.Stderr, "sax cm machine: unknown command %q\n%s\n", cmd, cmUsage)
+	fmt.Fprintf(os.Stderr, "%s: unknown command %q\n%s\n", says("cm", "sax cm machine"), cmd, helpText("cm", cmUsage))
 	return 2
 }
 
@@ -99,7 +116,7 @@ func cmFail(err error) int {
 	if err == nil {
 		return 0
 	}
-	fmt.Fprintln(os.Stderr, "sax cm machine:", err)
+	fmt.Fprintln(os.Stderr, says("cm", "sax cm machine: "+err.Error()))
 	return 1
 }
 
