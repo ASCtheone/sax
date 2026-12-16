@@ -130,6 +130,15 @@ func (r Recipe) Dockerfile() (string, error) {
 			line("RUN %s", strings.Join(in.Steps.User, " && \\\n    "))
 		}
 	}
+	for _, in := range ins {
+		if len(in.Steps.Late) > 0 {
+			line("")
+			line("# %s (as root, after the user steps)", in.Name)
+			line("USER root")
+			line("RUN %s", strings.Join(in.Steps.Late, " && \\\n    "))
+			line("USER agent")
+		}
+	}
 	if prof := profile(ins); len(prof) > 0 {
 		line("")
 		line("# interactive shells load the version managers, to switch versions")

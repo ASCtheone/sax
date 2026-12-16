@@ -47,7 +47,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        recipe: [base, node, python, full-native, full-mise, full-pyenv]
+        # test/ recipes are CI only: built and checked, never published
+        recipe: [base, node, python, full-native, full-mise, full-pyenv, test/more-native, test/more-mise]
         arch: [amd64, arm64]
         include:
           - arch: amd64
@@ -102,15 +103,24 @@ jobs:
           has go && run go version
           has rust && run cargo --version
           has claude-code && run claude --version
+          has java && run javac -version
+          has ruby && run bundle --version
+          has bun && run bun --version
+          has deno && run deno --version
+          has php && run composer --version
+          has dotnet && run dotnet --info
+          has zig && run zig version
+          has clang && run clang --version
+          has playwright && run playwright --version
           labels=$(docker inspect agent-test --format '{{json .Config.Labels}}')
           echo "$labels"
           echo "$labels" | jq -e '."io.sax.image.recipe" and ."io.sax.image.presets" != null'
           docker images agent-test --format '{{.Size}}'
       - name: Log in to ghcr.io
-        if: env.PUBLISH == 'true'
+        if: env.PUBLISH == 'true' && !startsWith(matrix.recipe, 'test/')
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - name: Push by digest, with an SBOM and provenance
-        if: env.PUBLISH == 'true'
+        if: env.PUBLISH == 'true' && !startsWith(matrix.recipe, 'test/')
         id: push
         # the layers are those just built and tested: this run reuses them
         run: |
@@ -125,7 +135,7 @@ jobs:
           test -n "$digest" && test "$digest" != null
           mkdir digests && touch "digests/${digest#sha256:}"
       - uses: actions/upload-artifact@v4
-        if: env.PUBLISH == 'true'
+        if: env.PUBLISH == 'true' && !startsWith(matrix.recipe, 'test/')
         with:
           name: digests-${{ matrix.recipe }}-${{ matrix.arch }}
           path: digests/*

@@ -16,6 +16,10 @@ var Presets = map[string][]string{
 	"crates":    {"crates.io", "index.crates.io", "static.crates.io"},
 	"rubygems":  {"rubygems.org", "index.rubygems.org"},
 	"maven":     {"repo.maven.apache.org", "repo1.maven.org"},
+	"nuget":     {"api.nuget.org", "globalcdn.nuget.org"},
+	"packagist": {"repo.packagist.org", "packagist.org", "getcomposer.org"},
+	// Deno's own modules and JSR (its npm: imports take @npm too)
+	"deno":      {"deno.land", "dl.deno.land", "jsr.io", "npm.jsr.io"},
 	"github":    {"github.com", "api.github.com", "codeload.github.com", "*.githubusercontent.com", "ghcr.io", "pkg-containers.githubusercontent.com"},
 	"gitlab":    {"gitlab.com", "registry.gitlab.com"},
 	"alpine":    {"dl-cdn.alpinelinux.org"},

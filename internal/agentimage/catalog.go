@@ -31,6 +31,7 @@ type Steps struct {
 	Apt     []string // Debian/Ubuntu packages
 	Root    []string // commands run as root, after apt
 	User    []string // commands run as the agent user
+	Late    []string // commands run as root after every user step
 	Path    []string // directories for PATH, before the system's
 	Env     []string // KEY=VALUE for the image
 	Profile []string // lines for ~/.bashrc (interactive shells)
@@ -50,6 +51,8 @@ type Component struct {
 	// (amd64) for full-native, mise and pyenv a little more.
 	SizeMB int
 	Hidden bool // added by a style or a dependency, never picked
+	// DistroOnly: the distribution's packages, so only lts or latest
+	DistroOnly bool
 	// Steps installs it at version v ("" for tools and agents' latest) in
 	// style s.
 	Steps func(s Style, v string) Steps
@@ -284,18 +287,20 @@ var claudeCode = Component{
 // agents.
 var catalog = []Component{
 	mise,
-	node, typescript, python, golang, rust,
+	node, typescript, python, golang, rust, java, ruby, bun, deno, php, dotnet, zig,
 	aptTool("gh", "GitHub CLI", 50, "gh --version", "gh"),
 	aptTool("ripgrep", "ripgrep (rg), a fast grep", 6, "rg --version", "ripgrep"),
 	fd,
 	aptTool("make", "make", 1, "make --version", "make"),
 	aptTool("cmake", "CMake", 40, "cmake --version", "cmake"),
 	aptTool("build-essential", "gcc, g++ and the C toolchain", 300, "gcc --version", "build-essential"),
+	clang,
 	aptTool("sqlite3", "the sqlite3 shell", 3, "sqlite3 --version", "sqlite3"),
 	aptTool("zsh", "zsh", 8, "zsh --version", "zsh"),
 	aptTool("tmux", "tmux", 2, "tmux -V", "tmux"),
 	aptTool("vim", "vim", 40, "vim --version", "vim"),
 	aptTool("nano", "nano", 2, "nano --version", "nano"),
+	playwright,
 	claudeCode,
 	npmAgent("codex", "OpenAI Codex CLI", "@openai/codex", "openai"),
 	npmAgent("gemini", "Google Gemini CLI", "@google/gemini-cli", "google"),

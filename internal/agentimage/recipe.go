@@ -131,8 +131,11 @@ func (r Recipe) Validate() error {
 			errs = append(errs, err)
 			continue
 		}
-		if v := r.Languages[name]; !versionRe.MatchString(v) {
+		v := r.Languages[name]
+		if !versionRe.MatchString(v) {
 			errs = append(errs, fmt.Errorf("languages.%s: version %q: lts, latest or a version like 22 or 3.13.1", name, v))
+		} else if c, _ := Lookup(name); c.DistroOnly && v != "lts" && v != "latest" {
+			errs = append(errs, fmt.Errorf("languages.%s: version %q: it comes from the distribution's packages, so latest", name, v))
 		}
 	}
 	errs = append(errs, checkList(r.Tools, Tool)...)

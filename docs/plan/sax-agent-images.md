@@ -157,6 +157,27 @@ Published to `ghcr.io/asctheone/sax-agent`, for linux/arm64 and linux/amd64:
      - The MCP build tool doesn't push: publishing stays a person's call.
      - New ghcr packages start private: the package is made public once, by hand, after the first publish.
 5. **More components.** Java, Ruby, Bun, Deno, PHP, .NET, C/C++ (clang, cmake), Zig, and Playwright.
+   - Done (2026-12-16), in `internal/agentimage/catalog_more.go`:
+
+     | Component | Native | mise |
+     |---|---|---|
+     | java | Temurin JDK from Adoptium's API, sha256 checked, in /opt/java | `java@temurin-N` |
+     | ruby | rbenv + ruby-build (compiled) | `ruby@V` (compiled) |
+     | bun | bun.sh's installer | `bun@V` |
+     | deno | GitHub release zip, sha256 checked | `deno@V` |
+     | php | the distribution's, with Composer (installer signature checked) | the same |
+     | dotnet | dotnet-install.sh (LTS, STS, a channel or an SDK version) | the same |
+     | zig | ziglang.org's index, sha256 checked | `zig@V` |
+
+   - **Versions:**
+     - Java takes a feature release (21, 25, lts, latest).
+     - Bun and Deno take an exact version or latest in the native style.
+     - PHP takes only latest; any other version is refused.
+   - **Tools:**
+     - `clang` adds clangd, clang-format and lld.
+     - `playwright` installs Chromium as the agent. A new kind of step, `Late`, then runs as root after the user steps: Playwright's `install-deps`, through the same node and version. Its check takes a real screenshot.
+   - **Presets:** `deno`, `nuget` and `packagist` are new.
+   - **CI:** the CI-only recipes `images/test/more-native.yaml` (Debian 13) and `more-mise.yaml` (Ubuntu 24.04) build every new component on both architectures; they are never published.
 
 ## Risks
 

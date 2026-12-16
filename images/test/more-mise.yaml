@@ -1,0 +1,14 @@
+# CI only, never published: every phase 5 component with mise, on Ubuntu
+# 24.04, at named versions. agent-images.yml builds it.
+name: test-more-mise
+base: ubuntu-24.04
+versions: mise
+languages:
+  java: "21"
+  ruby: "3.4"
+  bun: latest
+  deno: "2"
+  php: latest
+  dotnet: "8"
+  zig: latest
+tools: [clang, playwright]

@@ -252,6 +252,8 @@ func TestMarshalRoundTrip(t *testing.T) {
 // The recipes in images/ parse and generate.
 func TestShippedRecipes(t *testing.T) {
 	files, _ := filepath.Glob("../../images/*.yaml")
+	tests, _ := filepath.Glob("../../images/test/*.yaml") // CI only
+	files = append(files, tests...)
 	if len(files) < 3 {
 		t.Fatalf("recipes: %v", files)
 	}
