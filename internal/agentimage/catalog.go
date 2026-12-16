@@ -49,7 +49,7 @@ type Component struct {
 	// full recipes' CI builds (2026-12-16): 3.7 GB (arm64) to 5.8 GB
 	// (amd64) for full-native, mise and pyenv a little more.
 	SizeMB int
-	Hidden  bool     // added by a style or a dependency, never picked
+	Hidden bool // added by a style or a dependency, never picked
 	// Steps installs it at version v ("" for tools and agents' latest) in
 	// style s.
 	Steps func(s Style, v string) Steps
