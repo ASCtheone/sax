@@ -141,13 +141,7 @@ func pluginEnv(exe string) modules.Env {
 // coreManaged is the command that updates a core a package manager owns,
 // "" when sax updates itself.
 func coreManaged() string {
-	switch {
-	case updater.HomebrewManaged():
-		return updater.HomebrewUpgradeCommand
-	case updater.PkgManaged():
-		return updater.PkgUpgradeHint
-	}
-	return ""
+	return updater.ManagedHint()
 }
 
 // latestRelease is the newest sax release's version.

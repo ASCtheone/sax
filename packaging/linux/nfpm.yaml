@@ -1,6 +1,8 @@
-# deb and rpm packages of sax on Linux (build-tarball.sh --packages).
-# A template: build-tarball.sh --packages fills in STAGE (the staged tarball tree), PKGDIR
-# (units and scripts for /usr), ARCH and VERSION.
+# The sax package: the sax core (sax update, sxp, and the dispatch to the
+# modules). The modules are their own packages, at the same version:
+# sax-term (sessions, MCP), sax-cm (the container engine) and sax-vm.
+# A template: build-tarball.sh --packages fills in STAGE (the staged
+# tarball tree), PKGDIR (units and scripts for /usr), ARCH and VERSION.
 name: sax
 arch: ${ARCH}
 platform: linux
@@ -10,30 +12,15 @@ section: admin
 priority: optional
 maintainer: sax maintainers <noreply@github.com>
 description: |
-  sax: terminal sessions, dev servers and a Docker-compatible container
-  engine. On Linux the engine (Docker API) and its BuildKit run as systemd
-  services on the system containerd.
+  sax core. Install the modules you use: sax-term (terminal sessions, dev
+  servers, MCP), sax-cm (a Docker-compatible container engine) and sax-vm
+  (containers in their own VMs).
 vendor: sax
 homepage: https://github.com/ASCtheone/sax
 license: Apache-2.0
-
-overrides:
-  deb:
-    depends:
-      - containerd | containerd.io
-      - iptables
-      - uidmap # newuidmap/newgidmap, for rootless mode
-      - iproute2 # ip, for rootlesskit
-    recommends:
-      - slirp4netns # rootless networking that keeps containers off the host's loopback
-  rpm:
-    depends:
-      - containerd
-      - iptables
-      - shadow-utils # newuidmap/newgidmap, for rootless mode
-      - iproute
-    recommends:
-      - slirp4netns
+suggests:
+  - sax-term
+  - sax-cm
 
 contents:
   - src: ${STAGE}/bin/sax
@@ -48,30 +35,3 @@ contents:
   - src: sax
     dst: /usr/bin/sxvm
     type: symlink
-  - src: ${STAGE}/bin/sax-build
-    dst: /usr/bin/sax-build
-  - src: ${STAGE}/libexec/sax-engine
-    dst: /usr/libexec/sax/sax-engine
-  - src: ${STAGE}/libexec/buildkitd
-    dst: /usr/libexec/sax/buildkitd
-  - src: ${STAGE}/libexec/rootlesskit
-    dst: /usr/libexec/sax/rootlesskit
-  - src: ${STAGE}/libexec/sax-rootless.sh
-    dst: /usr/libexec/sax/sax-rootless.sh
-  - src: ${PKGDIR}/sax-rootless.service
-    dst: /usr/lib/systemd/user/sax-rootless.service
-  - src: ${PKGDIR}/sax-rootlesskit.apparmor
-    dst: /usr/share/sax/apparmor/sax-rootlesskit
-  - src: ${STAGE}/libexec/cni/
-    dst: /usr/libexec/sax/cni/
-  - src: ${PKGDIR}/sax-engine.service
-    dst: /usr/lib/systemd/system/sax-engine.service
-  - src: ${PKGDIR}/sax-buildkitd.service
-    dst: /usr/lib/systemd/system/sax-buildkitd.service
-  - src: ${STAGE}/README.md
-    dst: /usr/share/doc/sax/README.md
-
-scripts:
-  postinstall: ${PKGDIR}/postinstall.sh
-  preremove: ${PKGDIR}/preremove.sh
-  postremove: ${PKGDIR}/postremove.sh

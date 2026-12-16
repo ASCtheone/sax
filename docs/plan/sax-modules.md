@@ -69,7 +69,8 @@ The signature is ed25519. The private key is a GitHub secret (`SAX_RELEASE_SIGNI
    - With no trusted key built in, `sxp -i` and the prompt refuse, and `sax update` keeps its old unverified path. Once a key is there, `sax update` goes through the manifest too.
 3. **Core-only packages.** pkg, Homebrew, deb and rpm (plus the `sax-cm` and `sax-vm` packages), Windows. The machine's initrd is split between cm and vm.
    - Done (3a): the release binaries (so `install.sh`, the Windows installer and `sax update`), the Mac pkg and Homebrew are the core (`-tags sax_core`). The machine's files moved into the cm module, and the pkg's postinstall removes the copy older pkgs left in `/usr/local/sax`. Updating a sax that has modules built in installs those modules, so nothing the user had goes missing.
-   - Next (3b): deb and rpm, whose packages also install the engine's system services, and the Linux tarball. Then the initrd split.
+   - Done (3b): the deb and rpm packages are `sax` (the core), `sax-term`, `sax-cm` (the module, the engine and its services) and `sax-vm` (now depending on `sax-cm`), all at one version. Modules go in `/usr/libexec/sax`, where the core finds them. The Linux tarball installs the core and its modules the same way. A sax installed from deb or rpm leaves updates to apt or dnf.
+   - Next: the initrd split.
 4. **Smaller payload.**
    - Done in part 1: the initrd's second copy of sax-init, `/bin/sax-init`, is now a symlink to `/init`, which keeps it on the guest's PATH for clock sync (21.4 MB → 18.7 MB).
    - Later: the engine's `POST /build`, so the Mac needs no `sax-build`.

@@ -5,7 +5,26 @@ On Linux, sax runs containers on the host itself, with no VM: the sax engine
 containerd. The default machine is that engine, so `sax cmm`, `sax cm build`
 and `sax cm context` use it.
 
+## Packages
+
+sax comes as four deb/rpm packages at the same version: `sax` (the core:
+`sax`, `sxp`, `sxcm`, `sxvm`), `sax-term` (terminal sessions, dev servers,
+`sax mcp`, `sax cmm`), `sax-cm` (the container engine and its services) and
+`sax-vm` (saxvm, below). Install the core and the modules you use:
+
+```
+sudo apt install ./sax_*.deb ./sax-term_*.deb ./sax-cm_*.deb
+sudo dnf install ./sax-[0-9]*.rpm ./sax-term-*.rpm ./sax-cm-*.rpm
+```
+
+The modules go in `/usr/libexec/sax`; update with the package manager
+(`sax update` says so). `sxp -i` can still install a module per user, into
+`~/.sax/modules`.
+
 ## Install from the tarball
+
+The tarball installs everything at once: the core, the term and cm modules,
+the engine, and saxvm when it carries `vm/`.
 
 Needs systemd, containerd (`apt install containerd`, `dnf install containerd`
 or `pacman -S containerd`) and iptables.
@@ -81,7 +100,7 @@ own lightweight VM, with its own kernel, for code you don't trust. It needs
 KVM (`/dev/kvm`: the `kvm_intel` or `kvm_amd` module) and runs on the
 rootful engine.
 
-- **Packages:** install `sax-vm` next to `sax` (`apt install ./sax-vm_*.deb`,
+- **Packages:** install `sax-vm` next to `sax-cm` (`apt install ./sax-vm_*.deb`,
   `dnf install ./sax-vm-*.rpm`). It restarts the engine, which then lists
   the `saxvm` runtime (`docker info`).
 - **Tarball:** `install.sh` installs it when the tarball carries `vm/`.
@@ -100,7 +119,8 @@ packaging/linux/build-tarball.sh amd64 dist   # or arm64
 With saxvm: build its kernel, virtiofsd and Cloud Hypervisor first (in
 Docker; every source is pinned by version and checksum, the build images
 by digest), then pass them in.
-`--packages` also makes the `sax-vm` deb and rpm.
+`--packages` makes the `sax`, `sax-term` and `sax-cm` debs and rpms, and
+with saxvm the `sax-vm` ones too.
 
 ```
 packaging/saxvm/build-assets.sh amd64 dist/saxvm-amd64

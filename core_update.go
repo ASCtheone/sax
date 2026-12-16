@@ -23,6 +23,10 @@ func doSelfUpdate(force bool) {
 		fmt.Fprintf(os.Stderr, "sax: installed from the Mac package — %s\n", updater.PkgUpgradeHint)
 		os.Exit(1)
 	}
+	if hint := updater.LinuxPkgHint(); hint != "" {
+		fmt.Fprintf(os.Stderr, "sax: installed from a package — run '%s' instead\n", hint)
+		os.Exit(1)
+	}
 	if version == "dev" && !force {
 		fmt.Fprintln(os.Stderr, "sax: cannot update a dev build — install from a release binary (use --force to override)")
 		os.Exit(1)
@@ -101,11 +105,8 @@ func checkForUpdateBackground() {
 
 // updateCommand is the upgrade command to suggest for this install.
 func updateCommand() string {
-	if updater.HomebrewManaged() {
-		return updater.HomebrewUpgradeCommand
-	}
-	if updater.PkgManaged() {
-		return updater.PkgUpgradeHint
+	if hint := updater.ManagedHint(); hint != "" {
+		return hint
 	}
 	return "sax update"
 }

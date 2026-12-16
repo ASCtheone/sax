@@ -1,5 +1,6 @@
 #!/bin/sh
-# Installs sax and its container engine on this Linux host (run as root):
+# Installs sax (the core, the term and cm modules, and saxvm when the tarball
+# has it) and its container engine on this Linux host (run as root):
 #   sudo ./install.sh [--prefix /usr/local]
 #   sudo ./install.sh --uninstall [--purge]   (--purge: also images, containers, volumes)
 # The engine uses the system containerd. Members of the sax group can use it
@@ -77,12 +78,12 @@ load_apparmor() { # load_apparmor PROFILE_FILE
 install_vm() {
 	if [ ! -d "$here/vm" ]; then
 		# an earlier tarball's saxvm would stay behind, out of date
-		rm -f "$prefix/bin/containerd-shim-saxvm-v1" "$libexec/saxvm-agent" "$libexec/cloud-hypervisor" \
+		rm -f "$prefix/bin/containerd-shim-saxvm-v1" "$libexec/sax-vm" "$libexec/saxvm-agent" "$libexec/cloud-hypervisor" \
 			"$libexec/virtiofsd" "$libexec/vmlinux"
 		return 0
 	fi
 	install -m 0755 "$here/vm/bin/containerd-shim-saxvm-v1" "$prefix/bin/"
-	install -m 0755 "$here/vm/libexec/saxvm-agent" "$here/vm/libexec/cloud-hypervisor" \
+	install -m 0755 "$here/vm/libexec/sax-vm" "$here/vm/libexec/saxvm-agent" "$here/vm/libexec/cloud-hypervisor" \
 		"$here/vm/libexec/virtiofsd" "$libexec/"
 	install -m 0644 "$here/vm/libexec/vmlinux" "$libexec/"
 	[ -e /dev/kvm ] || echo "saxvm installed, but /dev/kvm is missing: it needs KVM (a kvm_intel or kvm_amd module)"
@@ -98,7 +99,7 @@ uninstall() {
 	fi
 	rm -rf "$libexec"
 	rm -f "$prefix/bin/sax-build" "$prefix/bin/containerd-shim-saxvm-v1"
-	echo "removed the sax engine; $prefix/bin/sax is left in place"
+	echo "removed the sax engine and modules; $prefix/bin/sax (the core) is left in place"
 	if [ $purge = 1 ]; then
 		purge_state
 	fi
@@ -115,7 +116,8 @@ install_all() {
 	for b in sxp sxcm sxvm; do # sax's short names
 		ln -sfn sax "$prefix/bin/$b"
 	done
-	install -m 0755 "$here/libexec/sax-engine" "$here/libexec/buildkitd" \
+	# the sax core finds its modules in ../libexec/sax
+	install -m 0755 "$here/libexec/sax-term" "$here/libexec/sax-cm" "$here/libexec/sax-engine" "$here/libexec/buildkitd" \
 		"$here/libexec/rootlesskit" "$here/libexec/sax-rootless.sh" "$libexec/"
 	install -m 0755 "$here"/libexec/cni/* "$libexec/cni/"
 	install_vm
