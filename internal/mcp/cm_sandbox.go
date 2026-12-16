@@ -172,7 +172,8 @@ var sandboxTools = append([]cmTool{
 			"cmd", arrayProp("Command and arguments (default: the image's)"),
 			"name", stringProp("Sandbox name (default sandbox-<workspace directory>)"),
 			"allow", arrayProp("Egress rules: example.com, *.example.com, 10.0.0.0/8 or an address, optional :port, or * for every public host"),
-			"allow_preset", arrayProp("Presets of hosts to allow: "+sandbox.PresetNames()),
+			"allow_preset", arrayProp("Presets of hosts to allow: "+sandbox.PresetNames()+
+				"; image: the presets an agent image (sax_cm_image_build) says its tools need"),
 			"vm", boolProp("Run the sandbox in its own VM (isolation vm), where the engine has saxvm"),
 			"creds", arrayProp("Credentials the engine's proxy adds, never seen by the sandbox: HOST[:PORT]=env:NAME "+
 				"(from the server's environment; file: sources are refused here), optional ,header=NAME and ,scheme=WORD (default Authorization: Bearer). HOST is allowed too"),

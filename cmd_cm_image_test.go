@@ -57,7 +57,7 @@ func TestCMImageBuild(t *testing.T) {
 		t.Error("the build context was left behind")
 	}
 	if !strings.Contains(out, "building sax-agent/web (debian-13, native style") ||
-		!strings.Contains(out, "sax cm sandbox run --vm --allow-preset npm,openai sax-agent/web") {
+		!strings.Contains(out, "(needs npm,openai): sax cm sandbox run --vm --allow-preset image sax-agent/web") {
 		t.Errorf("out = %q", out)
 	}
 

@@ -147,6 +147,7 @@ Published to `ghcr.io/asctheone/sax-agent`, for linux/arm64 and linux/amd64:
    - The `google` and `copilot` presets.
    - A sandbox started from an agent image uses the `agent` user and `/home/agent`.
    - The MCP tools.
+   - Done (2026-12-16): `@image` / `--allow-preset image` reads `io.sax.image.presets` from the image when the sandbox starts (only known presets: a label naming a host or `*` is refused; policy changes refuse `@image`). The `google` and `copilot` presets. The image's `USER agent` applies unless `-u` overrides it, so no change was needed there. MCP tools `sax_cm_image_catalog`, `sax_cm_image_dockerfile`, `sax_cm_image_build`, and `allow_preset ["image"]` on `sax_cm_sandbox_run`.
 4. **Prebuilt images.** The `images/` recipes, the weekly workflow, and ghcr publishing.
 5. **More components.** Java, Ruby, Bun, Deno, PHP, .NET, C/C++ (clang, cmake), Zig, and Playwright.
 

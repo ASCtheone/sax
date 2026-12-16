@@ -22,7 +22,11 @@ var Presets = map[string][]string{
 	"debian":    {"deb.debian.org", "security.debian.org"},
 	"ubuntu":    {"archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com"},
 	"anthropic": {"api.anthropic.com"},
-	"openai":    {"api.openai.com"},
+	// the Gemini CLI: the API, and Google sign-in
+	"google": {"generativelanguage.googleapis.com", "cloudcode-pa.googleapis.com", "oauth2.googleapis.com", "accounts.google.com"},
+	// the Copilot CLI: its API hosts, and GitHub sign-in
+	"copilot": {"*.githubcopilot.com", "copilot-proxy.githubusercontent.com", "api.github.com", "github.com"},
+	"openai":  {"api.openai.com"},
 }
 
 // PresetNames lists the presets, sorted.
@@ -66,6 +70,10 @@ func ExpandRules(rules []string) ([]string, error) {
 			}
 			if !strings.HasPrefix(f, "@") {
 				add(f)
+				continue
+			}
+			if strings.ToLower(f) == ImageRule { // Run reads it from the image
+				add(ImageRule)
 				continue
 			}
 			hosts, ok := Presets[strings.ToLower(f[1:])]

@@ -164,7 +164,7 @@ func cmImageBuild(args []string, out, errOut io.Writer, build func([]string) int
 	if code := build(append(buildArgs, dir)); code != 0 {
 		return code
 	}
-	fmt.Fprintf(out, "built %s: sax cm sandbox run --vm --allow-preset %s %s\n", tag, strings.Join(r.Presets(), ","), tag)
+	fmt.Fprintf(out, "built %s (needs %s): sax cm sandbox run --vm --allow-preset image %s\n", tag, strings.Join(r.Presets(), ","), tag)
 	return 0
 }
 

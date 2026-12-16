@@ -296,7 +296,7 @@ var cmmTools = []cmTool{
 
 // registerCM registers the sax_cm_* and sax_cmm_* tools.
 func registerCM(s *Server) {
-	for _, group := range [][]cmTool{machineTools, resourceTools, containerTools, runTools, sandboxTools, cmmTools} {
+	for _, group := range [][]cmTool{machineTools, resourceTools, containerTools, runTools, sandboxTools, imageTools, cmmTools} {
 		registerCMTools(s, group)
 	}
 }

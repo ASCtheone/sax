@@ -81,6 +81,19 @@ type PolicyResult struct {
 	Allow, Kept []string
 }
 
+// expandPolicy is ExpandRules for a policy change, which can't read the
+// image: @image is refused.
+func expandPolicy(rules []string) ([]string, error) {
+	out, err := ExpandRules(rules)
+	if err != nil {
+		return nil, err
+	}
+	if slices.Contains(out, ImageRule) {
+		return nil, errImageRuleInPolicy
+	}
+	return out, nil
+}
+
 // UpdatePolicy changes sandbox name's allow-list while it runs: the
 // engine's proxy applies it to new connections (open ones keep going).
 // The list is read, changed and written whole: two changes at once can
@@ -93,14 +106,14 @@ func UpdatePolicy(ctx context.Context, e Engine, name string, c PolicyChange) (P
 	}
 	rules := splitRules(n.Options[OptEgressAllow])
 	if c.Replace {
-		if rules, err = ExpandRules(c.Set); err != nil {
+		if rules, err = expandPolicy(c.Set); err != nil {
 			return res, err
 		}
 	}
 	var removed []string
 	for _, spec := range c.Remove {
 		for _, r := range splitRules(spec) {
-			hosts, err := ExpandRules([]string{r})
+			hosts, err := expandPolicy([]string{r})
 			if err != nil {
 				return res, err
 			}
@@ -116,7 +129,7 @@ func UpdatePolicy(ctx context.Context, e Engine, name string, c PolicyChange) (P
 			}
 		}
 	}
-	add, err := ExpandRules(c.Add)
+	add, err := expandPolicy(c.Add)
 	if err != nil {
 		return res, err
 	}
