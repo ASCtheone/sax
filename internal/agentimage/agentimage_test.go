@@ -277,3 +277,14 @@ func TestShippedRecipes(t *testing.T) {
 		}
 	}
 }
+
+// Node's binaries need libatomic, which slim bases lack: the node recipe
+// failed in CI without it.
+func TestNodeBringsLibatomic(t *testing.T) {
+	for _, style := range Styles {
+		r := mustParse(t, "name: n\nversions: "+string(style)+"\nlanguages: {node: lts}\n")
+		if d := mustDockerfile(t, r); !strings.Contains(d, " libatomic1 ") {
+			t.Errorf("%s: no libatomic1", style)
+		}
+	}
+}
