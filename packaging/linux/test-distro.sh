@@ -16,6 +16,8 @@
 # VM=1 also checks saxvm (docker run --isolation vm) as installed: from the
 # tarball, or from the sax-vm package next to PACKAGE; GUEST_KERNEL=VERSION
 # checks the VM's kernel. Needs /dev/kvm on the host.
+# BASE_MIRROR=HOST pulls the distribution's image from a Docker Hub mirror
+# (mirror.gcr.io) first, for when Docker Hub refuses the host.
 set -eu
 
 distro=${1:?usage: test-distro.sh ubuntu|fedora|arch PACKAGE}
@@ -37,7 +39,7 @@ registry_sha=e8bca42afb26203cab3c82dff2fafdc043d8d7e58e01171fa1726162a4f7d24e
 case $distro in
 ubuntu)
 	base=ubuntu:24.04
-	pkgs='apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv libpam-systemd dbus containerd iptables iproute2 uidmap slirp4netns curl ca-certificates && apt-get clean'
+	pkgs='apt-get -o Acquire::Retries=5 update && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y --no-install-recommends systemd systemd-sysv libpam-systemd dbus containerd iptables iproute2 uidmap slirp4netns curl ca-certificates && apt-get clean'
 	;;
 fedora)
 	base=fedora:43
@@ -49,6 +51,11 @@ arch)
 	;;
 *) echo "test-distro.sh: unknown distribution $distro (ubuntu, fedora, arch)" >&2; exit 2 ;;
 esac
+
+if [ -n "${BASE_MIRROR:-}" ]; then
+	docker pull -q "$BASE_MIRROR/library/$base" >/dev/null
+	docker tag "$BASE_MIRROR/library/$base" "$base"
+fi
 
 ctx=$(mktemp -d)
 trap 'rm -rf "$ctx"' EXIT
@@ -71,7 +78,20 @@ RUN set -e; cd /tmp; \
 STOPSIGNAL SIGRTMIN+3
 CMD ["/usr/lib/systemd/systemd"]
 EOF
-docker build -q -t "$image" "$ctx" >/dev/null
+# a distribution's mirrors fail now and then (apt exit 100 on one runner,
+# fine on the next): retry, and show the build's output when it still fails
+built=
+for try in 1 2 3; do
+	if docker build -q -t "$image" "$ctx" >/dev/null 2>"$ctx/build.log"; then
+		built=1
+		break
+	fi
+	echo "test-distro.sh: building the $distro image failed (try $try of 3)" >&2
+	sleep $((try * 15))
+done
+if [ -z "$built" ]; then
+	docker build --progress plain -t "$image" "$ctx" >&2 || exit 1
+fi
 
 docker rm -f -v "$name" >/dev/null 2>&1 || true
 # containerd and BuildKit need a real filesystem (overlay on overlay fails):

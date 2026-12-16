@@ -1,0 +1,12 @@
+# Everything in phase 1, with mise managing every language.
+# sax cm image build -f images/full-mise.yaml
+name: full-mise
+versions: mise
+languages:
+  node: lts
+  typescript: latest
+  python: latest
+  go: latest
+  rust: latest
+tools: [gh, ripgrep, fd, make, build-essential]
+agents: [claude-code, codex, gemini, copilot]

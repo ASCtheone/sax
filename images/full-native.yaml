@@ -1,0 +1,12 @@
+# Everything in phase 1, native version managers (nvm, uv, rustup, Go's
+# tarball). sax cm image build -f images/full-native.yaml
+name: full
+versions: native
+languages:
+  node: lts
+  typescript: latest
+  python: latest
+  go: latest
+  rust: latest
+tools: [gh, ripgrep, fd, make, build-essential]
+agents: [claude-code, codex, gemini, copilot]

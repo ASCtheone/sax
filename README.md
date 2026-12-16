@@ -492,6 +492,17 @@ sxp -i         # update sax and every installed module
 
 Modules move in lockstep with sax: `sxp -i` updates sax itself first when a newer release is out (or says which `brew`, `apt` or `dnf` command does), then installs the modules at its version. Every download is checked against the release's signed `modules.json`. A command whose module is missing asks to install it. `sax help` works without any module: it lists every command and the module it comes from (with term installed, it is term's full help). A word that isn't a command shows that help, with the closest command: `sax pluggin` says `did you mean "plugin"?`.
 
+### Agent images
+
+`sax cm image` builds a development environment for agents from a recipe (`sax-image.yaml`): a base, a version-manager style (`native`: nvm, uv, rustup; `mise`; or `native-pyenv`), and the languages, tools and agent CLIs (Claude Code, Codex, Gemini, Copilot) you pick. `sax cm image catalog` lists them. The image runs as a microVM sandbox:
+
+```sh
+sax cm image build -f images/full-native.yaml     # sax-agent/full
+sax cm sandbox run --vm --allow-preset npm,anthropic sax-agent/full claude
+```
+
+`sax cm image dockerfile` prints the Dockerfile a recipe makes. Every build ends by running each component's check, so an image is tagged only when everything in it works.
+
 ### Short names and short forms
 
 Each module command has a short name, and its commands have short forms. Every command works both ways, and help and error messages name it the way you typed it: `sxcm help` shows `usage: sxcm build ...`, while `sax cm help` shows `usage: sax cm build ...`.
