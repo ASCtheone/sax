@@ -1,9 +1,15 @@
 name: Agent images
 
 # sax cm image (docs/plan/sax-agent-images.md): the recipes in images/
-# build for real, one per version-manager style on each architecture. The
-# Dockerfile's last step runs every component's check, so a build only
-# passes when node, python, go, cargo and the agent CLIs all work.
+# build for real on each architecture. The Dockerfile's last step runs
+# every component's check, so a build only passes when everything in it
+# works.
+#
+# Pull requests and main only build and test. The weekly run (and a manual
+# run with publish) rebuilds without the cache, for updated packages and
+# the newest versions, and publishes ghcr.io/OWNER/sax-agent:RECIPE, plus a
+# dated RECIPE-YYYY-MM-DD, for linux/amd64 and linux/arm64, with an SBOM
+# and provenance.
 on:
   pull_request:
     paths:
@@ -17,48 +23,143 @@ on:
       - "internal/agentimage/**"
       - "images/**"
       - "cmd_cm_image.go"
+  schedule:
+    - cron: "17 4 * * 1" # Mondays, 04:17 UTC
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish to ghcr.io
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+
+concurrency:
+  group: agent-images-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PUBLISH: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish) }}
 
 jobs:
   build:
     strategy:
       fail-fast: false
       matrix:
-        recipe: [full-native, full-mise, full-pyenv]
-        runner: [ubuntu-latest, ubuntu-24.04-arm]
+        recipe: [base, node, python, full-native, full-mise, full-pyenv]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write # pushes by digest, only when publishing
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - name: Generate the Dockerfile
+        id: df
         run: |
           mkdir ctx
           go run . cm image dockerfile -f images/${{ matrix.recipe }}.yaml > ctx/Dockerfile
           cat ctx/Dockerfile
-      - name: The base image, from Docker Hub's mirror
+          echo "base=$(sed -n 's/^FROM //p' ctx/Dockerfile)" >> "$GITHUB_OUTPUT"
+          echo "name=$(sed -n 's/^name: *//p' images/${{ matrix.recipe }}.yaml)" >> "$GITHUB_OUTPUT"
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/sax-agent" >> "$GITHUB_ENV"
+      - name: Leave Docker Hub's login
         # the runners' Docker Hub login can fail (401, then 429 for every
-        # job): take the base from mirror.gcr.io, anonymously
-        run: |
-          docker logout || true
-          base=$(sed -n 's/^FROM //p' ctx/Dockerfile)
-          docker pull "mirror.gcr.io/library/$base"
-          docker tag "mirror.gcr.io/library/$base" "$base"
+        # job): the base comes from mirror.gcr.io, anonymously
+        run: docker logout || true
+      - uses: docker/setup-buildx-action@v3
       - name: Build (runs every component's check)
-        run: docker build --progress plain -t agent-test ctx
+        # the weekly build starts over, for updated packages
+        run: |
+          docker buildx build --progress plain --load --provenance=false -t agent-test \
+            --build-context "${{ steps.df.outputs.base }}=docker-image://mirror.gcr.io/library/${{ steps.df.outputs.base }}" \
+            ${{ env.PUBLISH == 'true' && '--no-cache --pull' || '' }} ctx
       - name: Run as an agent does
+        env:
+          RECIPE: images/${{ matrix.recipe }}.yaml
         run: |
           set -e
+          has() { grep -Eq "^ *($1):" "$RECIPE" || grep -Eq "\[.*\b($1)\b.*\]" "$RECIPE"; }
+          run() { echo "+ $*"; docker run --rm agent-test "$@"; }
           test "$(docker run --rm agent-test id -u)" = 1000
           # a plain exec, no shell profile: the tools must be on PATH
-          docker run --rm agent-test node -e 'console.log(process.version)'
-          docker run --rm agent-test python -c 'import sys; print(sys.version)'
-          docker run --rm agent-test go version
-          docker run --rm agent-test cargo --version
-          docker run --rm agent-test claude --version
+          run git --version
+          has gh && run gh --version
+          has ripgrep && run rg --version
+          has node && run node -e 'console.log(process.version)'
+          has typescript && run tsc --version
+          has python && run python -c 'import sys; print(sys.version)'
+          has go && run go version
+          has rust && run cargo --version
+          has claude-code && run claude --version
+          labels=$(docker inspect agent-test --format '{{json .Config.Labels}}')
+          echo "$labels"
+          echo "$labels" | jq -e '."io.sax.image.recipe" and ."io.sax.image.presets" != null'
           docker images agent-test --format '{{.Size}}'
+      - name: Log in to ghcr.io
+        if: env.PUBLISH == 'true'
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Push by digest, with an SBOM and provenance
+        if: env.PUBLISH == 'true'
+        id: push
+        # the layers are those just built and tested: this run reuses them
+        run: |
+          docker buildx build --progress plain --metadata-file meta.json \
+            --build-context "${{ steps.df.outputs.base }}=docker-image://mirror.gcr.io/library/${{ steps.df.outputs.base }}" \
+            --sbom=true --provenance=mode=max \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            --label "org.opencontainers.image.description=sax agent image ${{ steps.df.outputs.name }}: images/${{ matrix.recipe }}.yaml" \
+            --label "org.opencontainers.image.licenses=Apache-2.0" \
+            --output "type=image,name=$IMAGE,push-by-digest=true,name-canonical=true,push=true" ctx
+          digest=$(jq -r '."containerimage.digest"' meta.json)
+          test -n "$digest" && test "$digest" != null
+          mkdir digests && touch "digests/${digest#sha256:}"
+      - uses: actions/upload-artifact@v4
+        if: env.PUBLISH == 'true'
+        with:
+          name: digests-${{ matrix.recipe }}-${{ matrix.arch }}
+          path: digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    # one tag per recipe, over both architectures
+    needs: build
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish)
+    strategy:
+      fail-fast: false
+      matrix:
+        recipe: [base, node, python, full-native, full-mise, full-pyenv]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digests-${{ matrix.recipe }}-*
+          path: digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to ghcr.io
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Tag both architectures
+        run: |
+          set -e
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/sax-agent"
+          tag=$(sed -n 's/^name: *//p' images/${{ matrix.recipe }}.yaml)
+          test "$(ls digests | wc -l)" = 2
+          docker buildx imagetools create -t "$image:$tag" -t "$image:$tag-$(date -u +%F)" \
+            $(printf "$image@sha256:%s " $(ls digests))
+          docker buildx imagetools inspect "$image:$tag"

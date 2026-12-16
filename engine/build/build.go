@@ -37,6 +37,10 @@ type Options struct {
 	NoCache    bool              // --no-cache
 	Pull       bool              // --pull: always resolve base images
 	Progress   string            // auto, plain, tty, quiet or rawjson
+	Platforms  []string          // --platform, normalised (linux/amd64); empty: the machine's
+	Push       bool              // --push: push the tags to their registry too
+	SBOM       bool              // --sbom: attach an SBOM attestation
+	Provenance string            // --provenance: "", "min" or "max"
 }
 
 // Result is what a build produced.
@@ -77,7 +81,12 @@ func solveOpt(o Options) (client.SolveOpt, []string, error) {
 	if err != nil {
 		return client.SolveOpt{}, nil, fmt.Errorf("dockerfile: %w", err)
 	}
+	// unpack stores the machine's own platform in the engine; BuildKit
+	// skips it for the others
 	export := client.ExportEntry{Type: client.ExporterImage, Attrs: map[string]string{"unpack": "true"}}
+	if o.Push {
+		export.Attrs["push"] = "true"
+	}
 	if len(names) > 0 {
 		export.Attrs["name"] = strings.Join(names, ",")
 	} else {
@@ -125,6 +134,15 @@ func frontendAttrs(o Options, filename string) map[string]string {
 	}
 	if o.Pull {
 		attrs["image-resolve-mode"] = "pull"
+	}
+	if len(o.Platforms) > 0 {
+		attrs["platform"] = strings.Join(o.Platforms, ",")
+	}
+	if o.SBOM {
+		attrs["attest:sbom"] = ""
+	}
+	if o.Provenance != "" {
+		attrs["attest:provenance"] = "mode=" + o.Provenance
 	}
 	for k, v := range o.BuildArgs {
 		attrs["build-arg:"+k] = v

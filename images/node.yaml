@@ -1,0 +1,8 @@
+# ghcr.io/asctheone/sax-agent:node: base, with Node LTS (nvm) and TypeScript.
+# sax cm image build -f images/node.yaml
+name: node
+versions: native
+languages:
+  node: lts
+  typescript: latest
+tools: [gh, ripgrep, fd]

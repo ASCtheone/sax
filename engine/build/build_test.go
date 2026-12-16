@@ -31,7 +31,7 @@ func TestParseArgs(t *testing.T) {
 	if err != nil || strings.Join(g.Tags, ",") != "app,two" || !g.Quiet || g.Dockerfile != "D" || g.IIDFile != "/tmp/i" || g.NoCache || g.ContextDir != "-ctx" {
 		t.Fatalf("shorts = %+v %v", g, err)
 	}
-	if _, err := ParseArgs([]string{"--platform", "linux/amd64", "."}); err == nil || !strings.Contains(err.Error(), "not supported") {
+	if _, err := ParseArgs([]string{"--secret", "id=x", "."}); err == nil || !strings.Contains(err.Error(), "not supported") {
 		t.Fatalf("later flag = %v", err)
 	}
 	for _, bad := range [][]string{
@@ -113,5 +113,73 @@ func TestRunErrors(t *testing.T) {
 	defer cancel()
 	if _, err := Run(ctx, "unix://"+filepath.Join(dir, "no.sock"), Options{ContextDir: dir, Progress: "quiet"}, os.Stderr); err == nil {
 		t.Fatal("missing daemon built")
+	}
+}
+
+func TestParsePublishFlags(t *testing.T) {
+	c, err := ParseArgs([]string{"--platform", "linux/amd64,linux/arm64", "--platform=linux/arm64/v8", "--push", "--sbom",
+		"--provenance=mode=max", "-t", "ghcr.io/o/r:v1", "."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(c.Platforms, ",") != "linux/amd64,linux/arm64" || !c.Push || !c.SBOM || c.Provenance != "max" {
+		t.Fatalf("= %+v", c.Options)
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--provenance", "."}, "min"},
+		{[]string{"--provenance=true", "."}, "min"},
+		{[]string{"--provenance=mode=min", "."}, "min"},
+		{[]string{"--provenance=false", "."}, ""},
+		{[]string{"--sbom=false", "--provenance=0", "."}, ""},
+	} {
+		c, err := ParseArgs(tc.args)
+		if err != nil || c.Provenance != tc.want || c.SBOM {
+			t.Errorf("%v = %q %v %v", tc.args, c.Provenance, c.SBOM, err)
+		}
+	}
+	for _, bad := range [][]string{
+		{"--platform", "windows/amd64", "."}, {"--platform", "linux/bogus", "."}, {"--platform", "", "."}, {"--platform", "linux/amd64,", "."},
+		{"--provenance=mode=huge", "."}, {"--provenance=maybe", "."}, {"--push", "."}, {"--push=maybe", "-t", "a", "."},
+	} {
+		if _, err := ParseArgs(bad); err == nil {
+			t.Errorf("%v accepted", bad)
+		}
+	}
+	if _, err := ParseArgs([]string{"--push", "-t", "a", "."}); err != nil {
+		t.Errorf("push with a tag: %v", err)
+	}
+}
+
+func TestSolveOptPublish(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "Dockerfile"), []byte("FROM scratch\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	opt, _, err := solveOpt(Options{ContextDir: dir, Tags: []string{"ghcr.io/o/r:v1"}, Platforms: []string{"linux/amd64", "linux/arm64"},
+		Push: true, SBOM: true, Provenance: "max"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, e := opt.FrontendAttrs, opt.Exports[0].Attrs
+	if a["platform"] != "linux/amd64,linux/arm64" || a["attest:sbom"] != "" || a["attest:provenance"] != "mode=max" {
+		t.Errorf("frontend = %v", a)
+	}
+	if _, ok := a["attest:sbom"]; !ok {
+		t.Error("no sbom attestation")
+	}
+	if e["push"] != "true" || e["unpack"] != "true" {
+		t.Errorf("export = %v", e)
+	}
+	opt, _, _ = solveOpt(Options{ContextDir: dir, Tags: []string{"a"}})
+	for _, k := range []string{"platform", "attest:sbom", "attest:provenance"} {
+		if _, ok := opt.FrontendAttrs[k]; ok {
+			t.Errorf("%s set without its flag", k)
+		}
+	}
+	if _, ok := opt.Exports[0].Attrs["push"]; ok {
+		t.Error("push set without --push")
 	}
 }

@@ -69,6 +69,24 @@ func TestCMImageBuild(t *testing.T) {
 		t.Errorf("build args = %s", got)
 	}
 
+	// published: both platforms, pushed, with an SBOM and provenance
+	fb = &fakeBuild{}
+	code, out, errOut = runImage(t, fb.run, "build", "-f", f, "-t", "ghcr.io/me/web:1", "--platform", "linux/amd64,linux/arm64", "--push")
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	if got := strings.Join(fb.args[:len(fb.args)-1], " "); got != "--machine default -t ghcr.io/me/web:1 --platform linux/amd64,linux/arm64 --push --sbom --provenance=mode=max" {
+		t.Errorf("build args = %s", got)
+	}
+	if !strings.Contains(out, "pushed ghcr.io/me/web:1") {
+		t.Errorf("out = %q", out)
+	}
+	// --push without -t would push to Docker Hub's sax-agent/NAME: refused
+	fb = &fakeBuild{}
+	if code, _, errOut := runImage(t, fb.run, "build", "-f", f, "--push"); code != 2 || fb.args != nil || !strings.Contains(errOut, "--push needs -t") {
+		t.Errorf("push without a tag: %d %q", code, errOut)
+	}
+
 	fb = &fakeBuild{code: 1}
 	if code, out, _ := runImage(t, fb.run, "build", "-f", f); code != 1 || strings.Contains(out, "built ") {
 		t.Errorf("failed build: exit %d, %q", code, out)

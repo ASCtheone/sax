@@ -255,6 +255,7 @@ func TestShippedRecipes(t *testing.T) {
 	if len(files) < 3 {
 		t.Fatalf("recipes: %v", files)
 	}
+	names := map[string]string{} // a recipe's name is its published tag
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
@@ -265,8 +266,23 @@ func TestShippedRecipes(t *testing.T) {
 			t.Errorf("%s: %v", f, err)
 			continue
 		}
+		if other, ok := names[r.Name]; ok {
+			t.Errorf("%s and %s are both %s", f, other, r.Name)
+		}
+		names[r.Name] = f
 		if _, err := r.Dockerfile(); err != nil {
 			t.Errorf("%s: %v", f, err)
+		}
+	}
+}
+
+// Node's binaries need libatomic, which slim bases lack: the node recipe
+// failed in CI without it.
+func TestNodeBringsLibatomic(t *testing.T) {
+	for _, style := range Styles {
+		r := mustParse(t, "name: n\nversions: "+string(style)+"\nlanguages: {node: lts}\n")
+		if d := mustDockerfile(t, r); !strings.Contains(d, " libatomic1 ") {
+			t.Errorf("%s: no libatomic1", style)
 		}
 	}
 }
