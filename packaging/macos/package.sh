@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Package sax for one Mac architecture: sign (Developer ID, hardened
 # runtime; sax-machine with the virtualization entitlement), notarize,
-# and build sax-darwin-ARCH.tar.gz and sax-VERSION-darwin-ARCH.pkg.
+# and build sax-darwin-ARCH.tar.gz and sax-VERSION-darwin-ARCH.pkg (the
+# core: sax and ss) and the module archives sax-MODULE-darwin-ARCH.tar.gz.
 #
 # Usage: packaging/macos/package.sh ARCH DIST VERSION
 #   DIST holds sax-darwin-ARCH and ss-darwin-ARCH (replaced by the signed
@@ -9,9 +10,12 @@
 #   into signed sax-MODULE-darwin-ARCH.tar.gz archives); the tarball and
 #   pkg are written there too.
 #
-# Layout (the pkg installs it under /usr/local/sax and links bin/sax and
-# bin/ss into /usr/local/bin; Homebrew installs it under its keg):
+# Layout. The core (the pkg installs it under /usr/local/sax and links
+# bin/sax and bin/ss into /usr/local/bin; Homebrew installs it under its
+# keg):
 #   bin/sax, bin/ss
+# The cm module (sxp -i cm unpacks it into ~/.sax/modules/VERSION):
+#   bin/sax-cm
 #   libexec/sax/sax-machine, libexec/sax/sax-build     (arm64: the machine)
 #   share/sax/machine/initrd.gz                         (arm64: the engine)
 #
@@ -44,18 +48,22 @@ mkdir -p "$stage/bin"
 cp "$dist/sax-darwin-$arch" "$stage/bin/sax"
 cp "$dist/ss-darwin-$arch" "$stage/bin/ss"
 
-if [ "$arch" = arm64 ]; then # the machine's guest is arm64: Apple silicon only
-  mkdir -p "$stage/libexec/sax" "$stage/share/sax/machine"
-  (cd "$repo/machine" && GOARCH=arm64 CGO_ENABLED=1 go build -trimpath -ldflags='-s -w' -o "$stage/libexec/sax/sax-machine" ./cmd/sax-machine)
-  (cd "$repo/engine" && GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$stage/libexec/sax/sax-build" ./cmd/sax-build)
+# the container machine's files, for the cm module: the guest is arm64, so
+# Apple silicon only
+machine="$work/machine"
+if [ "$arch" = arm64 ]; then
+  mkdir -p "$machine/libexec/sax" "$machine/share/sax/machine"
+  (cd "$repo/machine" && GOARCH=arm64 CGO_ENABLED=1 go build -trimpath -ldflags='-s -w' -o "$machine/libexec/sax/sax-machine" ./cmd/sax-machine)
+  (cd "$repo/engine" && GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "$machine/libexec/sax/sax-build" ./cmd/sax-build)
   VERSION=$version "$repo/machine/build-initrd.sh" "$work/initrd" >/dev/null
-  cp "$work/initrd/initrd.gz" "$stage/share/sax/machine/initrd.gz"
+  cp "$work/initrd/initrd.gz" "$machine/share/sax/machine/initrd.gz"
 fi
 
 # no extended attributes (quarantine, provenance) or AppleDouble files in
 # the tarball and pkg
 export COPYFILE_DISABLE=1
 xattr -cr "$stage" 2>/dev/null || true
+[ ! -d "$machine" ] || xattr -cr "$machine" 2>/dev/null || true
 
 # --- sign ---
 kc=()
@@ -71,9 +79,10 @@ sign() { # sign FILE [ENTITLEMENTS]
 }
 sign "$stage/bin/sax"
 sign "$stage/bin/ss"
-if [ -d "$stage/libexec/sax" ]; then
-  sign "$stage/libexec/sax/sax-machine" "$repo/machine/vz.entitlements"
-  sign "$stage/libexec/sax/sax-build"
+if [ -d "$machine/libexec/sax" ]; then
+  sign "$machine/libexec/sax/sax-machine" "$repo/machine/vz.entitlements"
+  sign "$machine/libexec/sax/sax-build"
+  for f in "$machine"/libexec/sax/*; do codesign --verify --strict "$f"; done
 fi
 for f in $(find "$stage" -type f -perm -u+x); do codesign --verify --strict "$f"; done
 
@@ -85,8 +94,8 @@ for m in term cm vm; do
   d="$work/mod-$m"
   mkdir -p "$d/bin"
   cp "$dist/sax-$m-darwin-$arch" "$d/bin/sax-$m"
-  if [ "$m" = cm ] && [ -d "$stage/libexec/sax" ]; then
-    cp -R "$stage/libexec" "$stage/share" "$d/" # signed above
+  if [ "$m" = cm ] && [ -d "$machine/libexec/sax" ]; then
+    cp -R "$machine/libexec" "$machine/share" "$d/" # signed above
   fi
   xattr -cr "$d" 2>/dev/null || true
   sign "$d/bin/sax-$m"

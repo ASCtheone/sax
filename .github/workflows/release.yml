@@ -58,7 +58,8 @@ jobs:
           CGO_ENABLED: "0"
         run: |
           mkdir -p dist
-          go build \
+          # sax is the core: term, cm and vm are modules (sxp -i)
+          go build -tags sax_core \
             -ldflags="-s -w \
             -X main.version=${{ steps.vars.outputs.version }} \
             -X main.commit=${{ steps.vars.outputs.commit }} \

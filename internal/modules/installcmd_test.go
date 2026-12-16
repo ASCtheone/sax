@@ -339,3 +339,29 @@ func TestLockModules(t *testing.T) {
 	unlock()
 	<-done
 }
+
+// A sax with modules built in, updated to a core-only release, installs
+// those modules so nothing the user had goes missing.
+func TestUpdateCarriesBuiltinModules(t *testing.T) {
+	r := newRelease(t, "v1.6.0", map[string][]byte{CoreName: []byte("new core"), "cm": moduleArchive(t, "cm", "v1.6.0")})
+	env, reexecs := installEnv(t, r, "v1.5.0")
+	env.Builtin = map[string]bool{"term": true, "cm": true}
+	var out bytes.Buffer
+	if updated, err := Update(context.Background(), env, &out); err != nil || !updated {
+		t.Fatalf("update: %v, %v", updated, err)
+	}
+	want := PluginCommand + " -i term cm"
+	if len(*reexecs) != 1 || strings.Join((*reexecs)[0], " ") != want {
+		t.Errorf("reexecs = %v, want [%s]", *reexecs, want)
+	}
+
+	env, reexecs = installEnv(t, r, "v1.5.0")
+	env.Builtin = map[string]bool{"term": true}
+	if code, _, errOut := runPlugin(t, env, "-i", "cm"); code != 0 {
+		t.Fatalf("sxp -i cm: %d %s", code, errOut)
+	}
+	want = PluginCommand + " -i cm term"
+	if len(*reexecs) != 1 || strings.Join((*reexecs)[0], " ") != want {
+		t.Errorf("sxp -i reexecs = %v, want [%s]", *reexecs, want)
+	}
+}

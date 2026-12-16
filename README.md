@@ -18,7 +18,7 @@ curl -fsSL https://hexl.io/fx/l-sax | bash
 irm https://hexl.io/fx/w-sax | iex
 ```
 
-**Mac installer**: download `sax-<version>-darwin-arm64.pkg` (Apple silicon) or `-amd64.pkg` (Intel) from [Releases](https://github.com/ASCtheone/sax/releases/latest) and open it. It is signed and notarized, and installs `sax`, `ss` and, on Apple silicon, the container machine under `/usr/local/sax`, with `sax` and `ss` linked into `/usr/local/bin`. Install a newer pkg to update.
+**Mac installer**: download `sax-<version>-darwin-arm64.pkg` (Apple silicon) or `-amd64.pkg` (Intel) from [Releases](https://github.com/ASCtheone/sax/releases/latest) and open it. It is signed and notarized, and installs the sax core and `ss` under `/usr/local/sax`, with `sax`, `ss`, `sxp`, `sxcm` and `sxvm` linked into `/usr/local/bin`. Install a newer pkg to update, then `sxp -i` for the modules.
 
 **Homebrew** (macOS / Linux):
 
@@ -27,7 +27,9 @@ brew install tekcore-technologie/tap/sax   # sax
 brew install tekcore-technologie/tap/ss    # the sax shell
 ```
 
-Update with `brew upgrade sax ss` (`sax update` is disabled for Homebrew installs). Add `--HEAD` to build from source.
+Update with `brew upgrade sax ss && sxp -i` (`sax update` is disabled for Homebrew installs). Add `--HEAD` to build the core from source.
+
+Every install gives you the sax **core**. Then install the [modules](#modules) you use, e.g. `sxp -i term` for the terminal multiplexer.
 
 **Manual**: Download the latest binary from [Releases](https://github.com/ASCtheone/sax/releases) and add it to your PATH.
 
@@ -480,7 +482,7 @@ sax --version
 
 ## Modules
 
-sax is built from modules: **term** (sessions, `sax mcp`, nx, cuc, `sax net`, `sax cmm`), **cm** (`sax cm`: machines, builds, sandboxes) and **vm** (the saxvm runtime). Today every install carries all of them.
+sax is built from modules: **term** (sessions, `sax mcp`, nx, cuc, `sax net`, `sax cmm`), **cm** (`sax cm`: machines, builds, sandboxes; on Apple silicon it brings the container machine) and **vm** (the saxvm runtime). The release binaries, the Mac pkg and Homebrew install only the core, and you add the modules you use. The Linux deb/rpm packages and tarballs, and `go install`, still carry every module.
 
 ```bash
 sxp            # each module: installed version, latest release (same as: sax plugin)

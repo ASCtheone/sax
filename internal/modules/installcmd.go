@@ -42,8 +42,9 @@ func install(ctx context.Context, names []string, env Env, out io.Writer) error 
 			return err
 		}
 		fmt.Fprintf(out, "updated sax %s -> %s\n", env.Version, latest.Version)
-		// the new core installs the modules at its version
-		return env.Reexec(append([]string{PluginCommand, "-i"}, carry...))
+		// the new core installs the modules at its version, with those
+		// this one had built in: the new one may not
+		return env.Reexec(append([]string{PluginCommand, "-i"}, union(carry, builtinNames(env))...))
 	case updater.IsNewer(env.Version, latest.Version):
 		fmt.Fprintf(out, "sax %s is out: update sax with %s, then run sxp -i again; installing for %s now\n",
 			latest.Version, env.CoreManaged, env.Version)
@@ -159,8 +160,20 @@ func Update(ctx context.Context, env Env, out io.Writer) (bool, error) {
 		return false, err
 	}
 	fmt.Fprintf(out, "updated sax %s -> %s\n", env.Version, latest.Version)
-	if mods := Previous(in.Home); len(mods) > 0 && env.Reexec != nil {
+	if mods := union(Previous(in.Home), builtinNames(env)); len(mods) > 0 && env.Reexec != nil {
 		return true, env.Reexec(append([]string{PluginCommand, "-i"}, mods...))
 	}
 	return true, nil
+}
+
+// builtinNames are the modules compiled into this core, which a core-only
+// update must install to keep.
+func builtinNames(env Env) []string {
+	var names []string
+	for _, m := range All {
+		if env.Builtin[m.Name] {
+			names = append(names, m.Name)
+		}
+	}
+	return names
 }

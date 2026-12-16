@@ -51,7 +51,7 @@ jobs:
         run: |
           mkdir -p dist
           for arch in arm64 amd64; do
-            GOARCH=$arch CGO_ENABLED=0 go build -ldflags='-s -w -X main.version=v0.0.0' -o dist/sax-darwin-$arch .
+            GOARCH=$arch CGO_ENABLED=0 go build -tags sax_core -ldflags='-s -w -X main.version=v0.0.0' -o dist/sax-darwin-$arch .
             GOARCH=$arch CGO_ENABLED=0 go build -ldflags='-s -w' -o dist/ss-darwin-$arch ./cmd/ss
             for m in term cm vm; do
               GOARCH=$arch CGO_ENABLED=0 go build -tags sax_$m -ldflags='-s -w -X main.version=v0.0.0' -o dist/sax-$m-darwin-$arch .
@@ -61,11 +61,10 @@ jobs:
           ls -la dist
       - name: Check
         run: |
-          tar -tzf dist/sax-darwin-arm64.tar.gz | sort > /tmp/arm64.txt
-          for f in ./bin/sax ./bin/ss ./libexec/sax/sax-machine ./libexec/sax/sax-build ./share/sax/machine/initrd.gz; do
-            grep -qx "$f" /tmp/arm64.txt || { echo "missing $f"; exit 1; }
+          # the core: sax and ss only, the machine is in the cm module
+          for a in arm64 amd64; do
+            test "$(tar -tzf dist/sax-darwin-$a.tar.gz | grep -v '/$' | sort | tr '\n' ' ')" = "./bin/sax ./bin/ss " || { tar -tzf dist/sax-darwin-$a.tar.gz; exit 1; }
           done
-          ! tar -tzf dist/sax-darwin-amd64.tar.gz | grep -q libexec || exit 1
           # module archives: cm carries the machine on arm64 only
           tar -tzf dist/sax-cm-darwin-arm64.tar.gz | grep -qx ./libexec/sax/sax-machine
           tar -tzf dist/sax-cm-darwin-arm64.tar.gz | grep -qx ./share/sax/machine/initrd.gz
@@ -76,10 +75,12 @@ jobs:
           done; done
           mkdir xm && tar -xzf dist/sax-cm-darwin-arm64.tar.gz -C xm && xm/bin/sax-cm --module-version | grep -qx v0.0.0
           codesign --verify --strict xm/bin/sax-cm
+          codesign -d --entitlements - xm/libexec/sax/sax-machine 2>&1 | grep -q com.apple.security.virtualization
           mkdir x && tar -xzf dist/sax-darwin-arm64.tar.gz -C x
-          codesign -d --entitlements - x/libexec/sax/sax-machine 2>&1 | grep -q com.apple.security.virtualization
           x/bin/sax --version | grep -q v0.0.0
-          pkgutil --payload-files dist/sax-0.0.0-darwin-arm64.pkg | grep -qx './libexec/sax/sax-machine'
+          # the core has no modules built in: it offers to install them
+          x/bin/sax plugin 2>/dev/null | grep -E '^term +-' >/dev/null || { x/bin/sax plugin; exit 1; }
+          ! pkgutil --payload-files dist/sax-0.0.0-darwin-arm64.pkg | grep -q libexec || exit 1
           pkgutil --expand dist/sax-0.0.0-darwin-arm64.pkg pkg-arm64 && pkgutil --expand dist/sax-0.0.0-darwin-amd64.pkg pkg-amd64
           grep -q 'hostArchitectures="arm64"' pkg-arm64/Distribution
           grep -q 'hostArchitectures="x86_64"' pkg-amd64/Distribution
