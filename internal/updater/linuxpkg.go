@@ -76,13 +76,11 @@ func rpmOwns(path string) bool {
 }
 
 // ManagedHint is how to update sax when a package manager installed it
-// (Homebrew, the Mac pkg, deb or rpm), else "": then sax updates itself.
+// (Homebrew, deb or rpm), else "": then sax updates itself. The Mac pkg
+// updates itself, by installing the new pkg (see PkgInstaller).
 func ManagedHint() string {
-	switch {
-	case HomebrewManaged():
+	if HomebrewManaged() {
 		return HomebrewUpgradeCommand
-	case PkgManaged():
-		return PkgUpgradeHint
 	}
 	return LinuxPkgHint()
 }

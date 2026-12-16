@@ -24,6 +24,19 @@ const (
 // self-update.
 const CoreName = "core"
 
+// PackagesName and PackagesSignatureName are the release files that list
+// the Mac pkgs, signed as modules.json is. They're apart from modules.json
+// because sax 1.16 and older refuse a modules.json with names they don't
+// know.
+const (
+	PackagesName          = "packages.json"
+	PackagesSignatureName = "packages.json.sig"
+)
+
+// PkgName is the Mac pkg's entry in packages.json: a core installed from
+// the pkg updates by installing the new one.
+const PkgName = "pkg"
+
 // Manifest lists a release's archives: Modules[name][platform], where
 // platform is "GOOS-GOARCH" and name is a module or CoreName.
 type Manifest struct {
@@ -63,7 +76,7 @@ func (m Manifest) Validate() error {
 		return errors.New("manifest lists no modules")
 	}
 	for name, platforms := range m.Modules {
-		if name != CoreName && !Known(name) {
+		if name != CoreName && name != PkgName && !Known(name) {
 			return fmt.Errorf("manifest lists unknown module %q", name)
 		}
 		for p, a := range platforms {

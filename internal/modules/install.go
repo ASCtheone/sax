@@ -37,6 +37,10 @@ type Installer struct {
 	Base     string       // ReleaseBase, or a test server
 	Client   *http.Client // nil: a client with a 30 minute timeout
 	Progress io.Writer    // nil: quiet
+	// InstallPkg installs a downloaded Mac pkg whose sha256 (hex) is sum;
+	// set when the core came from the pkg, which updates by installing the
+	// release's new pkg.
+	InstallPkg func(ctx context.Context, pkg, sum string) error
 }
 
 func (in Installer) client() *http.Client {
@@ -65,11 +69,17 @@ func (in Installer) manifestURL(version, name string) string {
 // FetchManifest downloads and verifies version's manifest ("latest": the
 // newest release's).
 func (in Installer) FetchManifest(ctx context.Context, version string) (Manifest, error) {
-	data, err := in.get(ctx, in.manifestURL(version, ManifestName), maxManifest)
+	return in.fetchSigned(ctx, version, ManifestName, SignatureName)
+}
+
+// fetchSigned downloads and verifies version's signed list file, with its
+// signature sigFile.
+func (in Installer) fetchSigned(ctx context.Context, version, file, sigFile string) (Manifest, error) {
+	data, err := in.get(ctx, in.manifestURL(version, file), maxManifest)
 	if err != nil {
 		return Manifest{}, err
 	}
-	sig, err := in.get(ctx, in.manifestURL(version, SignatureName), maxManifest)
+	sig, err := in.get(ctx, in.manifestURL(version, sigFile), maxManifest)
 	if err != nil {
 		return Manifest{}, err
 	}
@@ -78,7 +88,7 @@ func (in Installer) FetchManifest(ctx context.Context, version string) (Manifest
 		return Manifest{}, err
 	}
 	if version != "latest" && m.Version != version {
-		return Manifest{}, fmt.Errorf("modules.json of %s says version %s", version, m.Version)
+		return Manifest{}, fmt.Errorf("%s of %s says version %s", file, version, m.Version)
 	}
 	return m, nil
 }
@@ -351,7 +361,11 @@ func humanSize(n int64) string {
 
 // UpdateCore replaces the core executable exe (symlinks resolved) with the
 // manifest's core for this platform, after checking its size and sha256.
+// A core from the Mac pkg installs the release's pkg instead.
 func (in Installer) UpdateCore(ctx context.Context, m Manifest, exe string) error {
+	if in.InstallPkg != nil {
+		return in.updatePkg(ctx, m.Version)
+	}
 	a, ok := m.Lookup(CoreName, in.Platform)
 	if !ok {
 		return fmt.Errorf("sax %s has no core for %s", m.Version, in.Platform)

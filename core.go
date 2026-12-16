@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 
 	"golang.org/x/term"
@@ -139,8 +140,24 @@ func pluginEnv(exe string) modules.Env {
 			Keys:     keys,
 			Base:     modules.ReleaseBase,
 		}
+		if updater.PkgManaged() {
+			env.Installer.InstallPkg = updater.PkgInstaller{Exe: pkgExe()}.Install
+		}
 	}
 	return env
+}
+
+// pkgExe is the sax the Mac pkg installed, whose signature a new pkg must
+// match.
+func pkgExe() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(exe); err == nil {
+		return real
+	}
+	return exe
 }
 
 // coreManaged is the command that updates a core a package manager owns,

@@ -32,7 +32,7 @@ type Env struct {
 	// key, so it can't install.
 	Installer *Installer
 	// CoreManaged is how to update a core a package manager owns (brew,
-	// the Mac pkg), "" when sax updates itself.
+	// deb, rpm), "" when sax updates itself (the Mac pkg does).
 	CoreManaged string
 	// Reexec runs the (just updated) core again with args; it returns only
 	// on failure.
