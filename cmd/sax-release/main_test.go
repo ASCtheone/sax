@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,6 +41,8 @@ func TestKeygenAndManifest(t *testing.T) {
 		"sax-term-linux-amd64.tar.gz":   "term",
 		"sax-darwin-arm64":              "core",
 		"sax-windows-amd64.exe":         "core.exe",
+		"sax-1.2.0-darwin-arm64.pkg":    "pkg",
+		"sax-1.1.0-darwin-amd64.pkg":    "an older pkg",
 		"ss-darwin-arm64":               "not listed",
 		"sax-docker-linux-amd64.tar.gz": "not a module",
 		"SHA256SUMS":                    "x",
@@ -68,6 +71,34 @@ func TestKeygenAndManifest(t *testing.T) {
 	}
 	if _, ok := m.Lookup(modules.CoreName, "windows-amd64"); !ok {
 		t.Error("no windows core")
+	}
+
+	data, _ = os.ReadFile(filepath.Join(rel, modules.PackagesName))
+	sig, _ = os.ReadFile(filepath.Join(rel, modules.PackagesSignatureName))
+	pkgs, err := modules.VerifyManifest(data, sig, pubs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(pkgs.Names(), ","); got != "pkg" || len(pkgs.Modules["pkg"]) != 1 {
+		t.Errorf("packages = %s %v", got, pkgs.Modules)
+	}
+	a, ok = pkgs.Lookup(modules.PkgName, "darwin-arm64")
+	if !ok || a.URL != "https://example.com/r/download/v1.2.0/sax-1.2.0-darwin-arm64.pkg" || a.Size != 3 {
+		t.Errorf("pkg = %+v", a)
+	}
+}
+
+func TestManifestWithoutPkgs(t *testing.T) {
+	_, priv, _ := ed25519.GenerateKey(nil)
+	rel := t.TempDir()
+	if err := os.WriteFile(filepath.Join(rel, "sax-linux-amd64"), []byte("core"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := manifest("v1.2.0", rel, "https://example.com/r", priv, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(rel, modules.PackagesName)); !os.IsNotExist(err) {
+		t.Errorf("packages.json without pkgs: %v", err)
 	}
 }
 

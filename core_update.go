@@ -19,10 +19,6 @@ func doSelfUpdate(force bool) {
 		fmt.Fprintf(os.Stderr, "sax: installed with Homebrew — run '%s' instead\n", updater.HomebrewUpgradeCommand)
 		os.Exit(1)
 	}
-	if updater.PkgManaged() {
-		fmt.Fprintf(os.Stderr, "sax: installed from the Mac package — %s\n", updater.PkgUpgradeHint)
-		os.Exit(1)
-	}
 	if hint := updater.LinuxPkgHint(); hint != "" {
 		fmt.Fprintf(os.Stderr, "sax: installed from a package — run '%s' instead\n", hint)
 		os.Exit(1)
@@ -49,6 +45,13 @@ func doSelfUpdate(force bool) {
 			fmt.Printf("sax: already up to date (%s)\n", version)
 		}
 		return
+	}
+
+	// without the release key there's no signed pkg to check: replacing
+	// the binary by hand would leave the pkg's receipt behind
+	if updater.PkgManaged() {
+		fmt.Fprintf(os.Stderr, "sax: installed from the Mac package — %s\n", updater.PkgUpgradeHint)
+		os.Exit(1)
 	}
 
 	latest, downloadURL, err := updater.CheckForUpdate(version)

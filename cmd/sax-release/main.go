@@ -7,7 +7,9 @@
 //	sax-release manifest VERSION DIR
 //	    writes DIR/modules.json and DIR/modules.json.sig, listing the
 //	    module archives (sax-<module>-<os>-<arch>.tar.gz) and core binaries
-//	    (sax-<os>-<arch>[.exe]) in DIR; the key is $SAX_RELEASE_SIGNING_KEY
+//	    (sax-<os>-<arch>[.exe]) in DIR, and, when DIR has Mac pkgs
+//	    (sax-<version>-darwin-<arch>.pkg), DIR/packages.json and its .sig
+//	    listing them; the key is $SAX_RELEASE_SIGNING_KEY
 //	    (base64), the download base $SAX_RELEASE_BASE (default this repo's
 //	    releases)
 package main
@@ -98,6 +100,7 @@ func parseKey(s string) (ed25519.PrivateKey, error) {
 var (
 	moduleFile = regexp.MustCompile(`^sax-([a-z]+)-([a-z0-9]+)-([a-z0-9]+)\.tar\.gz$`)
 	coreFile   = regexp.MustCompile(`^sax-([a-z0-9]+)-([a-z0-9]+)(\.exe)?$`)
+	pkgFile    = regexp.MustCompile(`^sax-([0-9][0-9A-Za-z.+-]*)-(darwin)-([a-z0-9]+)\.pkg$`)
 )
 
 // manifest lists DIR's archives for version and signs the result.
@@ -107,7 +110,8 @@ func manifest(version, dir, base string, key ed25519.PrivateKey, out io.Writer) 
 		return err
 	}
 	m := modules.Manifest{Version: version, Modules: map[string]map[string]modules.Artifact{}}
-	add := func(name, platform, file string) error {
+	pkgs := modules.Manifest{Version: version, Modules: map[string]map[string]modules.Artifact{}}
+	addTo := func(m modules.Manifest, name, platform, file string) error {
 		a, err := artifact(filepath.Join(dir, file), base+"/download/"+version+"/"+file)
 		if err != nil {
 			return err
@@ -118,6 +122,7 @@ func manifest(version, dir, base string, key ed25519.PrivateKey, out io.Writer) 
 		m.Modules[name][platform] = a
 		return nil
 	}
+	add := func(name, platform, file string) error { return addTo(m, name, platform, file) }
 	for _, e := range entries {
 		if e.IsDir() {
 			continue
@@ -131,20 +136,35 @@ func manifest(version, dir, base string, key ed25519.PrivateKey, out io.Writer) 
 			if err := add(modules.CoreName, modules.Platform(g[1], g[2]), f); err != nil {
 				return err
 			}
+		} else if g := pkgFile.FindStringSubmatch(f); g != nil && g[1] == strings.TrimPrefix(version, "v") {
+			if err := addTo(pkgs, modules.PkgName, modules.Platform(g[2], g[3]), f); err != nil {
+				return err
+			}
 		}
 	}
+	if err := writeSigned(dir, modules.ManifestName, modules.SignatureName, m, key, out); err != nil {
+		return err
+	}
+	if len(pkgs.Modules) == 0 {
+		return nil
+	}
+	return writeSigned(dir, modules.PackagesName, modules.PackagesSignatureName, pkgs, key, out)
+}
+
+// writeSigned writes m to DIR/name and its signature to DIR/sigName.
+func writeSigned(dir, name, sigName string, m modules.Manifest, key ed25519.PrivateKey, out io.Writer) error {
 	data, err := m.Encode()
 	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, modules.ManifestName), data, 0o644); err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(dir, modules.SignatureName), modules.Sign(data, key), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, sigName), modules.Sign(data, key), 0o644); err != nil {
 		return err
 	}
 	for _, n := range m.Names() {
-		fmt.Fprintf(out, "%s: %d platforms\n", n, len(m.Modules[n]))
+		fmt.Fprintf(out, "%s: %s: %d platforms\n", name, n, len(m.Modules[n]))
 	}
 	return nil
 }

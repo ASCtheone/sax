@@ -18,7 +18,7 @@ curl -fsSL https://hexl.io/fx/l-sax | bash
 irm https://hexl.io/fx/w-sax | iex
 ```
 
-**Mac installer**: download `sax-<version>-darwin-arm64.pkg` (Apple silicon) or `-amd64.pkg` (Intel) from [Releases](https://github.com/ASCtheone/sax/releases/latest) and open it. It is signed and notarized, and installs the sax core and `ss` under `/usr/local/sax`, with `sax`, `ss`, `sxp`, `sxcm` and `sxvm` linked into `/usr/local/bin`. Install a newer pkg to update, then `sxp -i` for the modules.
+**Mac installer**: download `sax-<version>-darwin-arm64.pkg` (Apple silicon) or `-amd64.pkg` (Intel) from [Releases](https://github.com/ASCtheone/sax/releases/latest) and open it. It is signed and notarized, and installs the sax core and `ss` under `/usr/local/sax`, with `sax`, `ss`, `sxp`, `sxcm` and `sxvm` linked into `/usr/local/bin`. It updates itself: `sax update` (or `sxp -i`) downloads the new pkg, checks it against the release's signed `packages.json` and that it is signed by the same Developer ID team and notarized, and installs it with `sudo installer` (it asks for your password), then updates the modules. sax 1.16 can't do that yet: install the 1.17 pkg by hand once.
 
 **Homebrew** (macOS / Linux):
 
@@ -490,7 +490,7 @@ sxp -i cm      # install a module into ~/.sax/modules, or update it
 sxp -i         # update sax and every installed module
 ```
 
-Modules move in lockstep with sax: `sxp -i` updates sax itself first when a newer release is out (or says which `brew`/pkg command does), then installs the modules at its version. Every download is checked against the release's signed `modules.json`. A command whose module is missing asks to install it.
+Modules move in lockstep with sax: `sxp -i` updates sax itself first when a newer release is out (or says which `brew`, `apt` or `dnf` command does), then installs the modules at its version. Every download is checked against the release's signed `modules.json`. A command whose module is missing asks to install it.
 
 ### Short names and short forms
 

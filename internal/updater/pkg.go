@@ -8,9 +8,9 @@ import (
 // PkgID is the Mac installer package's identifier.
 const PkgID = "io.github.asctheone.sax"
 
-// PkgUpgradeHint is what a pkg install runs instead of `sax update`: the
-// pkg also holds the container machine's helper and engine, which a new
-// sax binary alone would leave behind.
+// PkgUpgradeHint is how to update a pkg install when this sax can't do it
+// itself (a build without the release key): replacing the binary by hand
+// would leave the pkg's receipt behind.
 const PkgUpgradeHint = "install the new sax-*.pkg from https://github.com/ASCtheone/sax/releases/latest"
 
 // pkgBin is where the pkg installs sax (/usr/local/bin/sax links to it).

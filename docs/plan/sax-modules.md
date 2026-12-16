@@ -21,7 +21,7 @@ sxcm machine start  # same as: sax cm machine start
 
 ## Decisions
 
-- **Lockstep versions.** A release publishes core and every module at one version. A module is always installed at the version of the core that runs it. Updating means updating the core first (by itself, or by brew or the pkg when they manage it), then the installed modules follow.
+- **Lockstep versions.** A release publishes core and every module at one version. A module is always installed at the version of the core that runs it. Updating means updating the core first (by itself, the Mac pkg by installing the new pkg, or brew, apt or dnf when they manage it), then the installed modules follow.
 - **Core only by default.** The Mac pkg, Homebrew and the Linux packages install the core. `sax` with no module installed offers to install term.
 - **Missing module: ask, then install.** `sxcm machine start` without cm asks "cm isn't installed (44 MB). Install it now? [Y/n]". Without a terminal (scripts, CI) it prints `sxp -i cm` and exits with an error.
 - **vm is the runtime only.** Sandbox commands stay under `sxcm sandbox`. `sxvm` reports and manages the runtime (`sxvm status`, `sxvm version`).
@@ -70,6 +70,7 @@ The signature is ed25519. The private key is a GitHub secret (`SAX_RELEASE_SIGNI
 3. **Core-only packages.** pkg, Homebrew, deb and rpm (plus the `sax-cm` and `sax-vm` packages), Windows. The machine's initrd is split between cm and vm.
    - Done (3a): the release binaries (so `install.sh`, the Windows installer and `sax update`), the Mac pkg and Homebrew are the core (`-tags sax_core`). The machine's files moved into the cm module, and the pkg's postinstall removes the copy older pkgs left in `/usr/local/sax`. Updating a sax that has modules built in installs those modules, so nothing the user had goes missing.
    - Done (3b): the deb and rpm packages are `sax` (the core), `sax-term`, `sax-cm` (the module, the engine and its services) and `sax-vm` (now depending on `sax-cm`), all at one version. Modules go in `/usr/libexec/sax`, where the core finds them. The Linux tarball installs the core and its modules the same way. A sax installed from deb or rpm leaves updates to apt or dnf.
+   - Done (3c): the Mac pkg updates itself. The release also signs `packages.json`, listing the pkgs (apart from `modules.json`, which sax 1.16 rejects with a name it doesn't know). A pkg install's `sax update` or `sxp -i` downloads the pkg, checks its sha256 against that list, checks with `pkgutil` that it is notarized and signed by the running sax's Developer ID team, and runs `sudo installer`. Without a terminal it says to run `sax update` in one.
    - Next: the initrd split.
 4. **Smaller payload.**
    - Done in part 1: the initrd's second copy of sax-init, `/bin/sax-init`, is now a symlink to `/init`, which keeps it on the guest's PATH for clock sync (21.4 MB → 18.7 MB).
