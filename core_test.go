@@ -57,6 +57,15 @@ func TestModuleBinaries(t *testing.T) {
 	if out, code := run("sax", "-l"); code != 1 || !strings.Contains(out, "the term module isn't installed") {
 		t.Errorf("core only, sax -l: exit %d, %q", code, out)
 	}
+	// help and typos need no module
+	for _, h := range []string{"help", "--help", "-h"} {
+		if out, code := run("sax", h); code != 0 || !strings.Contains(out, "usage: sax <command>") || !strings.Contains(out, "term (not installed: sxp -i term):") {
+			t.Errorf("core only, sax %s: exit %d, %q", h, code, out)
+		}
+	}
+	if out, code := run("sax", "pluggin", "--help"); code != 2 || !strings.Contains(out, `unknown command "pluggin": did you mean "plugin"?`) || !strings.Contains(out, "usage: sax <command>") {
+		t.Errorf("core only, sax pluggin: exit %d, %q", code, out)
+	}
 	if out, _ := run("sax", "--module-version"); strings.TrimSpace(out) != "v7.7.7" {
 		t.Errorf("--module-version = %q", out)
 	}
@@ -93,6 +102,10 @@ func TestModuleBinaries(t *testing.T) {
 		{"sxp", []string{"help"}, []string{"usage: sxp [list|ls]", "sxp is short for sax plugin."}, 0},
 		{"sax", []string{"plugin", "help"}, []string{"usage: sax plugin [list|ls]"}, 0},
 		{"sxp", []string{"i", "nope"}, []string{"sxp: no module \"nope\""}, 2},
+		// with term installed: its full help, and a typo still isn't a
+		// session name
+		{"sax", []string{"help"}, []string{"interactive session picker"}, 0},
+		{"sax", []string{"updte"}, []string{`unknown command "updte": did you mean "update"?`}, 2},
 	} {
 		out, code := run(tt.prog, tt.args...)
 		for _, w := range tt.want {

@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"golang.org/x/term"
 
@@ -55,8 +56,42 @@ func main() {
 		case modules.PluginCommand:
 			os.Exit(doPlugin(args[1:]))
 		}
+		if code, done := coreHelp(args[0]); done {
+			os.Exit(code)
+		}
 	}
 	runModule(modules.For(args), args)
+}
+
+// coreHelp answers what needs no module: help when term (which has the
+// full help) isn't installed, and a word that isn't a command, with the
+// closest one. Flags go on to term.
+func coreHelp(word string) (code int, done bool) {
+	exe, _ := os.Executable()
+	installed := moduleInstalled(exe)
+	switch {
+	case word == "help" || word == "-h" || word == "--help":
+		if installed("term") {
+			return 0, false
+		}
+		modules.Help(os.Stdout, installed)
+		return 0, true
+	case strings.HasPrefix(word, "-") || modules.IsCommand(word):
+		return 0, false
+	}
+	modules.Unknown(os.Stderr, word, installed)
+	return 2, true
+}
+
+// moduleInstalled reports whether a module is built in or installed.
+func moduleInstalled(exe string) func(string) bool {
+	return func(name string) bool {
+		if builtinModules[name] != nil {
+			return true
+		}
+		_, ok := modules.Find(name, version, exe, os.Getenv)
+		return ok
+	}
 }
 
 // runModule runs module name with args: built in, else its binary in
