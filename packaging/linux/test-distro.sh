@@ -39,7 +39,7 @@ registry_sha=e8bca42afb26203cab3c82dff2fafdc043d8d7e58e01171fa1726162a4f7d24e
 case $distro in
 ubuntu)
 	base=ubuntu:24.04
-	pkgs='apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends systemd systemd-sysv libpam-systemd dbus containerd iptables iproute2 uidmap slirp4netns curl ca-certificates && apt-get clean'
+	pkgs='apt-get -o Acquire::Retries=5 update && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y --no-install-recommends systemd systemd-sysv libpam-systemd dbus containerd iptables iproute2 uidmap slirp4netns curl ca-certificates && apt-get clean'
 	;;
 fedora)
 	base=fedora:43
@@ -78,7 +78,20 @@ RUN set -e; cd /tmp; \
 STOPSIGNAL SIGRTMIN+3
 CMD ["/usr/lib/systemd/systemd"]
 EOF
-docker build -q -t "$image" "$ctx" >/dev/null
+# a distribution's mirrors fail now and then (apt exit 100 on one runner,
+# fine on the next): retry, and show the build's output when it still fails
+built=
+for try in 1 2 3; do
+	if docker build -q -t "$image" "$ctx" >/dev/null 2>"$ctx/build.log"; then
+		built=1
+		break
+	fi
+	echo "test-distro.sh: building the $distro image failed (try $try of 3)" >&2
+	sleep $((try * 15))
+done
+if [ -z "$built" ]; then
+	docker build --progress plain -t "$image" "$ctx" >&2 || exit 1
+fi
 
 docker rm -f -v "$name" >/dev/null 2>&1 || true
 # containerd and BuildKit need a real filesystem (overlay on overlay fails):
