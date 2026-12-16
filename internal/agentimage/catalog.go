@@ -45,7 +45,10 @@ type Component struct {
 	Needs   []string // components installed with this one
 	Presets []string // the sandbox egress presets it needs at run time
 	Checks  []string // commands that must succeed in the built image
-	SizeMB  int      // about how much it adds
+	// SizeMB is about how much it adds, unpacked. Calibrated on the
+	// full recipes' CI builds (2026-12-16): 3.7 GB (arm64) to 5.8 GB
+	// (amd64) for full-native, mise and pyenv a little more.
+	SizeMB int
 	Hidden  bool     // added by a style or a dependency, never picked
 	// Steps installs it at version v ("" for tools and agents' latest) in
 	// style s.
@@ -105,7 +108,7 @@ func npmGlobal(s Style, pkgs ...string) Steps {
 }
 
 var node = Component{
-	Name: "node", Kind: Language, Default: "lts", SizeMB: 180,
+	Name: "node", Kind: Language, Default: "lts", SizeMB: 250,
 	Summary: "Node.js with npm (JavaScript)",
 	Presets: []string{"npm"},
 	Checks:  []string{"node --version", "npm --version"},
@@ -145,7 +148,7 @@ var typescript = Component{
 }
 
 var python = Component{
-	Name: "python", Kind: Language, Default: "latest", SizeMB: 120,
+	Name: "python", Kind: Language, Default: "latest", SizeMB: 250,
 	Summary: "Python (uv, pyenv or mise, by style)",
 	Presets: []string{"pypi"},
 	Checks:  []string{"python --version", "python3 --version"},
@@ -186,7 +189,7 @@ var python = Component{
 }
 
 var golang = Component{
-	Name: "go", Kind: Language, Default: "latest", SizeMB: 250,
+	Name: "go", Kind: Language, Default: "latest", SizeMB: 600,
 	Summary: "Go",
 	Presets: []string{"go"},
 	Checks:  []string{"go version"},
@@ -218,7 +221,7 @@ var golang = Component{
 }
 
 var rust = Component{
-	Name: "rust", Kind: Language, Default: "latest", SizeMB: 600,
+	Name: "rust", Kind: Language, Default: "latest", SizeMB: 1500,
 	Summary: "Rust with cargo, rustfmt and clippy (rustup)",
 	Presets: []string{"crates"},
 	Checks:  []string{"cargo --version", "rustc --version"},
@@ -260,7 +263,7 @@ var fd = Component{
 // npmAgent is an agent CLI from npm, which needs node.
 func npmAgent(name, summary, pkg string, presets ...string) Component {
 	return Component{
-		Name: name, Kind: Agent, Summary: summary, SizeMB: 60,
+		Name: name, Kind: Agent, Summary: summary, SizeMB: 250,
 		Needs: []string{"node"}, Presets: append([]string{"npm"}, presets...),
 		Checks: []string{name + " --version"},
 		Steps:  func(s Style, v string) Steps { return npmGlobal(s, pkg+"@latest") },
@@ -268,7 +271,7 @@ func npmAgent(name, summary, pkg string, presets ...string) Component {
 }
 
 var claudeCode = Component{
-	Name: "claude-code", Kind: Agent, Summary: "Claude Code (native installer, no Node needed)", SizeMB: 200,
+	Name: "claude-code", Kind: Agent, Summary: "Claude Code (native installer, no Node needed)", SizeMB: 250,
 	Presets: []string{"anthropic"},
 	Checks:  []string{"claude --version"},
 	Steps: func(Style, string) Steps {
@@ -287,7 +290,7 @@ var catalog = []Component{
 	fd,
 	aptTool("make", "make", 1, "make --version", "make"),
 	aptTool("cmake", "CMake", 40, "cmake --version", "cmake"),
-	aptTool("build-essential", "gcc, g++ and the C toolchain", 250, "gcc --version", "build-essential"),
+	aptTool("build-essential", "gcc, g++ and the C toolchain", 300, "gcc --version", "build-essential"),
 	aptTool("sqlite3", "the sqlite3 shell", 3, "sqlite3 --version", "sqlite3"),
 	aptTool("zsh", "zsh", 8, "zsh --version", "zsh"),
 	aptTool("tmux", "tmux", 2, "tmux -V", "tmux"),
