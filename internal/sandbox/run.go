@@ -43,11 +43,13 @@ func Run(ctx context.Context, e Engine, o Options, stdin io.Reader, stdout, stde
 	if err != nil {
 		return 0, err
 	}
-	o.Allow = allow
 	if err := checkFree(ctx, e, o.Name); err != nil {
 		return 0, err
 	}
 	if err := ensureImage(ctx, e, o.Image, stderr); err != nil {
+		return 0, err
+	}
+	if o.Allow, err = withImagePresets(ctx, e, o.Image, allow); err != nil {
 		return 0, err
 	}
 	proxy, err := ensureNetwork(ctx, e, o)

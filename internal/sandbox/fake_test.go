@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	cerrdefs "github.com/containerd/errdefs"
+	dockerspec "github.com/moby/docker-image-spec/specs-go/v1"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/jsonstream"
 	"github.com/moby/moby/api/types/network"
@@ -22,6 +23,7 @@ import (
 type fakeEngine struct {
 	mu         sync.Mutex
 	images     map[string]bool
+	labels     map[string]map[string]string // image labels, by image
 	networks   map[string]client.NetworkCreateOptions
 	netInUse   map[string]bool
 	noGateway  bool
@@ -110,7 +112,12 @@ func (f *fakeEngine) ImageInspect(_ context.Context, id string, _ ...client.Imag
 	if !f.images[id] {
 		return client.ImageInspectResult{}, cerrdefs.ErrNotFound
 	}
-	return client.ImageInspectResult{}, nil
+	res := client.ImageInspectResult{}
+	if l, ok := f.labels[id]; ok {
+		res.Config = &dockerspec.DockerOCIImageConfig{}
+		res.Config.Labels = l
+	}
+	return res, nil
 }
 
 type fakePull struct {

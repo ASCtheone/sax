@@ -498,8 +498,10 @@ Modules move in lockstep with sax: `sxp -i` updates sax itself first when a newe
 
 ```sh
 sax cm image build -f images/full-native.yaml     # sax-agent/full
-sax cm sandbox run --vm --allow-preset npm,anthropic sax-agent/full claude
+sax cm sandbox run --vm --allow-preset image sax-agent/full claude
 ```
+
+`--allow-preset image` opens the network hosts the image's tools need (npm, PyPI, the agents' APIs), read from the label the build sets. Agents reach the same through the MCP tools `sax_cm_image_catalog`, `sax_cm_image_dockerfile` and `sax_cm_image_build`.
 
 `sax cm image dockerfile` prints the Dockerfile a recipe makes. Every build ends by running each component's check, so an image is tagged only when everything in it works.
 
