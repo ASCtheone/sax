@@ -1,0 +1,13 @@
+# CI only, never published: every phase 5 component, native style, on
+# Debian 13. agent-images.yml builds it and runs each one's checks.
+name: test-more-native
+versions: native
+languages:
+  java: lts
+  ruby: latest
+  bun: latest
+  deno: latest
+  php: latest
+  dotnet: lts
+  zig: latest
+tools: [clang, playwright]

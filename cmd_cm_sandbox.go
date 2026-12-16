@@ -39,10 +39,13 @@ RULE: example.com, *.example.com (subdomains), 10.0.0.0/8 or an address,
 each with an optional :port, or * for every public host, or @PRESET for a
 tool's hosts (--allow-preset P is @P). Private and loopback addresses stay
 blocked unless an address rule lists them. PRESET: alpine, anthropic,
-copilot, crates, debian, github, gitlab, go, google, maven, npm, openai,
-pypi, rubygems, ubuntu. Preset image is the presets an agent image's
-label lists (sax cm image builds set it), read when the sandbox starts. --name defaults to sandbox-<workspace directory>. --vm runs the
-sandbox in its own VM (--isolation vm, where the engine has saxvm).
+copilot, crates, debian, deno, github, gitlab, go, google, maven, npm,
+nuget, openai, packagist, pypi, rubygems, ubuntu. Preset image is the
+presets an agent image's label lists (sax cm image builds set it), read
+when the sandbox starts.
+
+--name defaults to sandbox-<workspace directory>. --vm runs the sandbox
+in its own VM (--isolation vm, where the engine has saxvm).
 
 logs prints the proxy's decisions (allow, credential, deny, error) the
 engine keeps, -f follows new ones. policy prints the allow-list, or
