@@ -16,6 +16,8 @@
 # VM=1 also checks saxvm (docker run --isolation vm) as installed: from the
 # tarball, or from the sax-vm package next to PACKAGE; GUEST_KERNEL=VERSION
 # checks the VM's kernel. Needs /dev/kvm on the host.
+# BASE_MIRROR=HOST pulls the distribution's image from a Docker Hub mirror
+# (mirror.gcr.io) first, for when Docker Hub refuses the host.
 set -eu
 
 distro=${1:?usage: test-distro.sh ubuntu|fedora|arch PACKAGE}
@@ -49,6 +51,11 @@ arch)
 	;;
 *) echo "test-distro.sh: unknown distribution $distro (ubuntu, fedora, arch)" >&2; exit 2 ;;
 esac
+
+if [ -n "${BASE_MIRROR:-}" ]; then
+	docker pull -q "$BASE_MIRROR/library/$base" >/dev/null
+	docker tag "$BASE_MIRROR/library/$base" "$base"
+fi
 
 ctx=$(mktemp -d)
 trap 'rm -rf "$ctx"' EXIT

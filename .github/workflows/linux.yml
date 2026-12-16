@@ -94,7 +94,11 @@ jobs:
         env:
           ROOTLESS: ${{ matrix.rootless }}
           VM: ${{ matrix.vm }}
+          # the runners' Docker Hub login can fail (401, then 429): take the
+          # distribution's image from Docker Hub's mirror, anonymously
+          BASE_MIRROR: mirror.gcr.io
         run: |
+          docker logout || true
           # the kernel the tarball's saxvm was built with
           export GUEST_KERNEL=$(tar -xzOf dist/*.tar.gz --wildcards '*/vm/VERSIONS' | awk '$1 == "kernel" {print $2}')
           packaging/linux/test-distro.sh ${{ matrix.distro }} dist/${{ matrix.package }}
