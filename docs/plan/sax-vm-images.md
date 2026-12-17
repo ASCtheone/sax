@@ -125,7 +125,7 @@ sax vm status | version                 as today
 - **The clock:**
   - Each shim watches its wall clock against its monotonic one. After a jump (the host slept, or its time was set), or every 10 minutes, it sends the agent the host's time (`TypeSetTime`, refused before 2020). The agent sets the VM's clock.
   - This covers every saxvm VM, not only init mode. On a Mac, the machine's clock is set after a sleep, which the shims inside see as a jump.
-- **Kernel:** saxvm's guest kernel gains `CONFIG_CGROUP_NS`. Without it, init mode fails with a reason. The Mac machine's saxvm kernel comes from the guest image, so init mode in a VM on a Mac needs the next guest-v* release.
+- **Kernel:** nothing to add. Linux 6.18 always builds cgroup namespaces in, since `CONFIG_CGROUP_NS` is gone. A kernel without them fails init mode with a reason. The Mac machine's saxvm kernel is the same 6.18 build from the guest image, so init mode in a VM on a Mac needs only a machine whose initrd carries this agent and shim (the next release).
 - **Checked:**
   - Unit tests: detection; mount, signal and readiness helpers; the clock's jump, resync and retry.
   - As root on Linux 6.18: an init in init mode is PID 1 with its own `/proc` (masked and read-only paths kept), `container=sax`, its own cgroup root and tmpfs `/run`; an exec beside it sees it as PID 1, from another mount namespace than the agent's.

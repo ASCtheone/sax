@@ -76,7 +76,7 @@ func prepareInitCgroup(dir string) error {
 		return fmt.Errorf("init mode needs cgroup2 at %s", dir)
 	}
 	if _, err := os.Stat("/proc/self/ns/cgroup"); err != nil {
-		return errors.New("init mode needs a guest kernel with cgroup namespaces (CONFIG_CGROUP_NS)")
+		return errors.New("init mode needs a guest kernel with cgroup namespaces")
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "cgroup.controllers"))
 	if err != nil {
