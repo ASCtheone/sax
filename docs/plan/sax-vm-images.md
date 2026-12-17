@@ -86,6 +86,7 @@ sax vm status | version                 as today
 
 - They talk to the machine's engine through the Docker API, as `sax cmm` does. The vm module links the machine and client packages, so it works without cm installed. On a Mac it starts the machine if it's stopped.
 - `--sandbox` on `run` and `create` puts the VM behind the egress proxy with the sandbox flags (`--allow`, `--allow-preset`, `--cred`). Without it, a VM has a normal network.
+- `--claude` on `run` and `create` signs Claude Code in with the user's login the way `sax cm sandbox run --claude` does (sax-cm.md, 7.2 part 4). The engine's proxy adds the token to `api.anthropic.com`, the VM gets only the placeholder in `CLAUDE_CODE_OAUTH_TOKEN`, and the agent user's `~/.claude.json` has onboarding done. It implies a proxied network: with `--sandbox`, its allow-list plus the `claude` preset; without, every public host (as `sax cm claude network`). The token is never in an image, a VM's disk or a commit. A kept VM loses it when the engine restarts, so `start` puts it back.
 - **MCP tools:** `sax_vm_build`, `sax_vm_run`, `sax_vm_create`, `sax_vm_start`, `sax_vm_stop`, `sax_vm_exec`, `sax_vm_list`, `sax_vm_rm`. Output is bounded, as for the other tools.
 
 ## Phases
@@ -102,7 +103,7 @@ sax vm status | version                 as today
    - What's built: the catalogue component (systemd and masks), recipe `packages:` and `services:` (postgres, redis, sshd, docker), `--from`, and the Dockerfile input.
    - Checks: golden Dockerfiles; CI builds and boots one image per base and arch.
 3. **Kept and short-lived VMs: `sax vm run, create, start, stop, shell, ls, logs, rm`**
-   - Covers `--sandbox`, `-p` and `-v`, and the machine autostart.
+   - Covers `--sandbox`, `--claude`, `-p` and `-v`, and the machine autostart.
    - Checks: CLI tests against a fake engine; in CI, create, start, install a package, stop, start, and the package is still there.
 4. **`sax vm new`, commit, push and pull, and prebuilt VM images**
    - Covers the builder steps and `commit` (a container commit).
