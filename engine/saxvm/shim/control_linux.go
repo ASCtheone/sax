@@ -40,11 +40,18 @@ func (g *vmGuest) readControl() {
 // that stops reading must not hang the host (PowerOff on Delete).
 const controlWriteTimeout = 2 * time.Second
 
-func (g *vmGuest) sendControl(typ byte) error {
+func (g *vmGuest) sendControl(typ byte) error { return g.sendFrame(typ, nil) }
+
+func (g *vmGuest) sendFrame(typ byte, b []byte) error {
 	g.ctlMu.Lock()
 	defer g.ctlMu.Unlock()
 	_ = g.ctl.SetWriteDeadline(time.Now().Add(controlWriteTimeout))
-	return proto.WriteFrame(g.ctl, typ, nil)
+	return proto.WriteFrame(g.ctl, typ, b)
+}
+
+// sendTime sets the guest's wall clock to t.
+func (g *vmGuest) sendTime(t time.Time) error {
+	return g.sendFrame(proto.TypeSetTime, proto.TimeBytes(t))
 }
 
 func (g *vmGuest) OOM() <-chan struct{} { return g.oom }

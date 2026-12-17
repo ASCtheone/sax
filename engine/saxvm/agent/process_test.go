@@ -157,17 +157,17 @@ func TestLookPathInRoot(t *testing.T) {
 
 func TestAdmit(t *testing.T) {
 	a := &agent{root: "/r"}
-	if _, _, _, err := a.admit("init"); err == nil {
+	if _, err := a.admit("init"); err == nil {
 		t.Fatal("process admitted before setup")
 	}
 	a.ready, a.lastCap = true, 40
-	if root, _, lc, err := a.admit("init"); err != nil || root != "/r" || lc != 40 {
-		t.Fatal(root, lc, err)
+	if adm, err := a.admit("init"); err != nil || adm.root != "/r" || adm.lastCap != 40 {
+		t.Fatal(adm, err)
 	}
-	if _, _, _, err := a.admit("init"); err == nil {
+	if _, err := a.admit("init"); err == nil {
 		t.Fatal("second init admitted")
 	}
-	if _, _, _, err := a.admit("exec-1"); err != nil {
+	if _, err := a.admit("exec-1"); err != nil {
 		t.Fatal(err)
 	}
 }

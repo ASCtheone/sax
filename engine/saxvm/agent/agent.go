@@ -80,6 +80,8 @@ type agent struct {
 	mu       sync.Mutex
 	ready    bool
 	initSeen bool
+	// sys is an init-mode container's namespaces (nil otherwise)
+	sys *initNS
 }
 
 // control serves the host's control channel; when it ends the VM ends.
@@ -116,6 +118,10 @@ func (a *agent) control(ctl io.ReadWriter) {
 			}
 		case proto.TypeOnline:
 			go onlineFor(onlineWindow, 50*time.Millisecond)
+		case proto.TypeSetTime:
+			if err := setTime(b); err != nil {
+				logf("set the clock: %v", err)
+			}
 		case proto.TypePowerOff:
 			return
 		}
@@ -131,6 +137,9 @@ func (a *agent) setup(b []byte) error {
 	defer a.mu.Unlock()
 	if a.ready {
 		return fmt.Errorf("the container is already set up")
+	}
+	if s.Init != "" {
+		s.Mounts = initMounts(s.Mounts)
 	}
 	if err := setupRoot(shareDir, a.root, s); err != nil {
 		return err
@@ -161,6 +170,12 @@ func (a *agent) setup(b []byte) error {
 	}
 	a.root = ""
 	setSysDir(sys)
+	if s.Init != "" {
+		if err := prepareInitCgroup(cgroupDir); err != nil {
+			return fatal{err}
+		}
+		a.sys = newInitNS(s.Init, s.Masked, s.ReadonlyPaths)
+	}
 	a.ready = true
 	return nil
 }
@@ -188,10 +203,12 @@ func (a *agent) serveProcess(c *os.File) {
 		p.fail(err)
 		return
 	}
-	if p.root, p.filter, p.lastCap, err = a.admit(req.ID); err != nil {
+	adm, err := a.admit(req.ID)
+	if err != nil {
 		p.fail(err)
 		return
 	}
+	p.root, p.filter, p.lastCap, p.sys = adm.root, adm.filter, adm.lastCap, adm.sys
 	p.init = req.ID == "init"
 	p.run(req)
 }
@@ -199,19 +216,28 @@ func (a *agent) serveProcess(c *os.File) {
 // admit lets a process start once the root is ready, and the init only once.
 // admit lets a process run once the container is set up (the init only
 // once), and gives its root and seccomp filter.
-func (a *agent) admit(id string) (string, *seccomp.Filter, int, error) {
+func (a *agent) admit(id string) (admission, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if !a.ready {
-		return "", nil, 0, fmt.Errorf("the container is not set up")
+		return admission{}, fmt.Errorf("the container is not set up")
 	}
 	if id == "init" {
 		if a.initSeen {
-			return "", nil, 0, fmt.Errorf("the container's process has already run")
+			return admission{}, fmt.Errorf("the container's process has already run")
 		}
 		a.initSeen = true
 	}
-	return a.root, a.filter, a.lastCap, nil
+	return admission{root: a.root, filter: a.filter, lastCap: a.lastCap, sys: a.sys}, nil
+}
+
+// admission is what a process runs with: the container's root, its
+// seccomp filter, the kernel's last capability, and its init's namespaces.
+type admission struct {
+	root    string
+	filter  *seccomp.Filter
+	lastCap int
+	sys     *initNS
 }
 
 // fatal is a setup error the VM can't recover from (a half-switched

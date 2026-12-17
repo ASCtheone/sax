@@ -321,6 +321,7 @@ jobs:
           DOCKER_HOST=unix:///tmp/sax/engine.sock compat/vm-boot.sh
           DOCKER_HOST=unix:///tmp/sax/engine.sock VM_RUNTIME=saxvm \
             GUEST_KERNEL=$(awk '$1 == "kernel" {print $2}' ../dist/saxvm-amd64/VERSIONS) compat/vm-suite.sh
+          DOCKER_HOST=unix:///tmp/sax/engine.sock compat/vm-init.sh
       - name: Engine and VM logs
         if: always()
         run: |

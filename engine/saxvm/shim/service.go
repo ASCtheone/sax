@@ -246,6 +246,11 @@ func (s *Service) Delete(ctx context.Context, r *taskAPI.DeleteRequest) (*taskAP
 		status, at = 0, time.Now() // created, never run
 		p.finish(0)
 	}
+	if p.isStarted() {
+		// Wait can return before the exit's event is queued: it goes
+		// first, as containerd expects (once; this waits for a send under way)
+		s.exited(c, p)
+	}
 	pid := uint32(c.guest.Pid())
 	if p != c.init {
 		c.removeExec(r.ExecID)
