@@ -9,7 +9,14 @@ set -euo pipefail
 : "${DOCKER_HOST:?DOCKER_HOST must name the sax engine}"
 fail() {
 	echo "line ${BASH_LINENO[0]}: $*" >&2
-	docker exec sax-vm-init systemctl --failed --no-pager 2>&1 | head -20 >&2 || true
+	{
+		echo "--- systemd's console (docker logs)"
+		docker logs --tail 60 sax-vm-init 2>&1
+		echo "--- processes"
+		docker exec sax-vm-init ps -ef 2>&1 || docker exec sax-vm-init sh -c 'for p in /proc/[0-9]*; do echo "${p#/proc/} $(tr "\0" " " <$p/cmdline)"; done' 2>&1
+		echo "--- failed units"
+		docker exec sax-vm-init systemctl --failed --no-pager 2>&1
+	} | head -120 >&2 || true
 	exit 1
 }
 img=sax-vm-init:test
@@ -39,7 +46,12 @@ docker rm sax-vm-init-build >/dev/null
 
 # running: systemd's own verdict, "degraded" if a unit failed
 booted() {
-	local state
+	local state i
+	# systemctl fails at once while systemd's socket isn't there yet
+	for i in $(seq 120); do
+		docker exec sax-vm-init test -S /run/systemd/private 2>/dev/null && break
+		sleep 0.5
+	done
 	state=$(docker exec sax-vm-init timeout 90 systemctl is-system-running --wait 2>&1 || true)
 	case $state in
 	running) ;;
