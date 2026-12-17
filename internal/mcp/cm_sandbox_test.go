@@ -6,12 +6,25 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/asc/sax/internal/claudelogin"
 	"github.com/asc/sax/internal/sandbox"
 )
 
 // sandboxHome fakes a home with a project inside; the server's working
 // directory is the project.
+// fakeClaudeHost has token as its only login (none when empty).
+func fakeClaudeHost(token string) claudelogin.Host {
+	return claudelogin.Host{
+		Getenv:   func(k string) string { return map[string]string{claudelogin.EnvToken: token}[k] },
+		Keychain: func(string) ([]byte, error) { return nil, errors.New("none") },
+		ReadFile: func(string) ([]byte, error) { return nil, os.ErrNotExist },
+		Home:     "/nowhere",
+		Now:      time.Now,
+	}
+}
+
 func sandboxHome(t *testing.T) (home, project string) {
 	t.Helper()
 	home = sandbox.RealPath(t.TempDir())
@@ -30,7 +43,9 @@ func sandboxHome(t *testing.T) (home, project string) {
 		}
 		return "", false
 	}
-	t.Cleanup(func() { sandboxWorkspaceEnv, workingDir, lookupEnv = oldEnv, oldWD, oldLookup })
+	oldClaude := claudeHost
+	claudeHost = func() claudelogin.Host { return fakeClaudeHost("sk-ant-oat01-mcp") }
+	t.Cleanup(func() { sandboxWorkspaceEnv, workingDir, lookupEnv, claudeHost = oldEnv, oldWD, oldLookup, oldClaude })
 	return home, project
 }
 
@@ -65,6 +80,11 @@ func TestSandboxOptions(t *testing.T) {
 			return len(o.Creds) == 1 && o.Creds[0].Host == "api.test" && o.Creds[0].Value == "Bearer t0k"
 		}},
 		{name: "creds unset", args: toolArgs{"image": "alpine", "creds": []interface{}{"api.test=env:UNSET_SAX_VAR"}}, errPart: "not set"},
+		{name: "claude", args: toolArgs{"image": "alpine", "claude": true}, want: func(o sandbox.Options) bool {
+			return len(o.Creds) == 1 && o.Creds[0].Value == "Bearer sk-ant-oat01-mcp" && strings.Contains(strings.Join(o.Env, ","), claudelogin.Placeholder) &&
+				strings.Join(o.Allow, ",") == "@claude" && len(o.HomeFiles) == 1
+		}},
+		{name: "claude and an api cred", args: toolArgs{"image": "alpine", "claude": true, "creds": []interface{}{"api.anthropic.com=env:TOKEN"}}, errPart: "drop the --cred"},
 		{name: "creds no files", args: toolArgs{"image": "alpine", "creds": []interface{}{"x.test=file:/etc/hostname"}}, errPart: "env:"},
 	}
 	for _, c := range cases {
@@ -78,6 +98,10 @@ func TestSandboxOptions(t *testing.T) {
 		if err != nil || !c.want(o) {
 			t.Errorf("%s: %+v %v", c.name, o, err)
 		}
+	}
+	claudeHost = func() claudelogin.Host { return fakeClaudeHost("") }
+	if _, err := sandboxOptions(toolArgs{"image": "alpine", "claude": true}); err == nil || !strings.Contains(err.Error(), "no Claude login") {
+		t.Errorf("no login: %v", err)
 	}
 	workingDir = func() (string, error) { return "", errors.New("no cwd") }
 	if _, err := sandboxOptions(toolArgs{"image": "alpine"}); err == nil {

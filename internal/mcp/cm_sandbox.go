@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/asc/sax/internal/claudelogin"
 	"github.com/asc/sax/internal/sandbox"
 )
 
@@ -17,6 +18,7 @@ var (
 	sandboxWorkspaceEnv = sandbox.CurrentWorkspaceEnv
 	workingDir          = os.Getwd
 	lookupEnv           = os.LookupEnv
+	claudeHost          = claudelogin.DefaultHost
 )
 
 // resolveEnv takes a bare KEY from this process's environment and drops
@@ -56,6 +58,16 @@ func sandboxOptions(a toolArgs) (sandbox.Options, error) {
 			return o, err
 		}
 		o.Creds = append(o.Creds, c)
+	}
+	if a.boolean("claude") {
+		// the token goes to the engine's proxy, never to the sandbox
+		l, err := claudelogin.Find(claudeHost())
+		if err != nil {
+			return o, err
+		}
+		if o, err = claudelogin.Setup(l).Apply(o); err != nil {
+			return o, err
+		}
 	}
 	if o.Rm && o.Detach {
 		return o, errors.New("rm needs detach false: remove a detached sandbox with sax_cm_sandbox_rm")
@@ -177,6 +189,8 @@ var sandboxTools = append([]cmTool{
 			"vm", boolProp("Run the sandbox in its own VM (isolation vm), where the engine has saxvm"),
 			"creds", arrayProp("Credentials the engine's proxy adds, never seen by the sandbox: HOST[:PORT]=env:NAME "+
 				"(from the server's environment; file: sources are refused here), optional ,header=NAME and ,scheme=WORD (default Authorization: Bearer). HOST is allowed too"),
+			"claude", boolProp("Sign Claude Code in with this machine's Claude login: the proxy adds the token to api.anthropic.com, "+
+				"the sandbox only gets a placeholder (CLAUDE_CODE_OAUTH_TOKEN), Claude Code's hosts and onboarding done"),
 			"workspace", stringProp("Directory mounted at the same path (default: the server's working directory)"),
 			"no_workspace", boolProp("Mount no workspace"),
 			"unsafe_workspace", boolProp("Allow /, $HOME or directories holding engine sockets as the workspace"),

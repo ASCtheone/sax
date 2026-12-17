@@ -26,6 +26,8 @@ var Presets = map[string][]string{
 	"debian":    {"deb.debian.org", "security.debian.org"},
 	"ubuntu":    {"archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com"},
 	"anthropic": {"api.anthropic.com"},
+	// Claude Code: the API, and the platform it checks it can reach
+	"claude": {"api.anthropic.com", "platform.claude.com"},
 	// the Gemini CLI: the API, and Google sign-in
 	"google": {"generativelanguage.googleapis.com", "cloudcode-pa.googleapis.com", "oauth2.googleapis.com", "accounts.google.com"},
 	// the Copilot CLI: its API hosts, and GitHub sign-in

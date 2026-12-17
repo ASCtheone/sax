@@ -39,14 +39,15 @@ const (
 
 // Options describe one sandbox run.
 type Options struct {
-	Name      string   // container name; also names the network
-	Image     string   // image to run
-	Cmd       []string // command; empty: the image's
-	Workspace string   // absolute host path, mounted at the same path ("" for none)
-	Allow     []string // egress allow-list rules; empty denies everything
-	Creds     []Cred   // credentials the proxy adds (their hosts are allowed too)
-	VM        bool     // run in its own VM (isolation vm, saxvm)
-	Env       []string // extra KEY=VALUE
+	Name      string     // container name; also names the network
+	Image     string     // image to run
+	Cmd       []string   // command; empty: the image's
+	Workspace string     // absolute host path, mounted at the same path ("" for none)
+	Allow     []string   // egress allow-list rules; empty denies everything
+	Creds     []Cred     // credentials the proxy adds (their hosts are allowed too)
+	VM        bool       // run in its own VM (isolation vm, saxvm)
+	Env       []string   // extra KEY=VALUE
+	HomeFiles []HomeFile // put in the user's home before it starts (best effort)
 	User      string
 	TTY       bool
 	Detach    bool

@@ -69,6 +69,12 @@ func Run(ctx context.Context, e Engine, o Options, stdin io.Reader, stdout, stde
 		removeNetwork(ctx, e, netName)
 		return 0, fmt.Errorf("create sandbox %s: %w", o.Name, err)
 	}
+	if len(o.HomeFiles) > 0 {
+		// without them the sandbox still works: warn and go on
+		if err := seedHome(ctx, e, created.ID, o.Image, o.User, o.HomeFiles); err != nil {
+			fmt.Fprintf(stderr, "sandbox %s: home files not written: %v\n", o.Name, err)
+		}
+	}
 	if o.Detach {
 		if _, err := e.ContainerStart(ctx, created.ID, client.ContainerStartOptions{}); err != nil {
 			_ = Remove(context.WithoutCancel(ctx), e, o.Name)

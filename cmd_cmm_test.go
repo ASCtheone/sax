@@ -35,6 +35,10 @@ func TestParseCMMGlobal(t *testing.T) {
 }
 
 func TestRunCMMConfigAndUsage(t *testing.T) {
+	// never the developer's real machine: up must find no engine
+	restore := cmmSocket
+	t.Cleanup(func() { cmmSocket = restore })
+	cmmSocket = func(string) (string, error) { return filepath.Join(t.TempDir(), "none.sock"), nil }
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "compose.yaml"), []byte("services:\n  web: {image: nginx}\n  db: {image: redis}\n"), 0o644); err != nil {
 		t.Fatal(err)
