@@ -24,6 +24,7 @@ const cmUsage = `usage: sax cm build [--machine name] [docker build flags] PATH
        sax cm context [name|ls|rm|default]  point the docker CLI at a machine
        sax cm sandbox run|ls|rm ...         agent sandboxes: egress allow-list, workspace at the same path
        sax cm image new|build|dockerfile|catalog  agent images: languages, tools and agent CLIs
+       sax cm claude status|login|logout|network   Claude Code in sandboxes and containers, signed in by the proxy
        sax cm machine <command> [name]      container machines (Linux VMs for containers)
        sax cm machine start [name] [--cpus N] [--mem MiB] [--disk GiB] [--no-home]
        sax cm machine stop [name]
@@ -58,6 +59,9 @@ func doCM(args []string) {
 	}
 	if len(args) > 0 && args[0] == "sandbox" {
 		os.Exit(doCMSandbox(args[1:], os.Stdout, os.Stderr))
+	}
+	if len(args) > 0 && args[0] == "claude" {
+		os.Exit(doCMClaude(args[1:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	if len(args) > 0 && args[0] == "image" {
 		os.Exit(doCMImage(args[1:], os.Stdout, os.Stderr, cmBuild))

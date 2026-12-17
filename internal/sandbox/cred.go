@@ -186,3 +186,52 @@ func setCredentials(ctx context.Context, e Engine, network string, creds []Cred)
 func putCredentials(ctx context.Context, dial dialFunc, network string, creds []Cred) (CAFiles, error) {
 	return rawAPI{dial: dial}.SetNetworkCredentials(ctx, network, creds)
 }
+
+// Network is a sandbox network made for containers sax doesn't create
+// (sax cm claude network): DockerArgs joins one to it.
+type Network struct {
+	Name  string
+	Proxy string
+	CA    CAFiles
+}
+
+// CreateNetwork makes sandbox name's network (allow, and creds' hosts)
+// without a container; sax cm sandbox rm name removes it.
+func CreateNetwork(ctx context.Context, e Engine, name string, allow []string, creds []Cred) (Network, error) {
+	if err := ValidName(name); err != nil {
+		return Network{}, err
+	}
+	rules, err := ExpandRules(allow)
+	if err != nil {
+		return Network{}, err
+	}
+	o := Options{Name: name, Allow: rules, Creds: creds}
+	proxy, err := ensureNetwork(ctx, e, o)
+	if err != nil {
+		return Network{}, err
+	}
+	n := Network{Name: NetworkName(name), Proxy: proxy}
+	if len(creds) > 0 {
+		if n.CA, err = setCredentials(ctx, e, n.Name, creds); err != nil {
+			removeNetwork(ctx, e, n.Name)
+			return Network{}, err
+		}
+	}
+	return n, nil
+}
+
+// DockerArgs are docker run's flags for a container on n.
+func (n Network) DockerArgs() []string {
+	args := []string{"--network", n.Name}
+	env := ProxyEnv(n.Proxy)
+	if n.CA.CAFile != "" {
+		env = append(env, caEnv()...)
+		for _, m := range caMounts(n.CA) {
+			args = append(args, "-v", m.Source+":"+m.Target+":ro")
+		}
+	}
+	for _, kv := range env {
+		args = append(args, "-e", kv)
+	}
+	return args
+}

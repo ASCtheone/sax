@@ -19,7 +19,7 @@ import (
 )
 
 const cmSandboxUsage = `usage: sax cm sandbox run [--machine M] [--name N] [--allow RULE]... [--allow-preset P,...] [--cred CRED]...
-                          [--workspace DIR | --no-workspace] [--unsafe-workspace] [--vm]
+                          [--workspace DIR | --no-workspace] [--unsafe-workspace] [--vm] [--claude]
                           [-e K=V]... [-u USER] [-d | --rm] IMAGE [COMMAND [ARG...]]
        sax cm sandbox ls [--machine M]
        sax cm sandbox logs [--machine M] [-f] [--tail N] NAME
@@ -38,7 +38,7 @@ holding the engine's sockets are refused unless --unsafe-workspace.
 RULE: example.com, *.example.com (subdomains), 10.0.0.0/8 or an address,
 each with an optional :port, or * for every public host, or @PRESET for a
 tool's hosts (--allow-preset P is @P). Private and loopback addresses stay
-blocked unless an address rule lists them. PRESET: alpine, anthropic,
+blocked unless an address rule lists them. PRESET: alpine, anthropic, claude,
 copilot, crates, debian, deno, github, gitlab, go, google, maven, npm,
 nuget, openai, packagist, pypi, rubygems, ubuntu. Preset image is the
 presets an agent image's label lists (sax cm image builds set it), read
@@ -57,12 +57,18 @@ another header gets the secret alone). The secret is read here and given
 to the engine, never to the sandbox: for HTTPS to HOST (port 443 unless
 given) the proxy ends TLS with the sandbox's own CA, which the sandbox
 trusts (SSL_CERT_FILE, NODE_EXTRA_CA_CERTS...), and adds the header on
-its way out. HOST is allowed too. Other hosts stay end-to-end TLS.`
+its way out. HOST is allowed too. Other hosts stay end-to-end TLS.
+
+--claude signs Claude Code in with your login the same way: the proxy
+adds the token to api.anthropic.com, the sandbox gets a placeholder in
+CLAUDE_CODE_OAUTH_TOKEN, Claude Code's hosts (preset claude), and a
+~/.claude.json with onboarding done. See sax cm claude.`
 
 // sandboxRun is a parsed sax cm sandbox run.
 type sandboxRun struct {
 	machine string
 	opts    sandbox.Options
+	claude  bool // use this machine's Claude login, through the proxy
 }
 
 // parseSandboxRun reads run's flags. cwd is the default workspace; env
@@ -78,6 +84,7 @@ func parseSandboxRun(args []string, cwd string, wsEnv workspaceEnv) (sandboxRun,
 	fs.Var(&creds, "cred", "")
 	fs.Var(&presets, "allow-preset", "")
 	fs.BoolVar(&r.opts.VM, "vm", false, "")
+	fs.BoolVar(&r.claude, "claude", false, "")
 	ws := fs.String("workspace", cwd, "")
 	noWS := fs.Bool("no-workspace", false, "")
 	unsafe := fs.Bool("unsafe-workspace", false, "")
@@ -184,6 +191,11 @@ func cmSandboxRun(ctx context.Context, args []string, out, errOut io.Writer) (in
 				return nil, fmt.Errorf("raw terminal: %w", err)
 			}
 			return func() { _ = term.Restore(fd, old) }, nil
+		}
+	}
+	if r.claude {
+		if r.opts, err = withClaude(r.opts, claudeHost(), errOut); err != nil {
+			return 0, err
 		}
 	}
 	c, err := cmmConnect(r.machine)
