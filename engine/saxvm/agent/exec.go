@@ -42,6 +42,10 @@ type execSpec struct {
 	LastCap int `json:"lastCap"`
 	// Filter is the container's seccomp filter, if it has one
 	Filter *seccomp.Filter `json:"filter,omitempty"`
+	// Init sets up an init-mode container's init in its new namespaces;
+	// Join has an exec enter them
+	Init *initSpec `json:"init,omitempty"`
+	Join bool      `json:"join,omitempty"`
 }
 
 // IsExec reports whether this process is the exec helper.
@@ -62,11 +66,25 @@ func ExecMain() {
 	if err != nil {
 		execFail(fmt.Errorf("read the process: %w", err))
 	}
+	if err := s.namespaces(); err != nil {
+		execFail(err)
+	}
 	if err := s.apply(); err != nil {
 		execFail(err)
 	}
 	err = unix.Exec(s.Path, s.Req.Args, s.Req.Env)
 	execFail(fmt.Errorf("exec %s: %w", s.Path, err))
+}
+
+// namespaces sets up the init's namespaces, or joins them.
+func (s *execSpec) namespaces() error {
+	switch {
+	case s.Init != nil:
+		return s.Init.enter()
+	case s.Join:
+		return joinInit()
+	}
+	return nil
 }
 
 func execFail(err error) {

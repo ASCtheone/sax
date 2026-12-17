@@ -47,7 +47,11 @@ const (
 	TypeExit     byte = 11 // guest->host: 4-byte exit code, then (optional) 8-byte OOM kill count
 	TypeOOM      byte = 12 // guest->host, control: 4-byte count of OOM kills so far
 	TypeOnline   byte = 13 // host->guest, control: bring hotplugged CPUs and memory online
+	TypeSetTime  byte = 14 // host->guest, control: 8-byte wall clock (Unix ns) to set
 )
+
+// InitSystemd is Setup.Init for a container whose first process is systemd.
+const InitSystemd = "systemd"
 
 // Setup prepares the container's root in the guest.
 type Setup struct {
@@ -60,6 +64,9 @@ type Setup struct {
 	ReadonlyPaths []string `json:"readonlyPaths,omitempty"`
 	// the container's seccomp profile, for every process in it
 	Seccomp *specs.LinuxSeccomp `json:"seccomp,omitempty"`
+	// Init is "" or InitSystemd: the first process is an init system,
+	// run in its own PID, mount and cgroup namespaces (execs join them)
+	Init string `json:"init,omitempty"`
 }
 
 // Mount is one OCI mount. A bind mount's Source is a path inside the shared
@@ -132,6 +139,9 @@ type Size struct {
 // Validate refuses a Setup the guest must not act on: relative destinations
 // and bind sources that leave the shared directory.
 func (s Setup) Validate() error {
+	if s.Init != "" && s.Init != InitSystemd {
+		return fmt.Errorf("unknown init %q", s.Init)
+	}
 	for _, m := range s.Mounts {
 		if !path.IsAbs(m.Dest) {
 			return fmt.Errorf("mount destination %q is not absolute", m.Dest)

@@ -73,7 +73,36 @@ func Build(spec *specs.Spec) (Plan, error) {
 		p.Setup.Mounts = append(p.Setup.Mounts, proto.Mount{Dest: m.Destination, Source: b.Rel, Bind: true, Options: opts})
 	}
 	p.Init = request(InitID, spec.Process)
+	init, err := initMode(spec)
+	if err != nil {
+		return Plan{}, err
+	}
+	p.Setup.Init = init
 	return p, p.Setup.Validate()
+}
+
+// InitAnnotation picks a container's init mode: "systemd", or "none" for a
+// container whose command only looks like an init.
+const InitAnnotation = "io.sax.vm.init"
+
+// initCommands are the paths a systemd image's command names; with one of
+// them, the container runs in init mode without the annotation.
+var initCommands = []string{"/sbin/init", "/usr/sbin/init", "/lib/systemd/systemd", "/usr/lib/systemd/systemd"}
+
+func initMode(spec *specs.Spec) (string, error) {
+	switch v, ok := spec.Annotations[InitAnnotation]; {
+	case !ok:
+	case v == "none":
+		return "", nil
+	case v == proto.InitSystemd:
+		return proto.InitSystemd, nil
+	default:
+		return "", fmt.Errorf("%s: unknown init %q (systemd or none)", InitAnnotation, v)
+	}
+	if slices.Contains(initCommands, spec.Process.Args[0]) {
+		return proto.InitSystemd, nil
+	}
+	return "", nil
 }
 
 // Request is the proto.Request for an OCI process (the init or an exec).

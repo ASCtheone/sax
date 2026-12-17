@@ -109,6 +109,8 @@ func createVM(ctx context.Context, cfg vmm.Config, dir string, r *taskAPI.Create
 		return nil, fmt.Errorf("%w%s", err, vmm.ConsoleTail(dir))
 	}
 	go g.readControl()
+	logger := log.G(context.WithoutCancel(ctx))
+	go keepGuestClock(g.sendTime, logger.Warnf, vm.Done())
 	return g, nil
 }
 

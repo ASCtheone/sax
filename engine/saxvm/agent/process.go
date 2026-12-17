@@ -38,7 +38,14 @@ type process struct {
 	// init is the container's first process: when it exits, everything
 	// else in the VM is killed, as the kernel does to a PID namespace
 	init bool
-	wmu  sync.Mutex
+	// sys is an init-mode container's namespaces: the init makes them,
+	// an exec joins them
+	sys *initNS
+	// joined is set for an exec that starts in the init's namespaces
+	joined bool
+	// started is called once the helper has started (or failed to)
+	afterStart func()
+	wmu        sync.Mutex
 }
 
 // drainTimeout bounds reading output after the process has exited: a child
@@ -62,6 +69,7 @@ func (p *process) run(req proto.Request) {
 		return
 	}
 	defer p.closeSpec() // if it never started
+	defer p.startDone() // if the start never came
 	if req.TTY {
 		err = p.runTTY(cmd, req.Size)
 	} else {
@@ -99,23 +107,77 @@ func (p *process) command(req proto.Request) (*exec.Cmd, error) {
 		return nil, err
 	}
 	req.Env, req.Cwd = env, cwd
-	spec, err := json.Marshal(execSpec{Root: p.root, Path: exe, Req: req, LastCap: p.capLast(), Filter: p.filter})
+	es := execSpec{Root: p.root, Path: exe, Req: req, LastCap: p.capLast(), Filter: p.filter}
+	r, w, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
-	r, w, err := os.Pipe()
+	// the helper applies root, credentials and limits, then execs exe
+	cmd := &exec.Cmd{Path: execSelf, Args: []string{execName}, ExtraFiles: []*os.File{r}}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	p.closeAfterStart = r
+	if err := p.inNamespaces(cmd, &es); err != nil {
+		r.Close()
+		w.Close()
+		p.closeAfterStart = nil
+		return nil, err
+	}
+	spec, err := json.Marshal(es)
 	if err != nil {
+		r.Close()
+		w.Close()
+		p.closeAfterStart = nil
+		p.startDone()
 		return nil, err
 	}
 	go func() {
 		_, _ = w.Write(spec) // EPIPE if the helper never starts
 		w.Close()
 	}()
-	// the helper applies root, credentials and limits, then execs exe
-	cmd := &exec.Cmd{Path: execSelf, Args: []string{execName}, ExtraFiles: []*os.File{r}}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	p.closeAfterStart = r
 	return cmd, nil
+}
+
+// inNamespaces makes cmd the init of an init-mode container, or an exec
+// that joins its namespaces.
+func (p *process) inNamespaces(cmd *exec.Cmd, es *execSpec) error {
+	switch {
+	case p.sys == nil:
+		return nil
+	case p.init:
+		done, err := p.sys.prepareInit(cmd, es)
+		if err != nil {
+			return err
+		}
+		p.afterStart = done
+		return nil
+	default:
+		if err := p.sys.prepareJoin(cmd, es); err != nil {
+			return err
+		}
+		p.joined = true
+		return nil
+	}
+}
+
+// start starts the helper: an exec of an init-mode container in the
+// init's PID namespace.
+func (p *process) start(cmd *exec.Cmd) error {
+	var err error
+	if p.joined {
+		err = p.sys.startIn(cmd)
+	} else {
+		err = startTracked(cmd)
+	}
+	p.startDone()
+	return err
+}
+
+// startDone runs what waits for the helper's start (once).
+func (p *process) startDone() {
+	if p.afterStart != nil {
+		p.afterStart()
+		p.afterStart = nil
+	}
 }
 
 // lookPath finds name in the container's root the way execvp would, and
@@ -204,7 +266,7 @@ func (p *process) runPipes(cmd *exec.Cmd) error {
 	defer outR.Close()
 	defer errR.Close()
 	cmd.Stdout, cmd.Stderr = outW, errW
-	err = startTracked(cmd)
+	err = p.start(cmd)
 	p.closeSpec()
 	outW.Close()
 	errW.Close()
@@ -232,10 +294,14 @@ func (p *process) reap(cmd *exec.Cmd) int {
 	_ = cmd.Wait()
 	untrack(cmd)
 	if p.init {
-		_ = unix.Kill(-1, unix.SIGKILL)
+		killAll()
 	}
 	return exitCode(cmd.ProcessState)
 }
+
+// killAll ends every process in the VM but the agent (a variable for
+// tests, which must not do that to the machine they run on).
+var killAll = func() { _ = unix.Kill(-1, unix.SIGKILL) }
 
 func (p *process) runTTY(cmd *exec.Cmd, size proto.Size) error {
 	pty, slavePath, err := console.NewPty()
@@ -253,7 +319,7 @@ func (p *process) runTTY(cmd *exec.Cmd, size proto.Size) error {
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 	cmd.SysProcAttr.Setctty = true
 	cmd.SysProcAttr.Ctty = 0
-	err = startTracked(cmd)
+	err = p.start(cmd)
 	p.closeSpec()
 	slave.Close()
 	if err != nil {
@@ -310,6 +376,9 @@ func (p *process) pumpInput(cmd *exec.Cmd, w io.WriteCloser, resize func(proto.S
 			}
 		case proto.TypeSignal:
 			if n, err := proto.Code(b); err == nil {
+				if p.init && p.sys != nil {
+					n = stopSignal(n, p.sys.runsSystemd())
+				}
 				deliver(cmd.Process.Pid, n)
 			}
 		}
