@@ -38,7 +38,7 @@ ExecStart=/bin/sh -c "echo up > /run/sax-probe; exec sleep infinity"
 WantedBy=multi-user.target'
 docker run --name sax-vm-init-build debian:12-slim sh -c "
 	export DEBIAN_FRONTEND=noninteractive
-	apt-get update -qq && apt-get install -y -qq --no-install-recommends systemd >/dev/null
+	apt-get update -qq && apt-get install -y -qq --no-install-recommends systemd dbus >/dev/null
 	printf '%s\n' '$probe' > /etc/systemd/system/sax-probe.service
 	systemctl enable sax-probe" >/dev/null
 docker commit -c 'CMD ["/lib/systemd/systemd"]' sax-vm-init-build "$img" >/dev/null

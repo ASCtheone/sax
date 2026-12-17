@@ -65,7 +65,7 @@ A kept VM lives through Mac sleeps. The shim resets the VM's clock (agent `setti
   - `vm: true`, which adds the VM layer.
 - `sax vm build --from IMAGE [-f recipe]` uses an existing image as the base.
 
-The **VM layer** installs systemd and the services, masks the units that don't belong in a VM (getty, udev's hardware rules and the like), and sets the label. It is one catalogue component, so it works for Debian and Ubuntu bases. Alpine has no systemd, so it is refused with a reason (OpenRC could come later).
+The **VM layer** installs systemd, dbus (for `systemd-run`, `hostnamectl`...) and the services, masks the units that don't belong in a VM (the gettys on the VM's ttys, which phase 1's test image starts; udev's hardware rules and the like), and sets the label. It is one catalogue component, so it works for Debian and Ubuntu bases. Alpine has no systemd, so it is refused with a reason (OpenRC could come later).
 
 `sax vm new` is the builder (imageform) with two more steps: system packages (free text) and services (multi-select).
 
