@@ -19,6 +19,14 @@ RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes
 Restart=always
 RestartSec=2
+# Published ports' listening sockets live in the unit's descriptor store:
+# across a crash, a restart or an upgrade they stay open and the kernel
+# queues new connections until the next engine serves them.
+# FileDescriptorStorePreserve needs systemd 254 (older ones keep them
+# across crashes only, and warn about the line).
+NotifyAccess=main
+FileDescriptorStoreMax=4096
+FileDescriptorStorePreserve=restart
 LimitNOFILE=1048576
 TasksMax=infinity
 
