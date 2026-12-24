@@ -222,6 +222,47 @@ restart_check() {
 	fi
 }
 
+# rollout_check: sax cmm up --rollout replaces a published, health-checked
+# service while a client keeps asking it: no request may fail.
+rollout_check() {
+	if docker exec -i "$name" sh -s >/tmp/rollout-$$.log 2>&1 <<'ROLLOUT'; then
+set -e
+export DOCKER_HOST=unix:///run/sax/engine.sock
+mkdir -p /srv/roll && cd /srv/roll
+cat > compose.yaml <<'YAML'
+services:
+  web:
+    image: nginx:1.27-alpine
+    command: ["sh", "-c", "echo $$V > /usr/share/nginx/html/index.html && exec nginx -g 'daemon off;'"]
+    environment: [V=one]
+    ports: ["18081:80"]
+    healthcheck: {test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"], interval: 1s, retries: 3}
+YAML
+sax cmm -p roll up -d --wait
+test "$(curl -fsS --max-time 5 http://127.0.0.1:18081/)" = one
+( while [ ! -e /tmp/roll.stop ]; do curl -fsS --max-time 5 http://127.0.0.1:18081/ || echo FAIL; sleep 0.05; done ) >/tmp/roll.out 2>&1 &
+sed -i 's/V=one/V=two/' compose.yaml
+sax cmm -p roll up --rollout
+sleep 2
+touch /tmp/roll.stop
+wait
+echo "requests: $(wc -l </tmp/roll.out), answers: $(sort /tmp/roll.out | uniq -c | tr '\n' ' ')"
+if grep -q FAIL /tmp/roll.out; then echo "a request failed during the rollout"; exit 1; fi
+test "$(tail -n 1 /tmp/roll.out)" = two
+test "$(docker ps -q --filter name=roll-web | wc -l)" = 1
+test "$(docker inspect -f '{{.Name}}' roll-web-1)" = /roll-web-1
+sax cmm -p roll down
+ROLLOUT
+		echo "== $distro: sax cmm up --rollout replaced a service with no failed request ($(grep requests: /tmp/rollout-$$.log))"
+		rm -f /tmp/rollout-$$.log
+	else
+		echo "== $distro: sax cmm up --rollout FAILED"
+		cat /tmp/rollout-$$.log
+		rm -f /tmp/rollout-$$.log
+		exit 1
+	fi
+}
+
 mode=
 suite='DOCKER_HOST=unix:///run/sax/engine.sock BUILDKIT_ADDR=unix:///run/sax/buildkit/buildkitd.sock SAX_BUILD=$(command -v sax-build) bash -x /usr/local/bin/cli-suite.sh > /tmp/suite.log 2>&1'
 if [ "${ROOTLESS:-}" = 1 ]; then
@@ -273,6 +314,7 @@ UNIT
 	fi
 	rm -f /tmp/unit-$$.log
 	[ "${ROOTLESS:-}" = 1 ] || restart_check
+	[ "${ROOTLESS:-}" = 1 ] || rollout_check
 	[ "${VM:-}" != 1 ] || vm_check
 else
 	echo "== $distro: suite FAILED; last lines:"
