@@ -1,0 +1,30 @@
+[Unit]
+Description=sax monitor (alerts on container, engine and disk failures)
+Documentation=https://github.com/ASCtheone/sax
+# not enabled by default: put the webhook in /etc/sax/monitor.env, then
+#   systemctl enable --now sax-monitor
+# A separate process from the engine, so it notices the engine dying.
+After=network-online.target sax-engine.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# SAX_MONITOR_WEBHOOK, SAX_MONITOR_FORMAT, SAX_MONITOR_PROJECT, ... (see
+# sax cm monitor --help); the file holds webhook tokens: keep it 0600
+EnvironmentFile=-/etc/sax/monitor.env
+# the cm module binary itself: what `sax cm monitor` runs
+ExecStart=@LIBEXEC@/sax-cm cm monitor
+Restart=always
+RestartSec=5
+# the engine socket belongs to the sax group; nothing else is needed
+DynamicUser=yes
+SupplementaryGroups=sax
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

@@ -61,6 +61,8 @@ contents:
     dst: /usr/lib/systemd/system/sax-engine.service
   - src: ${PKGDIR}/sax-buildkitd.service
     dst: /usr/lib/systemd/system/sax-buildkitd.service
+  - src: ${PKGDIR}/sax-monitor.service
+    dst: /usr/lib/systemd/system/sax-monitor.service
   - src: ${STAGE}/README.md
     dst: /usr/share/doc/sax-cm/README.md
 

@@ -52,11 +52,70 @@ bridge (`sax0`), networks that avoid the host's, and sockets under
 **Files:**
 - `/usr/local/bin/sax`, `/usr/local/bin/sax-build`;
 - `/usr/local/libexec/sax/`: `sax-engine`, `buildkitd`, `cni/` plugins;
-- `/etc/systemd/system/sax-engine.service`, `sax-buildkitd.service`;
+- `/etc/systemd/system/sax-engine.service`, `sax-buildkitd.service`,
+  `sax-monitor.service` (not enabled, below);
 - state in `/var/lib/sax`, sockets in `/run/sax`.
 
 **Uninstall:** `sudo ./install.sh --uninstall` (add `--purge` to delete
 `/var/lib/sax`).
+
+## Alerts and a health endpoint (sax-monitor)
+
+`sax cm monitor` watches the engine from its own process and posts alerts
+to webhooks: a container that exits non-zero (not after `docker stop`,
+`kill` or `rm -f`), runs out of memory, turns unhealthy (and healthy
+again) or restarts in a loop; the engine not answering for 30 s (and
+back); under 10% or 5 GiB free on the filesystem of `/var/lib/sax`. One
+alert per container and kind every 5 minutes; the rest are counted and
+summarised.
+
+The `sax-monitor` service runs it. It is installed but not enabled: write
+the env file, then enable it.
+
+```
+sudo install -d /etc/sax
+sudo install -m 0600 /dev/null /etc/sax/monitor.env
+sudoedit /etc/sax/monitor.env
+sudo sh -c 'set -a; . /etc/sax/monitor.env; sax cm monitor test'   # a test alert
+sudo systemctl enable --now sax-monitor
+journalctl -u sax-monitor
+```
+
+`/etc/sax/monitor.env` (every line optional; the file holds webhook
+tokens, keep it `0600`):
+
+```
+# where alerts go: space- or comma-separated; FORMAT+URL sets one's format
+SAX_MONITOR_WEBHOOK=https://hooks.example.com/services/REPLACE/ME
+# json (default), slack (Slack, Mattermost, Discord's .../slack URL) or ntfy
+SAX_MONITOR_FORMAT=slack
+# only this compose project's containers (default: all)
+#SAX_MONITOR_PROJECT=shop
+# GET /health and /metrics; an empty value turns them off
+#SAX_MONITOR_LISTEN=127.0.0.1:9419
+#SAX_MONITOR_DOWN_AFTER=30s
+#SAX_MONITOR_ROOT=/var/lib/sax
+#SAX_MONITOR_DISK_MIN_PERCENT=10
+#SAX_MONITOR_DISK_MIN_FREE=5GiB
+#SAX_MONITOR_COOLDOWN=5m
+#SAX_MONITOR_RESTART_COUNT=3
+#SAX_MONITOR_RESTART_WINDOW=5m
+```
+
+Each has a flag of the same name (`--webhook`, `--format`, `--project`,
+`--listen`, ...); `sax cm monitor --help` lists them.
+
+- `GET http://127.0.0.1:9419/health`: 200 with JSON (engine, running,
+  unhealthy and restarting containers, disk), or 503 when the engine is
+  down, a watched container is unhealthy or the disk is low. Point an
+  uptime checker at it (through a reverse proxy or tunnel: it has no TLS
+  or auth, so keep it on loopback).
+- `GET /metrics`: Prometheus text (`sax_engine_up`, `sax_containers{state}`,
+  `sax_containers_unhealthy`, `sax_disk_free_bytes`,
+  `sax_monitor_alerts_sent_total`, ...).
+- Logs show a webhook's scheme and host only, never its path or query.
+- The service runs as a dynamic user in the `sax` group (to reach the
+  engine socket).
 
 ## Without root (rootless)
 

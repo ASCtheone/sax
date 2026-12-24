@@ -499,6 +499,18 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - test-distro installs a unit, starts and stops it (a `--user` unit in rootless runs).
 - **Limits:** SELinux MCS labels reserved with `label=` are not released when the container is removed. The unit doesn't capture the shell's environment (use an env file).
 
+**Canary: sax cm monitor (2026-12-24): alerts and a health endpoint for a server running real compose stacks.**
+- **`sax cm monitor`** is its own long-running process, so it notices the engine itself dying. `packaging/linux/sax-monitor.service` runs it (shipped in the tarball and the `sax-cm` packages, not enabled), configured by `/etc/sax/monitor.env`.
+- **Alerts** (`internal/cmmonitor`), from the engine's `/events` stream (reconnected with backoff, resumed with `since` after the last event seen):
+  - `die`: a container exits non-zero. A user stop, kill or `rm -f` is not alerted: the engine publishes `kill` before that `die`, as dockerd does (the engine now also does so for `rm -f`, which killed without one). A kill counts for 2 minutes and until the next start.
+  - `oom` (and not a second `die` for the same exit), `unhealthy` and `healthy` again, `restart_loop` (3 unexpected dies of one container within 5 minutes, also with exit 0).
+  - `engine_down` when `/_ping` has failed for 30 s, `engine_up` when it answers again; `disk_low` and `disk_ok` for the filesystem of `/var/lib/sax` (under 10% or 5 GiB free).
+  - One alert per container and kind per 5 minutes; the rest are counted and the latest is sent, with the count, when the cooldown ends. `--project` limits container alerts to one compose project.
+- **Delivery:** `--webhook` (repeatable, or `SAX_MONITOR_WEBHOOK`) in `json`, `slack` (also Discord's `/slack`) or `ntfy` (text body, `Title`/`Priority`/`Tags` headers), per webhook with `FORMAT+URL`. Each webhook has its own queue and worker, 10 s per attempt and 4 attempts with backoff (no retry on 4xx but 408/429); a full queue drops and counts. Logs and errors show only a webhook's scheme and host. `sax cm monitor test` sends a test alert and exits 1 if any webhook fails.
+- **`GET /health`** on `127.0.0.1:9419`: JSON with the engine, running/unhealthy/restarting containers and the disk; 503 when the engine is down, a watched container is unhealthy or the disk is low. **`GET /metrics`** in Prometheus text (no client library): `sax_engine_up`, `sax_containers{state}`, `sax_containers_unhealthy`, `sax_disk_free_bytes`, `sax_disk_total_bytes`, `sax_disk_low`, `sax_monitor_alerts_{sent,failed,dropped,suppressed}_total`.
+- **Checked:** table tests (event sequences, rate limit, engine and disk transitions, formats, delivery retries and timeouts) and an end-to-end test against a fake engine on a unix socket with a fake webhook, under `-race`, 97% coverage. The Engine workflow runs `engine/compat/monitor-suite.sh` against the real engine: an `exit 3` container reaches a local receiver, a `docker stop` doesn't, and `/health`, `/metrics` and `test` answer.
+- **Limits:** alerts held in memory are lost if the monitor restarts; containers unhealthy before it started are reported by `/health` but not alerted; a reconnect replays only what the engine still keeps (its last 1024 events, none from before an engine restart); no TLS or auth on the endpoint (keep it on loopback or behind a proxy).
+
 **6.1 (2026-12-13): Windows, the machine in WSL 2.**
 - **The machine is a WSL 2 distro**, `sax-NAME`.
   - It is imported from `sax-wsl-amd64.tar.gz`: the guest image's root, now built for amd64 too, with QEMU for arm64 images, plus sax-init and sax-engine. It is published with the guest image.
