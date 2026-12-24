@@ -155,6 +155,35 @@ func TestContainerEvents(t *testing.T) {
 	}
 }
 
+// rm -f of a running container publishes kill (SIGKILL) before die, as
+// dockerd does: sax cm monitor tells a user's removal from a crash by it.
+func TestForceRemoveEvents(t *testing.T) {
+	rt := newFakeRuntime()
+	m, _ := newTestManager(t, rt)
+	ctx := context.Background()
+	_, live, cancel, err := m.SubscribeEvents(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	id := create(t, m, "web", container.Config{}, container.HostConfig{})
+	if err := m.StartContainer(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.RemoveContainer(ctx, id, api.RemoveOptions{Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	msgs := collect(live)
+	got := actions(msgs)
+	kill, die, destroy := indexOf(got, "container kill"), indexOf(got, "container die"), indexOf(got, "container destroy")
+	if kill < 0 || die < kill || destroy < die {
+		t.Fatalf("events %v", got)
+	}
+	if s := msgs[kill].Actor.Attributes["signal"]; s != "9" {
+		t.Fatalf("kill signal %q", s)
+	}
+}
+
 func TestStartFailedAndPruneEvents(t *testing.T) {
 	rt := newFakeRuntime()
 	m, _ := newTestManager(t, rt)

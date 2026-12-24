@@ -4,11 +4,11 @@ name: Engine
 # the runner's containerd with the real docker CLI as the client.
 on:
   pull_request:
-    paths: ["engine/**", "internal/sandbox/**", "cmd_cm_sandbox*.go", "internal/mcp/cm_sandbox*.go", "packaging/saxvm/**", ".github/workflows/engine.yml",
+    paths: ["engine/**", "internal/sandbox/**", "cmd_cm_sandbox*.go", "internal/cmmonitor/**", "cmd_cm_monitor*.go", "internal/mcp/cm_sandbox*.go", "packaging/saxvm/**", ".github/workflows/engine.yml",
       "internal/volbackup/**", "volume_backup*.go", "cmd_cm_volume*.go", "cmd_cmm_backup*.go", "cmd_cmm_systemd*.go"]
   push:
     branches: [main]
-    paths: ["engine/**", "internal/sandbox/**", "cmd_cm_sandbox*.go", "packaging/saxvm/**",
+    paths: ["engine/**", "internal/sandbox/**", "cmd_cm_sandbox*.go", "internal/cmmonitor/**", "cmd_cm_monitor*.go", "packaging/saxvm/**",
       "internal/volbackup/**", "volume_backup*.go", "cmd_cm_volume*.go", "cmd_cmm_backup*.go", "cmd_cmm_systemd*.go"]
 
 permissions:
@@ -81,6 +81,15 @@ jobs:
           BUILDKIT_ADDR=unix:///tmp/bk.sock SAX_BUILD=/tmp/sax-build compat/cli-suite.sh
           # the archive sax wrote loads into real dockerd too
           DOCKER_HOST= docker load -i /tmp/alpine.tar | grep -q 'Loaded image: alpine:3.22'
+      - name: sax cm monitor against sax-engine
+        working-directory: .
+        env:
+          SAX_ENGINE_SOCK: /tmp/sax/engine.sock
+          DOCKER_HOST: unix:///tmp/sax/engine.sock
+        run: |
+          go test -race ./internal/cmmonitor
+          go build -o /tmp/sax-cli .
+          SAX_CLI=/tmp/sax-cli engine/compat/monitor-suite.sh
       - name: sax cm sandbox against sax-engine
         working-directory: .
         env:
@@ -344,7 +353,10 @@ jobs:
           sudo /usr/local/libexec/sax/cloud-hypervisor --version
           cat dist/saxvm-amd64/VERSIONS
       - name: saxvm unit tests as root
-        run: sudo env "PATH=$PATH" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" go test -race -cover ./saxvm/...
+        run: |
+          sudo env "PATH=$PATH" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" go test -race -cover ./saxvm/...
+          # root wrote into the caches: hand them back, or the next go build fails ("package bufio is not in std")
+          sudo chown -R "$(id -u):$(id -g)" "$(go env GOCACHE)" "$(go env GOMODCACHE)"
       - name: saxvm shim and agent
         run: |
           go build -o /tmp/containerd-shim-saxvm-v1 ./cmd/containerd-shim-saxvm-v1

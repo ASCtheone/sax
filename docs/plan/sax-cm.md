@@ -470,7 +470,7 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - Passed: Ubuntu 24.04 (containerd 2.2.1; tarball and deb), Fedora 43 (2.2.10; tarball and rpm), Arch (2.4.3; tarball). The Linux workflow runs these on every change.
   - The suite's negative checks (`! cmd`) now fail it: bash's `set -e` skips them, so they had never been enforced. One was stale (`-p` refused, from before 1.4b) and is gone.
   - testcontainers and devcontainers still run only on CI's Ubuntu runner.
-- Still to do: a release workflow step that publishes the tarball and packages, and an Arch package (PKGBUILD).
+- Still to do: an Arch package (PKGBUILD). The release step came with the canary of 2026-12-24.
 
 **5.2 (2026-12-11): rootless.**
 - **`sax-rootless.sh` and the `sax-rootless` user unit.** rootlesskit 3.4 (shipped, checksum pinned) makes the user, mount, PID, cgroup and network namespaces. Inside, as the namespace's root, the script starts the distribution's containerd (its own config and state in `~/.local/share/sax`), BuildKit and the engine. The Docker API is at `$XDG_RUNTIME_DIR/sax/engine.sock`. `--cgroupns` with `--evacuate-cgroup2` and the unit's `Delegate=yes` let the engine set container limits.
@@ -498,6 +498,25 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - Paths are absolute and escaped for systemd; control characters are refused. `--project-directory` keeps `.env` and relative paths.
   - test-distro installs a unit, starts and stops it (a `--user` unit in rootless runs).
 - **Limits:** SELinux MCS labels reserved with `label=` are not released when the container is removed. The unit doesn't capture the shell's environment (use an env file).
+
+**Canary: sax cm monitor (2026-12-24): alerts and a health endpoint for a server running real compose stacks.**
+- **`sax cm monitor`** is its own long-running process, so it notices the engine itself dying. `packaging/linux/sax-monitor.service` runs it (shipped in the tarball and the `sax-cm` packages, not enabled), configured by `/etc/sax/monitor.env`.
+- **Alerts** (`internal/cmmonitor`), from the engine's `/events` stream (reconnected with backoff, resumed with `since` after the last event seen):
+  - `die`: a container exits non-zero. A user stop, kill or `rm -f` is not alerted: the engine publishes `kill` before that `die`, as dockerd does (the engine now also does so for `rm -f`, which killed without one). A kill counts for 2 minutes and until the next start.
+  - `oom` (and not a second `die` for the same exit), `unhealthy` and `healthy` again, `restart_loop` (3 unexpected dies of one container within 5 minutes, also with exit 0).
+  - `engine_down` when `/_ping` has failed for 30 s, `engine_up` when it answers again; `disk_low` and `disk_ok` for the filesystem of `/var/lib/sax` (under 10% or 5 GiB free).
+  - One alert per container and kind per 5 minutes; the rest are counted and the latest is sent, with the count, when the cooldown ends. `--project` limits container alerts to one compose project.
+- **Delivery:** `--webhook` (repeatable, or `SAX_MONITOR_WEBHOOK`) in `json`, `slack` (also Discord's `/slack`) or `ntfy` (text body, `Title`/`Priority`/`Tags` headers), per webhook with `FORMAT+URL`. Each webhook has its own queue and worker, 10 s per attempt and 4 attempts with backoff (no retry on 4xx but 408/429); a full queue drops and counts. Logs and errors show only a webhook's scheme and host. `sax cm monitor test` sends a test alert and exits 1 if any webhook fails.
+- **`GET /health`** on `127.0.0.1:9419`: JSON with the engine, running/unhealthy/restarting containers and the disk; 503 when the engine is down, a watched container is unhealthy or the disk is low. **`GET /metrics`** in Prometheus text (no client library): `sax_engine_up`, `sax_containers{state}`, `sax_containers_unhealthy`, `sax_disk_free_bytes`, `sax_disk_total_bytes`, `sax_disk_low`, `sax_monitor_alerts_{sent,failed,dropped,suppressed}_total`.
+- **Checked:** table tests (event sequences, rate limit, engine and disk transitions, formats, delivery retries and timeouts) and an end-to-end test against a fake engine on a unix socket with a fake webhook, under `-race`, 97% coverage. The Engine workflow runs `engine/compat/monitor-suite.sh` against the real engine: an `exit 3` container reaches a local receiver, a `docker stop` doesn't, and `/health`, `/metrics` and `test` answer.
+- **Limits:** alerts held in memory are lost if the monitor restarts; containers unhealthy before it started are reported by `/health` but not alerted; a reconnect replays only what the engine still keeps (its last 1024 events, none from before an engine restart); no TLS or auth on the endpoint (keep it on loopback or behind a proxy).
+
+**Canary (2026-12-24): Linux engine packages in releases.**
+- **What a release adds**, for amd64 and arm64: `sax-engine-linux-<arch>.tar.gz` (the 5.1 tarball with `install.sh`; it unpacks to `sax-<version>-linux-<arch>/`) and the `sax`, `sax-term` and `sax-cm` debs and rpms. They are listed in `SHA256SUMS` like every other asset; the signed `modules.json` flow is unchanged and ignores them.
+- **One script:** `packaging/linux/release-assets.sh ARCH OUTDIR` runs `build-tarball.sh --packages` and gives the tarball its stable name. release.yml's `linux-engine` job runs it for both arches (cross-built on amd64, CGO off), and the release job collects the assets.
+- **Proof on every PR:** the Linux workflow's `release-assets` job runs the same script for both arches, checks the tarball's contents and the debs' architecture, and uploads them (`sax-engine-linux-<arch>`). `release-install` verifies them against their `SHA256SUMS`, then installs the amd64 tarball (`install.sh`) and the amd64 debs (apt) on Ubuntu 24.04 with systemd (`test-distro.sh`) and runs the Docker CLI suite.
+- **Server install:** documented in `packaging/linux/README.md` (curl, `sha256sum -c`, `sudo ./install.sh`; or apt/dnf).
+- **Limits:** saxvm is not in the release assets (its kernel build would add an arm64 kernel build to every release). The arm64 assets are built but not installed in CI (`test-distro.sh` is amd64-only). `SHA256SUMS` is not signed. No apt/rpm repository yet (8.1).
 
 **6.1 (2026-12-13): Windows, the machine in WSL 2.**
 - **The machine is a WSL 2 distro**, `sax-NAME`.

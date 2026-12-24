@@ -50,6 +50,9 @@ func IsNotModified(err error) bool { return kindOf(err) == kindNotModified }
 // IsNotFound reports whether err (or what it wraps) is NotFound.
 func IsNotFound(err error) bool { return kindOf(err) == kindNotFound }
 
+// IsConflict reports whether err (or what it wraps) is Conflict.
+func IsConflict(err error) bool { return kindOf(err) == kindConflict }
+
 func kindOf(err error) kind {
 	var c *classified
 	if errors.As(err, &c) {

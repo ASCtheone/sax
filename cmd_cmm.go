@@ -24,7 +24,12 @@ Compose on a sax machine (compose.yaml, as docker compose reads it).
 
 commands:
   up [-d] [--view|--net] [--build|--no-build] [--wait [--wait-timeout S]] [--force-recreate] [--no-recreate]
-     [--remove-orphans] [--pull always|missing|never] [SERVICE...]
+     [--remove-orphans] [--pull always|missing|never] [--rollout [--rollout-timeout S] [--min-ready S]] [SERVICE...]
+     --rollout: update changed services with no downtime: a new container starts beside the old,
+     and once healthy (or running --min-ready S without a healthcheck, default 5) it takes over
+     the old one's published ports, then the old one stops; if it fails, the old one keeps
+     serving. Services writing a volume or bind mount are updated stop-first unless
+     deploy.update_config.order is start-first.
   view [-a|-d]        a sax session with one tab per service: its URLs, then its logs
   net [-a|-d]         the same as a sax net project: http://<svc>.<project>.localhost:7480
   build [--no-cache] [--pull] [-q] [SERVICE...]
@@ -143,6 +148,9 @@ func cmmCommand(ctx context.Context, g cmmGlobal, cmd string, args []string, out
 		fs.BoolVar(&o.NoBuild, "no-build", false, "")
 		fs.BoolVar(&o.Wait, "wait", false, "")
 		waitTimeout := fs.Int("wait-timeout", 0, "")
+		fs.BoolVar(&o.Rollout, "rollout", false, "")
+		rolloutTimeout := fs.Int("rollout-timeout", int(cmm.DefaultRolloutTimeout/time.Second), "")
+		minReady := fs.Int("min-ready", 5, "")
 		view := fs.Bool("view", false, "")
 		netFlag := fs.Bool("net", false, "")
 		services, err := parseInterspersed(fs, args)
@@ -165,6 +173,14 @@ func cmmCommand(ctx context.Context, g cmmGlobal, cmd string, args []string, out
 		if o.Wait {
 			*detach = true // --wait implies -d, as in compose
 			o.WaitTimeout = time.Duration(*waitTimeout) * time.Second
+		}
+		if o.Rollout {
+			if *rolloutTimeout <= 0 || *minReady < 0 {
+				return usageError{errors.New("--rollout-timeout must be positive and --min-ready not negative")}
+			}
+			o.RolloutTimeout = time.Duration(*rolloutTimeout) * time.Second
+			o.MinReady = time.Duration(*minReady) * time.Second
+			*detach = true // a rollout leaves the project running
 		}
 		if !cmm.ValidPull(o.Pull) {
 			return usageError{fmt.Errorf("invalid --pull %q", o.Pull)}
@@ -274,5 +290,9 @@ func cmmRunner(ctx context.Context, g cmmGlobal, out io.Writer) (*cmm.Runner, er
 	if err != nil {
 		return nil, err
 	}
-	return &cmm.Runner{Engine: c, Project: p, Out: out, Builder: cmmBuilder(g.machine)}, nil
+	r := &cmm.Runner{Engine: c, Project: p, Out: out, Builder: cmmBuilder(g.machine)}
+	if mover, err := cmm.NewEnginePorts(c.DaemonHost()); err == nil {
+		r.Ports = mover
+	}
+	return r, nil
 }

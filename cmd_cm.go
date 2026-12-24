@@ -24,6 +24,7 @@ const cmUsage = `usage: sax cm build [--machine name] [docker build flags] PATH
        sax cm context [name|ls|rm|default]  point the docker CLI at a machine
        sax cm sandbox run|ls|rm ...         agent sandboxes: egress allow-list, workspace at the same path
        sax cm image new|build|dockerfile|catalog  agent images: languages, tools and agent CLIs
+       sax cm monitor [test] [flags]        alert webhooks when containers, the engine or the disk fail
        sax cm volume backup VOLUME [-o FILE|-] [--no-pause]   a volume's files as a tar.gz
        sax cm volume restore VOLUME FILE|- [--replace]        fill a volume from a backup
        sax cm machine <command> [name]      container machines (Linux VMs for containers)
@@ -63,6 +64,9 @@ func doCM(args []string) {
 	}
 	if len(args) > 0 && args[0] == "image" {
 		os.Exit(doCMImage(args[1:], os.Stdout, os.Stderr, cmBuild))
+	}
+	if len(args) > 0 && args[0] == "monitor" {
+		os.Exit(doCMMonitor(args[1:], os.Stdout, os.Stderr))
 	}
 	if len(args) > 0 && args[0] == "volume" {
 		os.Exit(doCMVolume(args[1:], os.Stdin, os.Stdout, os.Stderr))

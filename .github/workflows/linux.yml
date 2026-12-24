@@ -14,6 +14,7 @@ on:
       - "cmd_cm*.go"
       - "go.mod"
       - ".github/workflows/linux.yml"
+      - ".github/workflows/release.yml"
   push:
     branches: [main]
     paths:
@@ -102,3 +103,70 @@ jobs:
           # the kernel the tarball's saxvm was built with
           export GUEST_KERNEL=$(tar -xzOf dist/*.tar.gz --wildcards '*/vm/VERSIONS' | awk '$1 == "kernel" {print $2}')
           packaging/linux/test-distro.sh ${{ matrix.distro }} dist/${{ matrix.package }}
+
+  # The release's Linux engine assets (release.yml's linux-engine job, the
+  # same script), built on every change without publishing: the tarball
+  # install.sh installs from, and the deb and rpm packages, for both arches.
+  release-assets:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # git describe names the version
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: |
+            go.sum
+            engine/go.sum
+      - name: Build (dry run of the release step)
+        run: packaging/linux/release-assets.sh ${{ matrix.arch }} dist
+      - name: Check the assets
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          tar -tzf "dist/sax-engine-linux-$ARCH.tar.gz" >"$RUNNER_TEMP/list"
+          for f in install.sh bin/sax bin/sax-build libexec/sax-engine libexec/buildkitd libexec/cni/bridge sax-engine.service sax-buildkitd.service; do
+            grep -q "^sax-[^/]*-linux-$ARCH/$f\$" "$RUNNER_TEMP/list" || { echo "::error::the tarball has no $f"; exit 1; }
+          done
+          for p in sax sax-term sax-cm; do
+            dpkg-deb --field dist/${p}_*_"$ARCH".deb Architecture | grep -qx "$ARCH"
+            ls dist/"$p"-[0-9]*.rpm >/dev/null
+          done
+          (cd dist && sha256sum -- * | tee SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sax-engine-linux-${{ matrix.arch }}
+          path: dist/*
+          retention-days: 7
+
+  # The amd64 release assets installed as a server would: the tarball with
+  # install.sh, and the debs with apt, on Ubuntu with systemd
+  # (test-distro.sh), then the Docker CLI suite (compose included).
+  release-install:
+    name: release ubuntu ${{ matrix.package }}
+    needs: release-assets
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ["sax-engine-linux-amd64.tar.gz", "sax_*_amd64.deb"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: sax-engine-linux-amd64
+          path: dist
+      - name: Verify against SHA256SUMS
+        working-directory: dist
+        run: sha256sum -c SHA256SUMS
+      - name: CLI suite on ubuntu (${{ matrix.package }})
+        env:
+          # see the distro job: Docker Hub's mirror, anonymously
+          BASE_MIRROR: mirror.gcr.io
+        run: |
+          docker logout || true
+          packaging/linux/test-distro.sh ubuntu dist/${{ matrix.package }}
