@@ -470,7 +470,7 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - Passed: Ubuntu 24.04 (containerd 2.2.1; tarball and deb), Fedora 43 (2.2.10; tarball and rpm), Arch (2.4.3; tarball). The Linux workflow runs these on every change.
   - The suite's negative checks (`! cmd`) now fail it: bash's `set -e` skips them, so they had never been enforced. One was stale (`-p` refused, from before 1.4b) and is gone.
   - testcontainers and devcontainers still run only on CI's Ubuntu runner.
-- Still to do: a release workflow step that publishes the tarball and packages, and an Arch package (PKGBUILD).
+- Still to do: an Arch package (PKGBUILD). The release step came with the canary of 2026-12-24.
 
 **5.2 (2026-12-11): rootless.**
 - **`sax-rootless.sh` and the `sax-rootless` user unit.** rootlesskit 3.4 (shipped, checksum pinned) makes the user, mount, PID, cgroup and network namespaces. Inside, as the namespace's root, the script starts the distribution's containerd (its own config and state in `~/.local/share/sax`), BuildKit and the engine. The Docker API is at `$XDG_RUNTIME_DIR/sax/engine.sock`. `--cgroupns` with `--evacuate-cgroup2` and the unit's `Delegate=yes` let the engine set container limits.
@@ -498,6 +498,13 @@ Each phase is a set of milestones. Each milestone gets a branch, a PR with a mer
   - Paths are absolute and escaped for systemd; control characters are refused. `--project-directory` keeps `.env` and relative paths.
   - test-distro installs a unit, starts and stops it (a `--user` unit in rootless runs).
 - **Limits:** SELinux MCS labels reserved with `label=` are not released when the container is removed. The unit doesn't capture the shell's environment (use an env file).
+
+**Canary (2026-12-24): Linux engine packages in releases.**
+- **What a release adds**, for amd64 and arm64: `sax-engine-linux-<arch>.tar.gz` (the 5.1 tarball with `install.sh`; it unpacks to `sax-<version>-linux-<arch>/`) and the `sax`, `sax-term` and `sax-cm` debs and rpms. They are listed in `SHA256SUMS` like every other asset; the signed `modules.json` flow is unchanged and ignores them.
+- **One script:** `packaging/linux/release-assets.sh ARCH OUTDIR` runs `build-tarball.sh --packages` and gives the tarball its stable name. release.yml's `linux-engine` job runs it for both arches (cross-built on amd64, CGO off), and the release job collects the assets.
+- **Proof on every PR:** the Linux workflow's `release-assets` job runs the same script for both arches, checks the tarball's contents and the debs' architecture, and uploads them (`sax-engine-linux-<arch>`). `release-install` verifies them against their `SHA256SUMS`, then installs the amd64 tarball (`install.sh`) and the amd64 debs (apt) on Ubuntu 24.04 with systemd (`test-distro.sh`) and runs the Docker CLI suite.
+- **Server install:** documented in `packaging/linux/README.md` (curl, `sha256sum -c`, `sudo ./install.sh`; or apt/dnf).
+- **Limits:** saxvm is not in the release assets (its kernel build would add an arm64 kernel build to every release). The arm64 assets are built but not installed in CI (`test-distro.sh` is amd64-only). `SHA256SUMS` is not signed. No apt/rpm repository yet (8.1).
 
 **6.1 (2026-12-13): Windows, the machine in WSL 2.**
 - **The machine is a WSL 2 distro**, `sax-NAME`.
