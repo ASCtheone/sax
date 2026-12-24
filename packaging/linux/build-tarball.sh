@@ -126,7 +126,9 @@ for c in $configs; do
 done
 for c in $configs; do
 	for p in deb rpm; do
-		(cd "$root" && GOOS= GOARCH= go run "github.com/goreleaser/nfpm/v2/cmd/nfpm@v$nfpm_version" package \
+		# nfpm may need a newer Go than ours; setup-go@v6 sets
+		# GOTOOLCHAIN=local, which would refuse to fetch it
+		(cd "$root" && GOOS= GOARCH= GOTOOLCHAIN=auto go run "github.com/goreleaser/nfpm/v2/cmd/nfpm@v$nfpm_version" package \
 			-f "$pkgdir/$c" -p $p -t "$out/")
 	done
 done
