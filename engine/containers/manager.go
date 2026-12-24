@@ -379,6 +379,9 @@ func (m *Manager) startLocked(ctx context.Context, r Record) error {
 	if r.State.Status == container.StateRemoving || r.State.Status == container.StateDead {
 		return errs.Conflict(fmt.Sprintf("cannot start container %s: it is %s", r.ID[:12], r.State.Status))
 	}
+	if err := m.volumeRestoring(r); err != nil {
+		return err
+	}
 	pidAlive, unpin, err := m.joinPID(ctx, r)
 	if err != nil {
 		return m.startFailed(r.ID, err)
