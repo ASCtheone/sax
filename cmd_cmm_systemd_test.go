@@ -41,8 +41,8 @@ func TestCMMSystemd(t *testing.T) {
 	unit := out.String()
 	for _, want := range []string{
 		"Description=compose project shop",
-		"Requires=sax-engine.service",
-		"After=sax-engine.service",
+		"Wants=sax-engine.service network-online.target",
+		"After=sax-engine.service network-online.target",
 		"Type=oneshot", "RemainAfterExit=yes",
 		"WorkingDirectory=" + dir + "\n", // a path setting: never quoted
 		` cmm -f "` + filepath.Join(dir, "compose.yaml") + `" --project-directory "` + dir + `" -p shop up -d --remove-orphans`,
@@ -52,6 +52,11 @@ func TestCMMSystemd(t *testing.T) {
 		if !strings.Contains(unit, want) {
 			t.Errorf("unit lacks %q:\n%s", want, unit)
 		}
+	}
+	// Requires= would restart the project with the engine: every engine
+	// restart or upgrade would stop and start every container
+	if strings.Contains(unit, "Requires=") || strings.Contains(unit, "BindsTo=") || strings.Contains(unit, "PartOf=") {
+		t.Errorf("unit ties the project to the engine's restarts:\n%s", unit)
 	}
 	exe := strings.Fields(strings.SplitN(unit, "ExecStart=", 2)[1])[0]
 	if !filepath.IsAbs(exe) {
@@ -64,7 +69,7 @@ func TestCMMSystemd(t *testing.T) {
 	}
 	unit = out.String()
 	for _, want := range []string{
-		"Requires=sax-rootless.service",
+		"Wants=sax-rootless.service network-online.target",
 		"Environment=SAX_ENGINE_SOCK=%t/sax/engine.sock",
 		"Environment=SAX_BUILDKIT_SOCK=%t/sax/buildkit/buildkitd.sock",
 		"--profile debug",
