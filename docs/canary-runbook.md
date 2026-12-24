@@ -51,7 +51,51 @@ volumes:
 ```
 
 - **Every service gets `restart: unless-stopped` and a `healthcheck`.** The restart policy brings crashed containers back; the healthcheck gates rolling updates and feeds alerts.
-- Point your reverse proxy at `127.0.0.1:8080`. A request that is in flight while the engine restarts can fail (section 6); if your proxy can retry a failed upstream connection, turn that on (Caddy: `lb_try_duration 5s`; nginx retries only across several upstream servers).
+- Point your reverse proxy at `127.0.0.1:8080` (below). Nothing else needs to change in it for rollouts or engine upgrades: the port never closes. A request in flight at the moment the engine restarts can fail once (section 6).
+
+### Your proxy
+
+**nginx** (on the same host):
+
+```nginx
+upstream shop { server 127.0.0.1:8080; keepalive 16; }   # one server: nginx never marks it down
+server {
+    server_name shop.example.com;
+    # listen 443 ssl; ssl_certificate …   (as you have it today)
+    location / {
+        proxy_pass http://shop;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
+**Caddy** (on the same host; it gets the certificate itself):
+
+```caddyfile
+shop.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+Don't add active `health_uri` checks with a single upstream: during a database restart they would mark it down and answer 503 for longer than the outage.
+
+**Cloudflare Tunnel** (`cloudflared` on the same host; no inbound port needs to be open, so the firewall can close 80 and 443):
+
+```yaml
+# /etc/cloudflared/config.yml
+tunnel: <tunnel-id>
+credentials-file: /etc/cloudflared/<tunnel-id>.json
+ingress:
+  - hostname: shop.example.com
+    service: http://127.0.0.1:8080
+  - service: http_status:404
+```
+
+To let an external uptime checker see sax's own health (section 5), publish `http://127.0.0.1:9419` the same way under a separate hostname, behind authentication (Cloudflare Access, or `basic_auth` in Caddy / `auth_basic` in nginx): it has none of its own.
 
 Bring it up, and make it start at boot with a daily backup:
 
@@ -90,7 +134,7 @@ set -a; . /etc/sax/monitor.env; set +a; sax cm monitor test   # a test alert mus
 
 Alerts: a container exiting non-zero, OOM, unhealthy (and healthy again), restart loops, the engine down for 30 s (and back), the disk under 10% or 5 GiB free. One alert per container and kind every 5 minutes.
 
-`http://127.0.0.1:9419/health` answers 200, or 503 when the engine is down, a container is unhealthy or the disk is low: point an external uptime checker at it through your proxy (protect it: it has no auth) or at the app's own `/healthz`. `/metrics` is Prometheus text.
+`http://127.0.0.1:9419/health` answers 200, or 503 when the engine is down, a container is unhealthy or the disk is low: point an external uptime checker at it through your proxy (section 3, with authentication) or at the app's own `/healthz`. `/metrics` is Prometheus text.
 
 ## 6. Upgrade sax itself
 
