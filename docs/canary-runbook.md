@@ -106,6 +106,8 @@ sudo sax cmm systemd -o /etc/systemd/system --backup daily --backup-dir /var/bac
 sudo systemctl daemon-reload && sudo systemctl enable --now sax-cmm-shop sax-cmm-shop-backup.timer
 ```
 
+Check that the unit has `Wants=sax-engine.service`, not `Requires=`: units written by sax before v1.19.0 required the engine, and systemd then stopped and restarted the whole stack with every engine restart. Regenerate such a unit with the command above.
+
 ## 4. Update the app without downtime
 
 ```sh
