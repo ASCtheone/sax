@@ -191,6 +191,36 @@ vm_check() {
 	fi
 }
 
+# restart_check: a published port answers across an engine restart and an
+# engine crash, its socket kept in the unit's descriptor store; each curl
+# runs right after the engine went away, so a closed port would refuse it.
+restart_check() {
+	if inside 'set -e; export DOCKER_HOST=unix:///run/sax/engine.sock
+		docker run -d --name keepport -p 18080:80 alpine:3.22 sh -c "mkdir -p /w && echo kept > /w/index.html && exec httpd -f -p 80 -h /w" >/dev/null
+		i=0; until curl -fsS --max-time 2 http://127.0.0.1:18080/ >/dev/null 2>&1 || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
+		journalctl -u sax-engine.service --no-pager | grep -q "kept in systemd" || { echo "the engine does not keep its ports"; exit 1; }
+		pid=$(docker inspect -f {{.State.Pid}} keepport)
+		for how in restart crash; do
+			before=$(systemctl show -p MainPID --value sax-engine.service)
+			if [ $how = restart ]; then systemctl restart sax-engine.service; else systemctl kill -s KILL sax-engine.service; fi
+			test "$(curl -fsS --max-time 30 http://127.0.0.1:18080/)" = kept || { echo "port lost across the $how"; exit 1; }
+			i=0; until [ "$(systemctl show -p MainPID --value sax-engine.service)" != "$before" ] && docker version >/dev/null 2>&1 || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
+			test "$(systemctl show -p MainPID --value sax-engine.service)" != "$before" || { echo "the engine did not $how"; exit 1; }
+		done
+		test "$(docker inspect -f {{.State.Pid}} keepport)" = "$pid" || { echo "the container did not survive"; exit 1; }
+		test "$(curl -fsS --max-time 5 http://127.0.0.1:18080/)" = kept
+		docker rm -f keepport >/dev/null' >/tmp/restart-$$.log 2>&1; then
+		echo "== $distro: published ports survive engine restarts and crashes"
+		rm -f /tmp/restart-$$.log
+	else
+		echo "== $distro: published ports across engine restarts FAILED"
+		cat /tmp/restart-$$.log
+		inside 'journalctl -u sax-engine.service --no-pager | tail -40' || true
+		rm -f /tmp/restart-$$.log
+		exit 1
+	fi
+}
+
 mode=
 suite='DOCKER_HOST=unix:///run/sax/engine.sock BUILDKIT_ADDR=unix:///run/sax/buildkit/buildkitd.sock SAX_BUILD=$(command -v sax-build) bash -x /usr/local/bin/cli-suite.sh > /tmp/suite.log 2>&1'
 if [ "${ROOTLESS:-}" = 1 ]; then
@@ -241,6 +271,7 @@ UNIT
 		exit 1
 	fi
 	rm -f /tmp/unit-$$.log
+	[ "${ROOTLESS:-}" = 1 ] || restart_check
 	[ "${VM:-}" != 1 ] || vm_check
 else
 	echo "== $distro: suite FAILED; last lines:"

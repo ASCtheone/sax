@@ -29,6 +29,7 @@ import (
 	"github.com/asc/sax/engine/containerd"
 	"github.com/asc/sax/engine/containers"
 	"github.com/asc/sax/engine/events"
+	"github.com/asc/sax/engine/fdstore"
 	"github.com/asc/sax/engine/host"
 	"github.com/asc/sax/engine/networks"
 	"github.com/asc/sax/engine/ports"
@@ -171,7 +172,8 @@ func run(o options) error {
 	if err != nil {
 		return err
 	}
-	proxy, err := portProxy()
+	fds := fdstore.Open()
+	proxy, err := portProxy(fds)
 	if err != nil {
 		return err
 	}
@@ -183,6 +185,9 @@ func run(o options) error {
 		log.Printf("isolation vm: runtime %s", rts.VM())
 	}
 	mgr := containers.NewManager(context.Background(), containers.Deps{Store: store, Runtime: b.Runtime(), Networks: nets, Ports: proxy, Volumes: vols, Events: bus, Cgroups: cgroupsOf(), Runtimes: &rts})
+	if left := fds.Release(); len(left) > 0 { // ports of containers that did not come back
+		log.Printf("ports: closed %d kept sockets nobody publishes: %v", len(left), left)
+	}
 	ln, err := listenUnix(o.listen, o.group)
 	if err != nil {
 		return err
@@ -328,12 +333,18 @@ func cgroupsOf() *containers.Cgroups {
 	return &cg
 }
 
-// portProxy listens for published ports. Under rootlesskit
-// (ROOTLESSKIT_STATE_DIR set), the listeners are in rootlesskit's network
-// namespace, so its port driver also exposes each one on the host.
-func portProxy() (*ports.Proxy, error) {
+// portProxy listens for published ports. Under systemd (fds enabled) it
+// keeps the listeners in the unit's descriptor store, so they stay open
+// across engine restarts. Under rootlesskit (ROOTLESSKIT_STATE_DIR set),
+// the listeners are in rootlesskit's network namespace, so its port
+// driver also exposes each one on the host.
+func portProxy(fds *fdstore.Store) (*ports.Proxy, error) {
 	dir := os.Getenv("ROOTLESSKIT_STATE_DIR")
 	if dir == "" {
+		if fds.Enabled() {
+			log.Printf("ports: kept in systemd's descriptor store across restarts")
+			return ports.NewWithKeeper(net.Listen, fds), nil
+		}
 		return ports.New(), nil
 	}
 	rk, err := ports.NewRootlesskit(filepath.Join(dir, "api.sock"))

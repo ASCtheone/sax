@@ -67,6 +67,18 @@ func (d *published) untrack(c net.Conn) {
 	delete(d.conns, c)
 }
 
+// target is where new connections go; Move changes it.
+func (d *published) target() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.m.Target
+}
+
+// listenAddr is where d listens ("0.0.0.0:8080").
+func (d *published) listenAddr() string {
+	return net.JoinHostPort(bindAddr(d.m.HostIP), strconv.Itoa(int(d.m.HostPort)))
+}
+
 // close stops accepting and drops open connections, as stopping
 // docker-proxy does.
 func (d *published) close() {
@@ -91,6 +103,7 @@ type Proxy struct {
 	listen  func(network, addr string) (net.Listener, error)
 	dial    func(network, addr string, timeout time.Duration) (net.Conn, error)
 	exposer Exposer // rootless: also opens each port on the host; nil: none
+	keeper  Keeper  // keeps listeners across engine restarts; nil: none
 }
 
 // New returns an empty proxy.
@@ -133,6 +146,7 @@ func (p *Proxy) Publish(ctr string, target netip.Addr, bs []Binding) ([]Mapping,
 	fail := func(err error) ([]Mapping, error) {
 		for _, d := range done {
 			d.close()
+			p.forget(d.listenAddr())
 		}
 		return nil, err
 	}
@@ -170,7 +184,7 @@ func (p *Proxy) bind(b Binding) (net.Listener, uint16, error) {
 		if p.usedLocked(b.HostPortLow) {
 			return nil, 0, allocated(b, b.HostPortLow)
 		}
-		ln, err := p.listen("tcp", net.JoinHostPort(addr, strconv.Itoa(int(b.HostPortLow))))
+		ln, err := p.open(net.JoinHostPort(addr, strconv.Itoa(int(b.HostPortLow))))
 		if err != nil {
 			return nil, 0, allocated(b, b.HostPortLow)
 		}
@@ -192,7 +206,7 @@ func (p *Proxy) bind(b Binding) (net.Listener, uint16, error) {
 		if p.usedLocked(uint16(port)) {
 			continue
 		}
-		if ln, err := p.listen("tcp", net.JoinHostPort(addr, strconv.Itoa(port))); err == nil {
+		if ln, err := p.open(net.JoinHostPort(addr, strconv.Itoa(port))); err == nil {
 			if p.exposer != nil {
 				if ln, err = p.expose(ln, b, uint16(port)); err != nil {
 					lastErr = err
@@ -254,7 +268,7 @@ func (p *Proxy) forward(d *published, c net.Conn) {
 		return
 	}
 	defer d.untrack(c)
-	t, err := p.dial("tcp", d.m.Target, dialTimeout)
+	t, err := p.dial("tcp", d.target(), dialTimeout)
 	if err != nil {
 		return
 	}
@@ -296,6 +310,7 @@ func (p *Proxy) Unpublish(ctr string) {
 	}
 	for _, x := range ps {
 		x.close()
+		p.forget(x.listenAddr())
 	}
 	delete(p.byCtr, ctr)
 	p.notifyLocked()
