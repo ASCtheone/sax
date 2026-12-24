@@ -295,11 +295,17 @@ test "$(docker inspect -f '{{.State.Running}}' unittest-web-1)" = false
 UNIT
 		}
 	else
+		# with --backup: the timer's service backs up the project's volume
 		unit_check() {
 			inside 'export DOCKER_HOST=unix:///run/sax/engine.sock; mkdir -p "/srv/unit test" && cd "/srv/unit test" &&
-				printf "services:\n  web:\n    image: alpine:3.22\n    command: sleep 600\n" > compose.yaml &&
-				sax cmm -p unittest systemd -o /etc/systemd/system && systemd-analyze verify /etc/systemd/system/sax-cmm-unittest.service &&
-				systemctl daemon-reload && systemctl enable --now sax-cmm-unittest && cd / &&
+				printf "services:\n  web:\n    image: alpine:3.22\n    command: sleep 600\n    volumes: [data:/data]\nvolumes:\n  data: {}\n" > compose.yaml &&
+				sax cmm -p unittest systemd -o /etc/systemd/system --backup daily --backup-dir /srv/backups &&
+				u=/etc/systemd/system/sax-cmm-unittest && systemd-analyze verify $u.service $u-backup.service $u-backup.timer &&
+				systemctl daemon-reload && systemctl enable --now sax-cmm-unittest sax-cmm-unittest-backup.timer && cd / &&
+				test "$(docker inspect -f {{.State.Running}} unittest-web-1)" = true &&
+				docker exec unittest-web-1 sh -c "echo kept > /data/f" &&
+				systemctl start sax-cmm-unittest-backup.service &&
+				tar -xzOf /srv/backups/unittest/unittest_data-*.tar.gz f | grep -qx kept &&
 				test "$(docker inspect -f {{.State.Running}} unittest-web-1)" = true &&
 				systemctl stop sax-cmm-unittest && test "$(docker inspect -f {{.State.Running}} unittest-web-1)" = false'
 		}

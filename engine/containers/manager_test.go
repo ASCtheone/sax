@@ -37,6 +37,7 @@ type fakeTask struct {
 	samples     uint64
 	memLimit    uint64 // 0: unlimited
 	metricsErr  error
+	pauseErr    error // Pause fails with it
 	exited      chan Exit
 	once        sync.Once
 }
@@ -58,6 +59,9 @@ func (t *fakeTask) CloseStdin(context.Context) error {
 func (t *fakeTask) Pause(context.Context) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if t.pauseErr != nil {
+		return t.pauseErr
+	}
 	t.paused = true
 	return nil
 }

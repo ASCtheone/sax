@@ -51,6 +51,7 @@ type Store struct {
 	now  func() time.Time
 	mu   sync.Mutex
 	vols map[string]Volume
+	busy map[string]string // volume: the operation that claimed it
 }
 
 // Open loads the volumes under dir, creating it if needed.
@@ -71,6 +72,9 @@ func Open(dir string) (*Store, error) {
 		var v Volume
 		if err := json.Unmarshal(b, &v); err != nil || v.Name != e.Name() {
 			continue
+		}
+		if err := recoverSwap(filepath.Join(dir, v.Name)); err != nil {
+			return nil, fmt.Errorf("volume %s: %w", v.Name, err)
 		}
 		s.vols[v.Name] = v
 	}
@@ -142,6 +146,9 @@ func (s *Store) Remove(name string) error {
 	defer s.mu.Unlock()
 	if _, ok := s.vols[name]; !ok {
 		return errs.NotFound(fmt.Sprintf("get %s: no such volume", name))
+	}
+	if op, ok := s.busy[name]; ok {
+		return errs.Conflict(fmt.Sprintf("remove %s: volume is being %s", name, op))
 	}
 	// drop the metadata first: a failed data removal leaves no half volume
 	if err := os.Remove(filepath.Join(s.dir, name, metaFile)); err != nil && !errors.Is(err, fs.ErrNotExist) {

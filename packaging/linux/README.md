@@ -169,6 +169,22 @@ Each has a flag of the same name (`--webhook`, `--format`, `--project`,
 - The service runs as a dynamic user in the `sax` group (to reach the
   engine socket).
 
+## Back up volumes
+
+```sh
+sax cm volume backup myvol -o /srv/backups/myvol.tar.gz   # one volume
+sax cm volume restore newvol /srv/backups/myvol.tar.gz    # --replace to overwrite data
+sax cmm backup -o /srv/backups --keep 7                    # every volume of a compose project
+sudo sax cmm systemd -o /etc/systemd/system --backup daily --backup-dir /srv/backups
+sudo systemctl daemon-reload && sudo systemctl enable --now sax-cmm-<project> sax-cmm-<project>-backup.timer
+```
+
+Containers that mount a volume are paused while it is read, so a database
+gets a crash-consistent copy (as after a power cut, which it recovers
+from), and unpaused afterwards. A restore needs the project stopped
+(`sax cmm stop`) and swaps the data in only once the whole archive is in.
+Archives are written 0600; keep copies off the host too.
+
 ## Without root (rootless)
 
 Each user can run their own engine, with no root and no `sax` group:

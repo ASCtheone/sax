@@ -4,10 +4,12 @@ name: Engine
 # the runner's containerd with the real docker CLI as the client.
 on:
   pull_request:
-    paths: ["engine/**", "internal/sandbox/**", "cmd_cm_sandbox*.go", "internal/cmmonitor/**", "cmd_cm_monitor*.go", "internal/mcp/cm_sandbox*.go", "packaging/saxvm/**", ".github/workflows/engine.yml"]
+    paths: ["engine/**", "internal/sandbox/**", "cmd_cm_sandbox*.go", "internal/cmmonitor/**", "cmd_cm_monitor*.go", "internal/mcp/cm_sandbox*.go", "packaging/saxvm/**", ".github/workflows/engine.yml",
+      "internal/volbackup/**", "volume_backup*.go", "cmd_cm_volume*.go", "cmd_cmm_backup*.go", "cmd_cmm_systemd*.go"]
   push:
     branches: [main]
-    paths: ["engine/**", "internal/sandbox/**", "cmd_cm_sandbox*.go", "internal/cmmonitor/**", "cmd_cm_monitor*.go", "packaging/saxvm/**"]
+    paths: ["engine/**", "internal/sandbox/**", "cmd_cm_sandbox*.go", "internal/cmmonitor/**", "cmd_cm_monitor*.go", "packaging/saxvm/**",
+      "internal/volbackup/**", "volume_backup*.go", "cmd_cm_volume*.go", "cmd_cmm_backup*.go", "cmd_cmm_systemd*.go"]
 
 permissions:
   contents: read
@@ -164,6 +166,45 @@ jobs:
           docker rm -f ci-notsbx
           test -z "$(docker ps -aq --filter label=sax.sandbox)"
           test -z "$(docker network ls -q --filter name=sax-sandbox-)"
+      - name: sax cm volume and sax cmm backup against sax-engine
+        working-directory: .
+        env:
+          SAX_ENGINE_SOCK: /tmp/sax/engine.sock
+          DOCKER_HOST: unix:///tmp/sax/engine.sock
+        run: |
+          go test -race ./internal/volbackup
+          go build -o /tmp/sax-cli .
+          cd "$(mktemp -d)"
+          # a volume a container wrote, backed up while it writes (paused meanwhile)
+          docker run --rm -v ci-cli-bk:/d alpine:3.22 sh -c 'echo row > /d/f && chown 70:71 /d/f'
+          docker run -d --name ci-cli-bk -v ci-cli-bk:/d alpine:3.22 sh -c 'while true; do date > /d/clock; sleep 0.1; done'
+          /tmp/sax-cli cm volume backup ci-cli-bk -o b.tar.gz | grep -q '^backed up volume ci-cli-bk to b.tar.gz'
+          test "$(stat -c %a b.tar.gz)" = 600 && test -z "$(ls -A | grep -v '^b.tar.gz$')"
+          test "$(docker inspect -f '{{.State.Status}}' ci-cli-bk)" = running
+          # restored into a fresh volume; a volume with data or in use is refused
+          docker volume create ci-cli-rs
+          /tmp/sax-cli cm volume restore ci-cli-rs b.tar.gz | grep -q '^restored'
+          ! /tmp/sax-cli cm volume restore ci-cli-rs b.tar.gz || exit 1
+          ! /tmp/sax-cli cm volume restore --replace ci-cli-bk b.tar.gz || exit 1
+          docker run --rm -v ci-cli-rs:/d alpine:3.22 sh -c 'test "$(cat /d/f)" = row && test "$(stat -c %u:%g /d/f)" = 70:71'
+          docker rm -f ci-cli-bk
+          /tmp/sax-cli cm volume backup ci-cli-bk -o - --no-pause | tar -tzf - | grep -x f >/dev/null
+          docker volume rm ci-cli-bk ci-cli-rs
+          # compose: backups rotate; a restore waits for the project to stop
+          printf 'services:\n  db:\n    image: alpine:3.22\n    command: sleep 300\n    volumes: [data:/data]\nvolumes:\n  data: {}\n' > compose.yaml
+          /tmp/sax-cli cmm -p cibk up -d
+          docker exec cibk-db-1 sh -c 'echo v1 > /data/f'
+          for i in 1 2 3; do /tmp/sax-cli cmm -p cibk backup -o bk --keep 2; sleep 1.1; done
+          test "$(ls bk/cibk | wc -l)" = 2
+          last="bk/cibk/$(ls bk/cibk | tail -1)"
+          docker exec cibk-db-1 sh -c 'echo v2 > /data/f'
+          ! /tmp/sax-cli cmm -p cibk restore --replace data "$last" || exit 1
+          /tmp/sax-cli cmm -p cibk stop
+          /tmp/sax-cli cmm -p cibk restore --replace data "$last"
+          /tmp/sax-cli cmm -p cibk start
+          test "$(docker exec cibk-db-1 cat /data/f)" = v1
+          /tmp/sax-cli cmm -p cibk systemd --backup daily | grep -x 'OnCalendar=daily' >/dev/null
+          /tmp/sax-cli cmm -p cibk down -v
       - name: testcontainers-go against sax-engine
         working-directory: engine/compat/testcontainers
         env:
