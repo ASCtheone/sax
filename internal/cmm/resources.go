@@ -19,7 +19,8 @@ type Runner struct {
 	Engine  Engine
 	Project *types.Project
 	Out     io.Writer
-	Builder Builder // builds images for build: services; nil, none can be built
+	Builder Builder   // builds images for build: services; nil, none can be built
+	Ports   PortMover // sax's port takeover, for up --rollout; nil, none
 }
 
 func (r *Runner) say(kind, name, what string) {

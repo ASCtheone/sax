@@ -5,6 +5,58 @@ On Linux, sax runs containers on the host itself, with no VM: the sax engine
 containerd. The default machine is that engine, so `sax cmm`, `sax cm build`
 and `sax cm context` use it.
 
+## Install on a server from a release
+
+Every release after v1.18.0 carries, for `amd64` and `arm64`:
+`sax-engine-linux-<arch>.tar.gz` (the tarball below, with `install.sh`), the
+`sax`, `sax-term` and `sax-cm` debs and rpms, and `SHA256SUMS`, which lists
+them all. saxvm is not in the release assets yet: build it as in
+[Build the tarball](#build-the-tarball).
+
+Needs systemd, containerd and iptables (`apt install containerd iptables`,
+`dnf install containerd iptables`).
+
+**Tarball, with install.sh** (into `/usr/local`):
+
+```
+v=v1.19.0     # the release
+arch=amd64    # or arm64 (uname -m: x86_64 = amd64, aarch64 = arm64)
+base=https://github.com/ASCtheone/sax/releases/download/$v
+curl -fsSLO "$base/sax-engine-linux-$arch.tar.gz"
+curl -fsSLO "$base/SHA256SUMS"
+sha256sum --ignore-missing -c SHA256SUMS   # must print: sax-engine-linux-<arch>.tar.gz: OK
+mkdir sax-engine && tar -xzf "sax-engine-linux-$arch.tar.gz" -C sax-engine --strip-components=1
+sudo ./sax-engine/install.sh      # installs, enables and starts the services
+sudo usermod -aG sax "$USER"      # then log in again
+sax cm machine status
+```
+
+Upgrade: the same steps with the new release (install.sh replaces the
+files and restarts the services). Uninstall: `sudo ./sax-engine/install.sh
+--uninstall`.
+
+**deb or rpm** (into `/usr`, upgraded by the package manager). The package
+names carry the version without its `v`:
+
+```
+v=1.19.0
+base=https://github.com/ASCtheone/sax/releases/download/v$v
+curl -fsSLO "$base/SHA256SUMS"
+# Debian, Ubuntu (arch: amd64 or arm64)
+for p in sax sax-term sax-cm; do curl -fsSLO "$base/${p}_${v}_amd64.deb"; done
+sha256sum --ignore-missing -c SHA256SUMS
+sudo apt install ./sax_${v}_amd64.deb ./sax-term_${v}_amd64.deb ./sax-cm_${v}_amd64.deb
+# Fedora, RHEL (arch: x86_64 or aarch64)
+for p in sax sax-term sax-cm; do curl -fsSLO "$base/$p-$v-1.x86_64.rpm"; done
+sha256sum --ignore-missing -c SHA256SUMS
+sudo dnf install ./sax-$v-1.x86_64.rpm ./sax-term-$v-1.x86_64.rpm ./sax-cm-$v-1.x86_64.rpm
+```
+
+Then `sudo usermod -aG sax "$USER"` and log in again, as above.
+
+`SHA256SUMS` is served by GitHub over HTTPS next to the files, and is not
+itself signed: it catches a corrupt download, not a tampered release.
+
 ## Packages
 
 sax comes as four deb/rpm packages at the same version: `sax` (the core:
@@ -185,3 +237,8 @@ with saxvm the `sax-vm` ones too.
 packaging/saxvm/build-assets.sh amd64 dist/saxvm-amd64
 SAXVM_ASSETS=dist/saxvm-amd64 packaging/linux/build-tarball.sh --packages amd64 dist
 ```
+
+A release's assets come from `packaging/linux/release-assets.sh amd64 dist`
+(or `arm64`): the tarball as `sax-engine-linux-<arch>.tar.gz`, and the
+packages. The Linux workflow builds them on pull requests, without
+publishing, and installs the amd64 ones on Ubuntu.

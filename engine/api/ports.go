@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
@@ -45,4 +46,31 @@ func (s *Server) publishedPorts(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+// TakeoverBackend moves published ports between containers.
+type TakeoverBackend interface {
+	TakeoverPorts(ctx context.Context, ref, from string) ([]ports.Mapping, error)
+}
+
+// takeoverPorts is POST /sax/containers/{id}/ports/takeover?from=OLD, sax's
+// own endpoint: the container takes over OLD's published ports without
+// their listeners closing, a rolling update's switch (sax cmm up --rollout).
+func (s *Server) takeoverPorts(w http.ResponseWriter, r *http.Request) {
+	b, ok := s.backend.(TakeoverBackend)
+	if !ok {
+		s.notImplemented(w, r)
+		return
+	}
+	from := r.URL.Query().Get("from")
+	if from == "" {
+		writeError(w, http.StatusBadRequest, "from: the container whose ports to take over is required")
+		return
+	}
+	ms, err := b.TakeoverPorts(r.Context(), r.PathValue("id"), from)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, PortSnapshot{Ports: ms})
 }

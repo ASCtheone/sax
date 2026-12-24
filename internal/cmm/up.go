@@ -27,6 +27,11 @@ type UpOptions struct {
 	NoBuild       bool   // never build, even a missing image (--no-build)
 	Wait          bool   // after up, wait until running/healthy (--wait)
 	WaitTimeout   time.Duration
+	// Rollout updates changed services start-first where it is safe
+	// (--rollout): see rollout.go.
+	Rollout        bool
+	RolloutTimeout time.Duration // for a new container to become ready
+	MinReady       time.Duration // running without a healthcheck counts as ready after this
 }
 
 // pollInterval paces dependency conditions (healthy, completed).
@@ -181,6 +186,10 @@ func (r *Runner) converge(ctx context.Context, s types.ServiceConfig, imageID st
 			if err := r.start(ctx, c.ID, displayName(c)); err != nil {
 				return err
 			}
+		case stale && o.Rollout && c.State == container.StateRunning:
+			if err := r.update(ctx, s, c, n, hash, imageID, o); err != nil {
+				return err
+			}
 		case stale:
 			if err := r.removeContainer(ctx, c, false); err != nil {
 				return err
@@ -223,6 +232,22 @@ func (r *Runner) serviceContainerID(ctx context.Context, svc string) (string, er
 		}
 	}
 	return cs[0].ID, nil
+}
+
+// update replaces a running, stale container for up --rollout:
+// start-first where that is safe, else stop-first.
+func (r *Runner) update(ctx context.Context, s types.ServiceConfig, c container.Summary, n int, hash, imageID string, o UpOptions) error {
+	opts, err := createOptions(r.Project, s, n, hash, imageID, func(svc string) (string, error) {
+		return r.serviceContainerID(ctx, svc)
+	})
+	if err != nil {
+		return err
+	}
+	if ok, why := r.startFirst(s); !ok {
+		r.say("Container", opts.Name, "Recreate ("+why+")")
+		return r.replace(ctx, c, opts)
+	}
+	return r.rollout(ctx, c, opts, o)
 }
 
 func (r *Runner) createStart(ctx context.Context, s types.ServiceConfig, n int, hash, imageID, what string) error {

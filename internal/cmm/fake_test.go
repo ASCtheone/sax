@@ -144,15 +144,61 @@ func (f *fakeEngine) ContainerRemove(_ context.Context, id string, o client.Cont
 func (f *fakeEngine) ContainerInspect(_ context.Context, id string, _ client.ContainerInspectOptions) (client.ContainerInspectResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	c, ok := f.containers[id]
-	if !ok {
+	c := f.lookupLocked(id)
+	if c == nil {
 		return client.ContainerInspectResult{}, cerrdefs.ErrNotFound
 	}
 	st := &container.State{Status: c.state, Running: c.state == container.StateRunning, ExitCode: f.exitCode[c.name], StartedAt: c.started}
 	if h, ok := f.health[c.name]; ok {
 		st.Health = &container.Health{Status: h}
 	}
-	return client.ContainerInspectResult{Container: container.InspectResponse{ID: id, State: st}}, nil
+	return client.ContainerInspectResult{Container: container.InspectResponse{ID: c.id, Name: "/" + c.name, State: st, HostConfig: c.opts.HostConfig}}, nil
+}
+
+// lookupLocked finds a container by ID or name.
+func (f *fakeEngine) lookupLocked(ref string) *fakeCtr {
+	if c, ok := f.containers[ref]; ok {
+		return c
+	}
+	for _, c := range f.containers {
+		if c.name == ref {
+			return c
+		}
+	}
+	return nil
+}
+
+func (f *fakeEngine) ContainerRename(_ context.Context, id string, o client.ContainerRenameOptions) (client.ContainerRenameResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c := f.lookupLocked(id)
+	if c == nil {
+		return client.ContainerRenameResult{}, cerrdefs.ErrNotFound
+	}
+	if other := f.lookupLocked(o.NewName); other != nil {
+		return client.ContainerRenameResult{}, cerrdefs.ErrConflict.WithMessage("name in use")
+	}
+	f.record("rename %s %s", c.name, o.NewName)
+	c.name = o.NewName
+	return client.ContainerRenameResult{}, nil
+}
+
+// TakeoverPorts is the engine's port takeover: id inherits from's bindings.
+func (f *fakeEngine) TakeoverPorts(_ context.Context, id, from string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	nc, oc := f.lookupLocked(id), f.lookupLocked(from)
+	if nc == nil || oc == nil {
+		return cerrdefs.ErrNotFound
+	}
+	if nc.state != container.StateRunning || oc.state != container.StateRunning {
+		return cerrdefs.ErrConflict.WithMessage("not running")
+	}
+	nhc, ohc := *nc.opts.HostConfig, *oc.opts.HostConfig
+	nhc.PortBindings, ohc.PortBindings = ohc.PortBindings, nil
+	nc.opts.HostConfig, oc.opts.HostConfig = &nhc, &ohc
+	f.record("takeover %s from %s", nc.name, oc.name)
+	return nil
 }
 
 func (f *fakeEngine) NetworkList(_ context.Context, o client.NetworkListOptions) (client.NetworkListResult, error) {

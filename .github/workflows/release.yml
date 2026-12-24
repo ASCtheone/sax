@@ -113,8 +113,37 @@ jobs:
           name: binaries-${{ matrix.goos }}-${{ matrix.goarch }}
           path: dist/*
 
+  # The Linux engine (packaging/linux): the tarball install.sh installs
+  # from, and the deb and rpm packages. Both arches cross-build on amd64
+  # (CGO off; nfpm runs on the host). The Linux workflow builds and
+  # installs the same assets on pull requests.
+  linux-engine:
+    strategy:
+      matrix:
+        arch: [amd64, arm64]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # builds only; the release job publishes
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # git describe names the version
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: engine/go.mod
+
+      - name: Build the engine tarball and packages
+        run: packaging/linux/release-assets.sh ${{ matrix.arch }} dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-engine-${{ matrix.arch }}
+          path: dist/*
+
   release:
-    needs: build
+    needs: [build, linux-engine]
     runs-on: ubuntu-latest
 
     steps:
@@ -127,7 +156,11 @@ jobs:
       - name: Collect binaries
         run: |
           mkdir -p release
-          find artifacts -type f \( -name 'sax-*' -o -name 'ss-*' \) -exec cp {} release/ \;
+          find artifacts -type f \( -name 'sax-*' -o -name 'ss-*' -o -name 'sax_*.deb' \) -exec cp {} release/ \;
+          # the Linux engine's assets, from release-assets.sh
+          for a in amd64 arm64; do
+            test -f "release/sax-engine-linux-$a.tar.gz" || { echo "::error::no sax-engine-linux-$a.tar.gz"; exit 1; }
+          done
           (cd release && sha256sum * > SHA256SUMS)
           chmod +x release/sax-linux-* release/sax-darwin-* release/ss-linux-* release/ss-darwin-* || true
           ls -la release/
