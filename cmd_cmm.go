@@ -36,8 +36,18 @@ commands:
   exec [-T] [-d] [-u USER] [-w DIR] [-e K=V] [--index N] SERVICE COMMAND [ARGS...]
   restart | stop | start | pull [SERVICE...]
   config [--services]
-  systemd [--user] [-o DIR]  a systemd unit that brings the project up at boot
-                     (--user: a user unit, on the rootless engine)
+  systemd [--user] [-o DIR] [--backup daily|hourly|weekly|ONCALENDAR [--backup-dir DIR] [--keep N]]
+                     a systemd unit that brings the project up at boot (--user: a user
+                     unit, on the rootless engine); --backup adds a .service and .timer
+                     that run backup on that schedule (Persistent=true)
+  backup [-o DIR] [--keep N] [--no-pause]
+                     every named volume to DIR/<project>/<volume>-<UTC time>.tar.gz
+                     (DIR: backups/ in the project directory), keeping the newest N
+                     of each (default 7, 0: all); running containers that mount a
+                     volume are paused while it is read
+  restore [--replace] VOLUME FILE
+                     fill a volume (compose name or full name) from a backup; refused
+                     while the project runs, and into a volume with data unless --replace
 
 Objects carry docker compose's labels, so docker compose (DOCKER_HOST set
 to the machine, or sax cm context) sees the same projects.`
@@ -111,6 +121,10 @@ func cmmCommand(ctx context.Context, g cmmGlobal, cmd string, args []string, out
 	switch cmd {
 	case "systemd":
 		return cmmSystemd(ctx, g, fs, args, out)
+	case "backup":
+		return cmmBackup(ctx, g, fs, args, out)
+	case "restore":
+		return cmmRestore(ctx, g, fs, args, out)
 	case "config":
 		services := fs.Bool("services", false, "")
 		if err := parseNoArgs(fs, args); err != nil {
@@ -216,25 +230,6 @@ func cmmCommand(ctx context.Context, g cmmGlobal, cmd string, args []string, out
 		return r.Ps(ctx, out, o)
 	}
 	return cmmOps(ctx, g, cmd, args, out)
-}
-
-// parseInterspersed parses flags anywhere among the positional args, as
-// docker compose (cobra) does: up web -d, up -d web --force-recreate.
-func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
-	var pos []string
-	for {
-		if err := fs.Parse(args); err != nil {
-			return nil, usageError{err}
-		}
-		args = fs.Args()
-		if len(args) == 0 {
-			return pos, nil
-		}
-		if args[0] == "--" {
-			return append(pos, args[1:]...), nil
-		}
-		pos, args = append(pos, args[0]), args[1:]
-	}
 }
 
 // parseNoArgs parses flags and refuses positional args (down web would
