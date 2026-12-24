@@ -156,6 +156,31 @@ test "$(docker volume ls -q | wc -l)" -eq 2
 docker volume rm ci-data ci-etc
 docker volume create ci-named && docker volume prune -f && docker volume inspect ci-named >/dev/null
 docker volume prune -af && test -z "$(docker volume ls -q)"
+# volume backup and restore (sax's /sax/volumes endpoints): a volume a
+# container wrote, exported while that container runs (paused meanwhile),
+# restored into a fresh volume with its owners, modes and links
+sock=${DOCKER_HOST#unix://}
+sax_api() { curl -sS --unix-socket "$sock" -o /tmp/ci-api.out -w '%{http_code}' "$@" "http://sax${path}"; }
+docker run --rm -v ci-bk:/d alpine:3.22 sh -c 'mkdir /d/sub && echo db-row > /d/sub/data && chown -R 999:998 /d/sub &&
+	chmod 0700 /d/sub && ln -s sub/data /d/link && ln /d/sub/data /d/hard && chmod 0751 /d'
+docker run -d --name ci-bk -v ci-bk:/d alpine:3.22 sh -c 'while true; do date > /d/clock; sleep 0.1; done'
+path='/sax/volumes/ci-bk/export?compress=gzip&pause=1' && test "$(sax_api)" = 200 && mv /tmp/ci-api.out /tmp/ci-bk.tar.gz
+test "$(docker inspect -f '{{.State.Status}}' ci-bk)" = running
+tar -tzf /tmp/ci-bk.tar.gz | grep -qx 'sub/data'
+path=/sax/volumes/ci-bk/import && test "$(sax_api -T /tmp/ci-bk.tar.gz)" = 409 # its container runs
+docker volume create ci-rs
+path=/sax/volumes/ci-rs/import && test "$(sax_api -T /tmp/ci-bk.tar.gz)" = 200 && grep -q '"Entries"' /tmp/ci-api.out
+test "$(sax_api -T /tmp/ci-bk.tar.gz)" = 409 # not empty
+path='/sax/volumes/ci-rs/import?replace=1' && test "$(sax_api -T /tmp/ci-bk.tar.gz)" = 200
+docker run --rm -v ci-rs:/d alpine:3.22 sh -c 'test "$(cat /d/sub/data)" = db-row && test "$(stat -c %u:%g:%a /d/sub)" = 999:998:700 &&
+	test "$(stat -c %a /d)" = 751 && test "$(readlink /d/link)" = sub/data && test "$(stat -c %i /d/hard)" = "$(stat -c %i /d/sub/data)"'
+# an archive that climbs out of the volume is refused, and nothing lands
+mkdir -p /tmp/ci-evil && echo pwned > /tmp/ci-evil/x
+tar -cPf /tmp/ci-evil.tar -C /tmp/ci-evil --transform 's,^,../../,' x
+docker volume create ci-evil
+path=/sax/volumes/ci-evil/import && test "$(sax_api -T /tmp/ci-evil.tar)" = 400
+test -z "$(docker run --rm -v ci-evil:/d alpine:3.22 ls -A /d)"
+docker rm -f ci-bk && docker volume rm ci-bk ci-rs ci-evil
 # events and restart policies
 docker run --name ci-ev alpine:3.22 sh -c 'exit 3' || true
 docker events --since 60s --until 0s --filter container=ci-ev --format '{{.Action}} {{.Actor.Attributes.exitCode}}' > /tmp/ev.log
