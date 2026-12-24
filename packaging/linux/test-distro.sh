@@ -232,8 +232,8 @@ mkdir -p /srv/roll && cd /srv/roll
 cat > compose.yaml <<'YAML'
 services:
   web:
-    image: alpine:3.22
-    command: ["sh", "-c", "mkdir -p /w && echo $$V > /w/index.html && exec httpd -f -p 80 -h /w"]
+    image: nginx:1.27-alpine
+    command: ["sh", "-c", "echo $$V > /usr/share/nginx/html/index.html && exec nginx -g 'daemon off;'"]
     environment: [V=one]
     ports: ["18081:80"]
     healthcheck: {test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"], interval: 1s, retries: 3}
