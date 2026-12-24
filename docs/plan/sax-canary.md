@@ -14,7 +14,7 @@
 |---|---|---|
 | Published ports survive engine restarts (systemd descriptor store) | this branch | done |
 | Port takeover API (`POST /sax/containers/{id}/ports/takeover`) | this branch | done |
-| `sax cmm up --rollout`: start-first rolling updates | next | |
+| `sax cmm up --rollout`: start-first rolling updates | stacked on #83 | done |
 | Volume backup and restore, `sax cmm backup`, systemd timer | separate | |
 | `sax cm monitor`: webhook alerts, `/health`, `/metrics` | separate | |
 | Release ships the Linux engine tarball, deb and rpm | #82 | |
@@ -32,3 +32,22 @@ Published ports are a userland proxy inside the engine (`engine/ports`). Contain
 ## Port takeover
 
 `POST /sax/containers/{id}/ports/takeover?from=OLD` (sax's own endpoint) moves OLD's published ports to `id`, both running: the listeners never close. New connections go to `id`'s address on the same container port; connections already open finish with OLD. `id` inherits OLD's port bindings, so it publishes them again on its next start; OLD loses them, so stopping it touches nothing. It refuses (409) when either container isn't running, OLD publishes nothing, `id` already publishes ports, or `id` has no network address.
+
+## `sax cmm up --rollout`
+
+`up --rollout [--rollout-timeout S] [--min-ready S]` updates the services whose configuration or image changed, one container at a time:
+
+1. A new container `<name>-rollout` starts beside the running one, with the same configuration but no host ports (the old one holds them). On the project network it answers to the service name too.
+2. It must become **healthy** (with a healthcheck) or keep **running for `--min-ready`** seconds (default 5, without one), within `--rollout-timeout` (default 120). If it exits, turns unhealthy or runs out of time, it is removed and the old container keeps serving; `up` fails.
+3. It **takes over** the old container's published ports (`POST /sax/containers/{id}/ports/takeover`): new connections go to it, open ones finish with the old container.
+4. The old container stops (its stop signal and grace period) and is removed; the new one is renamed to the old name.
+
+**Stop-first instead** (the old container stops, then the new one starts), with the reason printed, when the service:
+- sets `deploy.update_config.order: stop-first`;
+- writes to a named volume or a bind mount: two copies of a database on one data directory would corrupt it. `order: start-first` overrides this for apps that can share their data;
+- uses `network_mode` host, `service:` or `container:`, or another service joins its network;
+- changes its published ports (they can't be handed over as they are).
+
+A stopped container is recreated as without `--rollout`. A leftover `-rollout` container from an interrupted run is removed first.
+
+**Tests:** `internal/cmm/rollout_test.go` (order of operations, failures keep the old container, stop-first cases, leftovers); `test-distro.sh` updates a health-checked web service with `--rollout` while a client asks it every 50 ms, and fails on any refused or failed request.
