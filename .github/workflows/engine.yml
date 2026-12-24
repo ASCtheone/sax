@@ -303,7 +303,10 @@ jobs:
           sudo /usr/local/libexec/sax/cloud-hypervisor --version
           cat dist/saxvm-amd64/VERSIONS
       - name: saxvm unit tests as root
-        run: sudo env "PATH=$PATH" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" go test -race -cover ./saxvm/...
+        run: |
+          sudo env "PATH=$PATH" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" go test -race -cover ./saxvm/...
+          # root wrote into the caches: hand them back, or the next go build fails ("package bufio is not in std")
+          sudo chown -R "$(id -u):$(id -g)" "$(go env GOCACHE)" "$(go env GOMODCACHE)"
       - name: saxvm shim and agent
         run: |
           go build -o /tmp/containerd-shim-saxvm-v1 ./cmd/containerd-shim-saxvm-v1
