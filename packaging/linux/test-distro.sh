@@ -196,8 +196,9 @@ vm_check() {
 # runs right after the engine went away, so a closed port would refuse it.
 restart_check() {
 	if inside 'set -e; export DOCKER_HOST=unix:///run/sax/engine.sock
-		docker run -d --name keepport -p 18080:80 alpine:3.22 sh -c "mkdir -p /w && echo kept > /w/index.html && exec httpd -f -p 80 -h /w" >/dev/null
+		docker run -d --name keepport -p 18080:80 nginx:1.27-alpine sh -c "echo kept > /usr/share/nginx/html/index.html && exec nginx -g \"daemon off;\"" >/dev/null
 		i=0; until curl -fsS --max-time 2 http://127.0.0.1:18080/ >/dev/null 2>&1 || [ $i -ge 30 ]; do sleep 1; i=$((i+1)); done
+		test "$(curl -fsS --max-time 5 http://127.0.0.1:18080/)" = kept || { echo "the test container does not answer"; docker logs keepport; exit 1; }
 		journalctl -u sax-engine.service --no-pager | grep -q "kept in systemd" || { echo "the engine does not keep its ports"; exit 1; }
 		pid=$(docker inspect -f {{.State.Pid}} keepport)
 		for how in restart crash; do
