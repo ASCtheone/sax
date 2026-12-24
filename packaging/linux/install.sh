@@ -91,7 +91,8 @@ install_vm() {
 
 uninstall() {
 	systemctl disable --now sax-engine.service sax-buildkitd.service 2>/dev/null || true
-	rm -f "$units/sax-engine.service" "$units/sax-buildkitd.service" /etc/systemd/user/sax-rootless.service
+	systemctl disable --now sax-monitor.service 2>/dev/null || true
+	rm -f "$units/sax-engine.service" "$units/sax-buildkitd.service" "$units/sax-monitor.service" /etc/systemd/user/sax-rootless.service
 	systemctl daemon-reload
 	if [ -e /etc/apparmor.d/sax-rootlesskit ]; then
 		apparmor_parser -R /etc/apparmor.d/sax-rootlesskit 2>/dev/null || true
@@ -121,7 +122,7 @@ install_all() {
 		"$here/libexec/rootlesskit" "$here/libexec/sax-rootless.sh" "$libexec/"
 	install -m 0755 "$here"/libexec/cni/* "$libexec/cni/"
 	install_vm
-	for u in sax-engine.service sax-buildkitd.service; do
+	for u in sax-engine.service sax-buildkitd.service sax-monitor.service; do # sax-monitor: not enabled
 		sed "s#@LIBEXEC@#$libexec#g" "$here/$u" >"$units/$u"
 		chmod 0644 "$units/$u"
 	done

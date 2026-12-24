@@ -610,6 +610,9 @@ func (m *Manager) RemoveContainer(ctx context.Context, ref string, o api.RemoveO
 		if err := m.markManualStop(r.ID); err != nil { // its exit must not restart it
 			return err
 		}
+		// dockerd kills a running container on rm -f, publishing kill
+		// before die: watchers tell it from a crash by that
+		m.emit(r, events.ActionKill, map[string]string{"signal": strconv.Itoa(int(syscall.SIGKILL))})
 		if err := killTask(ctx, task, ev); err != nil {
 			return err
 		}

@@ -91,7 +91,7 @@ here=$root/packaging/linux
 cp "$here/sax-rootless.sh" "$stage/libexec/"
 chmod 0755 "$stage/libexec/sax-rootless.sh"
 cp "$here/install.sh" "$here/sax-engine.service" "$here/sax-buildkitd.service" "$here/sax-rootless.service" \
-	"$here/sax-rootlesskit.apparmor" "$here/README.md" "$stage/"
+	"$here/sax-monitor.service" "$here/sax-rootlesskit.apparmor" "$here/README.md" "$stage/"
 chmod 0755 "$stage/install.sh"
 tar -czf "$out/$name.tar.gz" -C "$work" "$name"
 echo "$out/$name.tar.gz"
@@ -112,7 +112,7 @@ pkg_version() {
 }
 pkgdir=$work/pkg
 mkdir -p "$pkgdir"
-for u in sax-engine.service sax-buildkitd.service sax-rootless.service sax-rootlesskit.apparmor; do
+for u in sax-engine.service sax-buildkitd.service sax-rootless.service sax-monitor.service sax-rootlesskit.apparmor; do
 	sed "s#@LIBEXEC@#/usr/libexec/sax#g" "$here/$u" >"$pkgdir/$u"
 done
 cp "$here/postinstall.sh" "$here/preremove.sh" "$here/postremove.sh" "$pkgdir/"

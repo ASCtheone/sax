@@ -313,6 +313,23 @@ UNIT
 		exit 1
 	fi
 	rm -f /tmp/unit-$$.log
+	# sax-monitor.service: as its dynamic user in the sax group, it reaches
+	# the engine and serves /health
+	if [ "${ROOTLESS:-}" != 1 ]; then
+		if inside 'install -d /etc/sax && printf "SAX_MONITOR_DISK_MIN_PERCENT=0\nSAX_MONITOR_DISK_MIN_FREE=0\n" > /etc/sax/monitor.env &&
+			systemctl start sax-monitor && i=0 && until curl -s http://127.0.0.1:9419/health | grep -q "\"engine\":\"up\"" || [ $i -ge 30 ]; do sleep 0.5; i=$((i+1)); done &&
+			curl -s http://127.0.0.1:9419/health | grep -q "\"engine\":\"up\"" && curl -fsS http://127.0.0.1:9419/metrics | grep -q "^sax_engine_up 1" &&
+			systemctl stop sax-monitor' >/tmp/mon-$$.log 2>&1; then
+			echo "== $distro: sax-monitor service works"
+		else
+			echo "== $distro: sax-monitor service FAILED"
+			cat /tmp/mon-$$.log
+			inside 'journalctl -u sax-monitor -n 30 --no-pager'
+			rm -f /tmp/mon-$$.log
+			exit 1
+		fi
+		rm -f /tmp/mon-$$.log
+	fi
 	[ "${ROOTLESS:-}" = 1 ] || restart_check
 	[ "${ROOTLESS:-}" = 1 ] || rollout_check
 	[ "${VM:-}" != 1 ] || vm_check
