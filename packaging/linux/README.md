@@ -105,7 +105,8 @@ bridge (`sax0`), networks that avoid the host's, and sockets under
 - `/usr/local/bin/sax`, `/usr/local/bin/sax-build`;
 - `/usr/local/libexec/sax/`: `sax-engine`, `buildkitd`, `cni/` plugins;
 - `/etc/systemd/system/sax-engine.service`, `sax-buildkitd.service`,
-  `sax-monitor.service` (not enabled, below);
+  `sax-monitor.service` (not enabled, below), `sax-alert@.service`
+  (started by a backup unit's `OnFailure=`: alerts the monitor's webhooks);
 - state in `/var/lib/sax`, sockets in `/run/sax`.
 
 **Uninstall:** `sudo ./install.sh --uninstall` (add `--purge` to delete

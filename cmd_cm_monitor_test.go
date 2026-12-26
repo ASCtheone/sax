@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -50,6 +51,42 @@ func TestCMMonitorTest(t *testing.T) {
 	errb.Reset()
 	if code := doCMMonitor([]string{"test"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "no webhook") {
 		t.Fatalf("no webhooks: %d %s", code, errb.String())
+	}
+}
+
+func TestCMMonitorUnitFailed(t *testing.T) {
+	t.Setenv("SAX_MONITOR_WEBHOOK", "")
+	var body atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body.Store(string(b))
+	}))
+	defer srv.Close()
+	var out, errb bytes.Buffer
+	code := doCMMonitor([]string{"unit-failed", "--webhook", srv.URL, "sax-cmm-shop-backup.service"}, &out, &errb)
+	if code != 0 {
+		t.Fatalf("unit-failed: %d %s %s", code, out.String(), errb.String())
+	}
+	if b, _ := body.Load().(string); !strings.Contains(b, "unit_failed") || !strings.Contains(b, "sax-cmm-shop-backup.service") {
+		t.Fatalf("posted %q", b)
+	}
+	// no webhook: logged, and success (OnFailure has nobody else to tell)
+	errb.Reset()
+	if code := doCMMonitor([]string{"unit-failed", "x.service"}, &out, &errb); code != 0 || !strings.Contains(errb.String(), "no webhook") {
+		t.Fatalf("no webhook: %d %s", code, errb.String())
+	}
+	// a failing webhook: exit 1, so systemd shows the alert unit failed
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusForbidden) }))
+	defer bad.Close()
+	errb.Reset()
+	if code := doCMMonitor([]string{"unit-failed", "--webhook=" + bad.URL, "x.service"}, &out, &errb); code != 1 {
+		t.Fatalf("bad webhook: %d %s", code, errb.String())
+	}
+	for _, args := range [][]string{{"unit-failed"}, {"unit-failed", "--webhook", srv.URL}, {"unit-failed", "a.service", "b.service"}} {
+		errb.Reset()
+		if code := doCMMonitor(args, &out, &errb); code != 2 || !strings.Contains(errb.String(), "one unit") {
+			t.Fatalf("%v: %d %s", args, code, errb.String())
+		}
 	}
 }
 

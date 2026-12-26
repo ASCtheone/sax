@@ -1,0 +1,19 @@
+[Unit]
+Description=sax alert: %i failed
+Documentation=https://github.com/ASCtheone/sax
+# Started by OnFailure=sax-alert@%n.service (sax cmm systemd --backup
+# writes it): posts to the webhooks in /etc/sax/monitor.env, as the
+# monitor does. Without a webhook it only logs.
+After=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/sax/monitor.env
+ExecStart=@LIBEXEC@/sax-cm cm monitor unit-failed %i
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
