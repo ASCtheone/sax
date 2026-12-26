@@ -146,11 +146,18 @@ func TestCMMSystemdBackup(t *testing.T) {
 		"# ==> sax-cmm-shop.service <==", "# ==> sax-cmm-shop-backup.service <==", "# ==> sax-cmm-shop-backup.timer <==",
 		"ExecStart=", " -p shop backup -o " + filepath.Join(proj, "backups") + " --keep 7\n",
 		"OnCalendar=daily\nPersistent=true\nUnit=sax-cmm-shop-backup.service\n", "WantedBy=timers.target",
-		"Requires=sax-engine.service\nAfter=sax-engine.service\n",
+		// Wants, not Requires: an engine restart must not stop a running
+		// backup. A failed run is retried, then alerts through sax-alert@.
+		"Wants=sax-engine.service\nAfter=sax-engine.service\n",
+		"StartLimitIntervalSec=1h\nStartLimitBurst=4\nOnFailure=sax-alert@%n.service\n",
+		"Restart=on-failure\nRestartSec=2min\n",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("units lack %q:\n%s", want, text)
 		}
+	}
+	if strings.Contains(text, "Requires=") {
+		t.Errorf("a unit Requires the engine:\n%s", text)
 	}
 
 	units := t.TempDir()
@@ -165,7 +172,8 @@ func TestCMMSystemdBackup(t *testing.T) {
 	}
 	svc, _ := os.ReadFile(filepath.Join(units, "sax-cmm-shop-backup.service"))
 	timer, _ := os.ReadFile(filepath.Join(units, "sax-cmm-shop-backup.timer"))
-	if !strings.Contains(string(svc), `backup -o "/srv/my backups" --keep 3`) || !strings.Contains(string(svc), "Requires=sax-rootless.service") ||
+	if !strings.Contains(string(svc), `backup -o "/srv/my backups" --keep 3`) || !strings.Contains(string(svc), "Wants=sax-rootless.service") ||
+		strings.Contains(string(svc), "Requires=") || strings.Contains(string(svc), "OnFailure=") || !strings.Contains(string(svc), "Restart=on-failure") ||
 		!strings.Contains(string(svc), "SAX_ENGINE_SOCK=%t/sax/engine.sock") {
 		t.Fatalf("service:\n%s", svc)
 	}
