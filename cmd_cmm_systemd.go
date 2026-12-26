@@ -206,7 +206,10 @@ func systemdUnit(s systemdSpec) string {
 	b.WriteString("RemainAfterExit=yes\n")
 	fmt.Fprintf(&b, "ExecStart=%s\n", s.command("up", "-d", "--remove-orphans"))
 	fmt.Fprintf(&b, "ExecStop=%s\n", s.command("stop"))
-	b.WriteString("# pulling and building can take a while\nTimeoutStartSec=0\n\n")
+	b.WriteString("# pulling and building can take a while\nTimeoutStartSec=0\n")
+	// an up that finds the engine not serving yet (a boot race, or the
+	// rootless engine, which can't tell systemd when it's ready) is retried
+	b.WriteString("Restart=on-failure\nRestartSec=10s\n\n")
 	fmt.Fprintf(&b, "[Install]\nWantedBy=%s\n", target)
 	return b.String()
 }

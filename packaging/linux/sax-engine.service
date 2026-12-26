@@ -5,7 +5,11 @@ After=network-online.target containerd.service sax-buildkitd.service
 Wants=network-online.target sax-buildkitd.service containerd.service
 
 [Service]
-Type=simple
+# notify: the engine says READY=1 once its socket serves, so units ordered
+# After= it (compose projects at boot, backups) don't start too early.
+# Re-adopting many containers first can take a while.
+Type=notify
+TimeoutStartSec=5min
 ExecStart=@LIBEXEC@/sax-engine \
   --listen /run/sax/engine.sock --group sax \
   --containerd /run/containerd/containerd.sock --namespace sax \
