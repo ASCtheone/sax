@@ -234,3 +234,30 @@ func TestOpenClearsTheEnvironment(t *testing.T) {
 		}
 	}
 }
+
+func TestReadyNotifiesSystemd(t *testing.T) {
+	n := newNotifySock(t)
+	s := open(env(map[string]string{"NOTIFY_SOCKET": n.path}), 42, nil)
+	if err := s.Ready(); err != nil {
+		t.Fatal(err)
+	}
+	if msg, files := n.recv(); msg != "READY=1" || len(files) != 0 {
+		t.Fatalf("message %q with %d files", msg, len(files))
+	}
+	if err := s.Stopping(); err != nil {
+		t.Fatal(err)
+	}
+	if msg, _ := n.recv(); msg != "STOPPING=1" {
+		t.Fatalf("message %q", msg)
+	}
+}
+
+func TestReadyOutsideSystemd(t *testing.T) {
+	s := open(env(nil), 42, nil)
+	if err := s.Ready(); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Stopping(); err != nil {
+		t.Fatal(err)
+	}
+}

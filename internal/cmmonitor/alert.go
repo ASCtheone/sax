@@ -24,6 +24,7 @@ const (
 	KindEngineUp    Kind = "engine_up"    // the engine answers again
 	KindDiskLow     Kind = "disk_low"     // little free space under the engine root
 	KindDiskOK      Kind = "disk_ok"      // free space is back
+	KindUnitFailed  Kind = "unit_failed"  // a systemd unit failed (sax-alert@)
 	KindTest        Kind = "test"         // sax cm monitor test
 )
 
@@ -56,7 +57,7 @@ type Alert struct {
 // severityOf is kind's severity.
 func severityOf(k Kind) Severity {
 	switch k {
-	case KindDie, KindOOM, KindRestartLoop, KindEngineDown:
+	case KindDie, KindOOM, KindRestartLoop, KindEngineDown, KindUnitFailed:
 		return SevCritical
 	case KindUnhealthy, KindDiskLow:
 		return SevWarning

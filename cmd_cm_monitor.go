@@ -4,11 +4,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -17,6 +19,8 @@ import (
 
 const cmMonitorUsage = `usage: sax cm monitor [flags]        watch the engine: alert webhooks, serve /health and /metrics
        sax cm monitor test [flags]   send a test alert to the webhooks (exit 1 if one fails)
+       sax cm monitor unit-failed [flags] UNIT
+                                     alert that a systemd unit failed (what sax-alert@.service runs)
 
 Alerts: a container that exits non-zero (not after docker stop/kill/rm -f),
 runs out of memory, turns unhealthy (and healthy again) or restarts in a
@@ -31,26 +35,82 @@ flags (each also from the environment variable in brackets, e.g. in
 
 // doCMMonitor runs sax cm monitor with args (after "monitor").
 func doCMMonitor(args []string, stdout, stderr io.Writer) int {
-	test := len(args) > 0 && args[0] == "test"
-	if test {
-		args = args[1:]
+	sub := ""
+	if len(args) > 0 && (args[0] == "test" || args[0] == "unit-failed") {
+		sub, args = args[0], args[1:]
 	}
 	if len(args) > 0 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help") {
 		fmt.Fprintln(stdout, helpText("cm", cmMonitorUsage+cmmonitor.FlagHelp()))
 		return 0
 	}
+	var unit string
+	if sub == "unit-failed" {
+		var ok bool
+		if args, unit, ok = splitUnitArg(args); !ok {
+			return cmMonitorUsageError(stderr, "unit-failed takes one unit name")
+		}
+	}
 	cfg, err := cmmonitor.ParseConfig(args, os.LookupEnv)
 	if err != nil {
-		fmt.Fprintf(stderr, "%s\n%s\n", says("cm", "sax cm monitor: "+err.Error()), helpText("cm", cmMonitorUsage+cmmonitor.FlagHelp()))
-		return 2
+		return cmMonitorUsageError(stderr, err.Error())
 	}
 	host, _ := os.Hostname()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if test {
+	switch sub {
+	case "test":
 		return cmMonitorTest(ctx, cfg, host, stdout, stderr)
+	case "unit-failed":
+		return cmMonitorUnitFailed(ctx, cfg, host, unit, stderr)
 	}
 	return cmMonitorRun(ctx, cfg, host, stderr)
+}
+
+// cmMonitorUsageError reports a usage error; the exit code is 2.
+func cmMonitorUsageError(stderr io.Writer, msg string) int {
+	fmt.Fprintf(stderr, "%s\n%s\n", says("cm", "sax cm monitor: "+msg), helpText("cm", cmMonitorUsage+cmmonitor.FlagHelp()))
+	return 2
+}
+
+// splitUnitArg takes the one argument that is not a flag (the unit) out
+// of args; ok is false unless there is exactly one. Every monitor flag
+// takes a value, given as --flag value or --flag=value.
+func splitUnitArg(args []string) (flags []string, unit string, ok bool) {
+	var units []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case !strings.HasPrefix(a, "-"):
+			units = append(units, a)
+		case strings.Contains(a, "="):
+			flags = append(flags, a)
+		default:
+			flags = append(flags, a)
+			if i+1 < len(args) {
+				i++
+				flags = append(flags, args[i])
+			}
+		}
+	}
+	if len(units) != 1 {
+		return nil, "", false
+	}
+	return flags, units[0], true
+}
+
+// cmMonitorUnitFailed alerts the webhooks that unit failed. With no
+// webhook it says so and succeeds: OnFailure has nobody else to tell.
+func cmMonitorUnitFailed(ctx context.Context, cfg cmmonitor.Config, host, unit string, stderr io.Writer) int {
+	_, err := cmmonitor.SendUnitFailed(ctx, cfg.Webhooks, cmmonitor.DefaultDelivery, host, unit, time.Now())
+	if errors.Is(err, cmmonitor.ErrNoWebhooks) {
+		fmt.Fprintln(stderr, says("cm", "sax cm monitor: "+unit+" failed; no webhook configured to alert"))
+		return 0
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, says("cm", "sax cm monitor unit-failed: "+err.Error()))
+		return 1
+	}
+	return 0
 }
 
 // cmMonitorTest sends a test alert to every webhook and reports each.

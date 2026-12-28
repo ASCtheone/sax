@@ -21,12 +21,37 @@ func SendTest(ctx context.Context, hooks []Webhook, d Delivery, host string, now
 		return nil, ErrNoWebhooks
 	}
 	a := newAlert(KindTest, now, "test: sax cm monitor", "This is a test alert from sax cm monitor; alerts will arrive here.").withHost(host)
-	out := make([]TestResult, 0, len(hooks))
-	var errs []error
-	for _, w := range hooks {
-		err := d.Send(ctx, w, a)
-		out = append(out, TestResult{Webhook: w, Err: err})
-		errs = append(errs, err)
+	res := sendAll(ctx, hooks, d, a)
+	return res, joinErrs(res)
+}
+
+// SendUnitFailed posts to each webhook that the systemd unit failed: a
+// unit's OnFailure=sax-alert@%n.service runs it, e.g. for a backup that
+// failed after its retries.
+func SendUnitFailed(ctx context.Context, hooks []Webhook, d Delivery, host, unit string, now time.Time) ([]TestResult, error) {
+	if len(hooks) == 0 {
+		return nil, ErrNoWebhooks
 	}
-	return out, errors.Join(errs...)
+	a := newAlert(KindUnitFailed, now, "failed: "+unit,
+		unit+" failed. See journalctl -u "+unit+" for why.").withHost(host)
+	res := sendAll(ctx, hooks, d, a)
+	return res, joinErrs(res)
+}
+
+// sendAll posts a to each webhook, one after the other.
+func sendAll(ctx context.Context, hooks []Webhook, d Delivery, a Alert) []TestResult {
+	out := make([]TestResult, 0, len(hooks))
+	for _, w := range hooks {
+		out = append(out, TestResult{Webhook: w, Err: d.Send(ctx, w, a)})
+	}
+	return out
+}
+
+// joinErrs is the webhooks' errors joined (nil if all succeeded).
+func joinErrs(res []TestResult) error {
+	errs := make([]error, 0, len(res))
+	for _, r := range res {
+		errs = append(errs, r.Err)
+	}
+	return errors.Join(errs...)
 }

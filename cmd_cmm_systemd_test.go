@@ -44,6 +44,8 @@ func TestCMMSystemd(t *testing.T) {
 		"Wants=sax-engine.service network-online.target",
 		"After=sax-engine.service network-online.target",
 		"Type=oneshot", "RemainAfterExit=yes",
+		// an up that finds the engine not yet serving (a boot race) is retried
+		"Restart=on-failure\nRestartSec=10s\n",
 		"WorkingDirectory=" + dir + "\n", // a path setting: never quoted
 		` cmm -f "` + filepath.Join(dir, "compose.yaml") + `" --project-directory "` + dir + `" -p shop up -d --remove-orphans`,
 		` cmm -f "` + filepath.Join(dir, "compose.yaml") + `" --project-directory "` + dir + `" -p shop stop`,

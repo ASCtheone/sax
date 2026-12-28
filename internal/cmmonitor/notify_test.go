@@ -178,3 +178,22 @@ func TestSendTest(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSendUnitFailed(t *testing.T) {
+	ok := newReceiver(t)
+	res, err := SendUnitFailed(context.Background(), []Webhook{{URL: ok.url(), Format: FormatJSON}}, fastDelivery, "srv1", "sax-cmm-shop-backup.service", t0)
+	if err != nil || len(res) != 1 || res[0].Err != nil {
+		t.Fatalf("%+v %v", res, err)
+	}
+	var a Alert
+	if err := json.Unmarshal([]byte(ok.got()[0]), &a); err != nil {
+		t.Fatal(err)
+	}
+	if a.Kind != KindUnitFailed || a.Severity != SevCritical || a.Host != "srv1" ||
+		!strings.Contains(a.Title, "sax-cmm-shop-backup.service") || !strings.Contains(a.Text, "journalctl -u sax-cmm-shop-backup.service") {
+		t.Fatalf("%+v", a)
+	}
+	if _, err := SendUnitFailed(context.Background(), nil, fastDelivery, "", "x.service", t0); err != ErrNoWebhooks {
+		t.Fatal(err)
+	}
+}

@@ -106,7 +106,7 @@ sudo sax cmm systemd -o /etc/systemd/system --backup daily --backup-dir /var/bac
 sudo systemctl daemon-reload && sudo systemctl enable --now sax-cmm-shop sax-cmm-shop-backup.timer
 ```
 
-Check that the unit has `Wants=sax-engine.service`, not `Requires=`: units written by sax before v1.19.0 required the engine, and systemd then stopped and restarted the whole stack with every engine restart. Regenerate such a unit with the command above.
+Check that neither unit has `Requires=sax-engine.service`; both should have `Wants=`. Units written before v1.19.0 required the engine, so every engine restart stopped and restarted the whole stack. Backup units written before v1.19.1 required it too, so an engine restart killed a running backup. Regenerate old units with the command above.
 
 ## 4. Update the app without downtime
 
@@ -148,6 +148,8 @@ Roll back the same way with the previous release's tarball.
 
 The timer writes `/var/backups/sax/shop/<volume>-<UTC>.tar.gz` daily and keeps 14. A backup pauses the containers using the volume while it is read (about half a second for a small database), so the copy is consistent: Postgres recovers from it as after a power cut.
 
+- **A failed backup is retried** every 2 minutes, at most 4 starts an hour. If the last try fails too, `sax-alert@` posts a critical `unit_failed` alert to the webhooks in `/etc/sax/monitor.env`, the same ones the monitor uses. To test that path: `sudo systemctl start sax-alert@test.service`.
+- **Check the backups exist:** `ls -lt /var/backups/sax/shop | head` and `systemctl list-timers 'sax-cmm-*'`.
 - **Copy them off the server** (`rclone`, `restic`, `rsync`). A backup on the same disk is not a backup.
 - Also keep a logical dump for portability: `sax cmm exec -T db pg_dumpall -U postgres | gzip > /var/backups/sax/shop/dump-$(date -u +%F).sql.gz`.
 

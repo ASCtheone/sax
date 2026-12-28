@@ -207,6 +207,10 @@ func run(o options) error {
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	log.Printf("sax-engine %s: Docker API on unix://%s (containerd %s, namespace %s, buildkit %q)", version, o.listen, o.containerd, o.namespace, o.buildkit)
+	// the socket accepts now: units ordered after the engine may start
+	if err := fds.Ready(); err != nil {
+		log.Printf("sax-engine: %v", err)
+	}
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
@@ -215,6 +219,9 @@ func run(o options) error {
 		return fmt.Errorf("serve: %w", err)
 	case s := <-sig:
 		log.Printf("sax-engine: %s, shutting down", s)
+	}
+	if err := fds.Stopping(); err != nil {
+		log.Printf("sax-engine: %v", err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

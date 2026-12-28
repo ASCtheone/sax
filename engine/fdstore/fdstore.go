@@ -133,6 +133,22 @@ func withFD(f *os.File, fn func(fd int) error) error {
 	return ferr
 }
 
+// Ready tells systemd the service is up (READY=1), for a Type=notify
+// unit: units ordered after it start only once it serves. Outside
+// systemd it does nothing.
+func (s *Store) Ready() error { return s.state("READY=1") }
+
+// Stopping tells systemd the service is shutting down (STOPPING=1).
+func (s *Store) Stopping() error { return s.state("STOPPING=1") }
+
+// state sends a state change, when running under systemd.
+func (s *Store) state(msg string) error {
+	if !s.Enabled() {
+		return nil
+	}
+	return s.notify(msg, -1)
+}
+
 // Remove drops every descriptor stored under name.
 func (s *Store) Remove(name string) error {
 	if err := validName(name); err != nil {
