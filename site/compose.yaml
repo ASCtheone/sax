@@ -1,0 +1,45 @@
+# The sax website behind a Cloudflare Tunnel. Nothing is published on the
+# host: cloudflared dials out to Cloudflare and forwards requests to the
+# site over the project's internal network.
+#
+#   cp .env.example .env              # then paste your tunnel token into it
+#   docker compose up -d --build      # or: sax cmm up -d --build
+#
+# In the Cloudflare dashboard, give the tunnel a public hostname whose
+# service is http://site:8080.
+
+name: sax-site
+
+services:
+  site:
+    build: .
+    image: sax-site:latest
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
+    # To look at the site on this host without the tunnel, uncomment:
+    # ports:
+    #   - "127.0.0.1:8080:8080"
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      # the token from Zero Trust > Networks > Tunnels > your tunnel; never commit it
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?set CLOUDFLARE_TUNNEL_TOKEN in .env}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    depends_on:
+      site:
+        condition: service_healthy

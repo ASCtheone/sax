@@ -28,3 +28,27 @@ npm run build         # static site in dist/site/browser
 3. `npm test`: the tests render every page and fail on links to pages that don't exist.
 
 Keep the guide true to the code: CLI details come from the `...Usage` strings in the Go sources, packaging from `packaging/*/README.md`.
+
+## Deploy with Docker Compose and a Cloudflare Tunnel
+
+`compose.yaml` runs two containers: `site` (the static build, served by
+unprivileged nginx on port 8080, read-only filesystem, no capabilities) and
+`cloudflared`, which connects out to Cloudflare. Nothing listens on the
+host, so the server needs no open inbound port.
+
+1. In Cloudflare Zero Trust, go to **Networks > Tunnels** and create a tunnel (type *cloudflared*). Copy the token from the install command.
+2. Under the tunnel's **Public Hostname**, add your hostname (for example `sax.example.com`) with the service `http://site:8080`.
+3. On the server:
+
+   ```sh
+   cd site
+   cp .env.example .env && chmod 600 .env   # paste the token into .env
+   docker compose up -d --build            # or, on the sax engine: sax cmm up -d --build
+   docker compose logs -f cloudflared       # "Registered tunnel connection" means it is live
+   ```
+
+To update: `git pull && docker compose up -d --build`. On the sax engine,
+`sax cmm up -d --build --rollout` swaps the site with no downtime.
+
+To check the site on the server without the tunnel, uncomment the `ports`
+lines of `site` (they bind to `127.0.0.1` only).
