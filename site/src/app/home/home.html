@@ -1,0 +1,102 @@
+<section class="hero">
+  <div class="hero-text">
+    <p class="eyebrow">Open source · Linux · macOS · Windows</p>
+    <h1>Your sessions, networks and containers. <span class="accent">One tool.</span></h1>
+    <p class="lede">
+      sax keeps your terminals alive, runs your dev servers side by side, and brings its own container engine,
+      from your laptop to a production server. AI agents drive all of it through MCP.
+    </p>
+    <div class="cta">
+      <a class="btn primary" href="#install">Install sax</a>
+      <a class="btn" routerLink="/guide/quick-start">Quick start</a>
+      <a class="btn ghost" routerLink="/guide/introduction">Read the guide</a>
+    </div>
+  </div>
+
+  <div class="terminal" role="img" aria-label="A terminal running sax commands">
+    <div class="term-bar" aria-hidden="true"><span></span><span></span><span></span><em>~/code/shop</em></div>
+    <pre aria-hidden="true"><span class="p">$</span> sax -x api npm run start:dev     <span class="o"># dev server, detached</span>
+<span class="p">$</span> sax --tail api 20                <span class="o"># its last lines</span>
+<span class="p">$</span> sax net up -d                    <span class="o"># versions side by side</span>
+<span class="p">$</span> sax cm machine start             <span class="o"># containers on a Mac</span>
+<span class="p">$</span> sax cmm up -d --rollout          <span class="o"># zero-downtime update</span>
+<span class="p">$</span> sax cmm systemd --backup daily   <span class="o"># boot + nightly backups</span>
+<span class="p">$</span> sax mcp                          <span class="o"># all of it, for agents</span><span class="cursor"></span></pre>
+  </div>
+</section>
+
+<section class="features" aria-labelledby="features-title">
+  <div class="section-head">
+    <p class="eyebrow">What it does</p>
+    <h2 id="features-title">Everything around your code</h2>
+    <p>Install the core, add the modules you need. Each one links to its full guide.</p>
+  </div>
+  <ul class="grid">
+    @for (f of features; track f.title) {
+      <li>
+        <a class="card" [routerLink]="f.link">
+          <h3>{{ f.title }}</h3>
+          <p>{{ f.text }}</p>
+          <code>{{ f.command }}</code>
+        </a>
+      </li>
+    }
+  </ul>
+</section>
+
+<section class="stages" aria-labelledby="stages-title">
+  <div class="section-head">
+    <p class="eyebrow">From laptop to server</p>
+    <h2 id="stages-title">One tool for every stage</h2>
+  </div>
+  <ol class="stage-list">
+    @for (s of stages; track s.name; let i = $index) {
+      <li>
+        <span class="stage-n">0{{ i + 1 }}</span>
+        <h3>{{ s.name }}</h3>
+        <p>{{ s.text }}</p>
+        <ul>
+          @for (pt of s.points; track pt) {
+            <li>{{ pt }}</li>
+          }
+        </ul>
+      </li>
+    }
+  </ol>
+</section>
+
+<section id="install" class="install" aria-labelledby="install-title">
+  <div class="section-head">
+    <p class="eyebrow">Install</p>
+    <h2 id="install-title">Get sax running in a minute</h2>
+    <p>
+      Pick your platform. Every download is checked: modules against the release's signed
+      <code>modules.json</code>, the Mac pkg against its Developer ID signature and notarization.
+    </p>
+  </div>
+  <sax-install-tabs />
+
+  <div class="after">
+    <h3>Then</h3>
+    <ol>
+      <li><code>sax --version</code> shows what you installed; <code>sxp</code> lists the modules.</li>
+      <li><code>sax -ca work</code> opens your first session. <kbd>Ctrl+S</kbd> <kbd>d</kbd> detaches it.</li>
+      <li>
+        Containers: <code>sax cm machine start</code> on a Mac, <code>sax cm machine status</code> on a Linux server.
+      </li>
+    </ol>
+    <p>
+      The <a routerLink="/guide/installation">installation guide</a> covers every method in detail, including
+      upgrades, uninstalling and rootless mode.
+    </p>
+  </div>
+</section>
+
+<section class="closing">
+  <h2>Ready for the deep end?</h2>
+  <p>Twenty-eight guide pages, from your first session to a stack in production.</p>
+  <div class="cta">
+    <a class="btn primary" routerLink="/guide/quick-start">Start the quick start</a>
+    <a class="btn" routerLink="/guide/run-in-production">Run in production</a>
+  </div>
+</section>

@@ -1,0 +1,85 @@
+@for (b of page().blocks; track $index; let i = $index) {
+  @switch (b.kind) {
+    @case ('h2') {
+      <h2 [id]="ids().get(i)" class="anchor">
+        <sax-inline [text]="b.text" />
+        <a class="hash" [href]="'#' + ids().get(i)" aria-hidden="true" tabindex="-1">#</a>
+      </h2>
+    }
+    @case ('h3') {
+      <h3 [id]="ids().get(i)" class="anchor">
+        <sax-inline [text]="b.text" />
+        <a class="hash" [href]="'#' + ids().get(i)" aria-hidden="true" tabindex="-1">#</a>
+      </h3>
+    }
+    @case ('p') {
+      <p><sax-inline [text]="b.text" /></p>
+    }
+    @case ('code') {
+      <sax-code [code]="b.code" [lang]="b.lang" [title]="b.title" />
+    }
+    @case ('list') {
+      @if (b.ordered) {
+        <ol>
+          @for (item of b.items; track $index) {
+            <li><sax-inline [text]="item" /></li>
+          }
+        </ol>
+      } @else {
+        <ul>
+          @for (item of b.items; track $index) {
+            <li><sax-inline [text]="item" /></li>
+          }
+        </ul>
+      }
+    }
+    @case ('table') {
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Table">
+        <table>
+          <thead>
+            <tr>
+              @for (h of b.head; track $index) {
+                <th scope="col"><sax-inline [text]="h" /></th>
+              }
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of b.rows; track $index) {
+              <tr>
+                @for (cell of row; track $index) {
+                  <td><sax-inline [text]="cell" /></td>
+                }
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    }
+    @case ('callout') {
+      <aside class="callout" [class]="'callout callout-' + b.tone" [attr.aria-label]="b.title || b.tone">
+        @if (b.title) {
+          <p class="callout-title">{{ b.title }}</p>
+        }
+        <p><sax-inline [text]="b.text" /></p>
+      </aside>
+    }
+    @case ('steps') {
+      <ol class="steps">
+        @for (s of b.items; track $index; let n = $index) {
+          <li>
+            <span class="step-n" aria-hidden="true">{{ n + 1 }}</span>
+            <div class="step-body">
+              <p class="step-title"><sax-inline [text]="s.title" /></p>
+              @if (s.text) {
+                <p><sax-inline [text]="s.text" /></p>
+              }
+              @if (s.code) {
+                <sax-code [code]="s.code" [lang]="s.lang" />
+              }
+            </div>
+          </li>
+        }
+      </ol>
+    }
+  }
+}

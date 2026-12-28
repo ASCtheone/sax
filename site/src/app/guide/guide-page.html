@@ -1,0 +1,51 @@
+@if (page(); as p) {
+  <div class="page">
+    <article>
+      <header class="page-head">
+        @if (group()) {
+          <p class="eyebrow">{{ group() }}</p>
+        }
+        <h1>{{ p.title }}</h1>
+        <p class="summary"><sax-inline [text]="p.summary" /></p>
+      </header>
+
+      <sax-blocks [page]="p" />
+
+      <nav class="pager" aria-label="Previous and next pages">
+        @if (around().prev; as prev) {
+          <a class="prev" [routerLink]="['/guide', prev.slug]">
+            <span class="dir">Previous</span>
+            <span class="name">{{ prev.title }}</span>
+          </a>
+        } @else {
+          <span></span>
+        }
+        @if (around().next; as next) {
+          <a class="next" [routerLink]="['/guide', next.slug]">
+            <span class="dir">Next</span>
+            <span class="name">{{ next.title }}</span>
+          </a>
+        }
+      </nav>
+    </article>
+
+    @if (toc().length > 1) {
+      <aside class="toc" aria-label="On this page">
+        <p class="toc-title">On this page</p>
+        <ul>
+          @for (e of toc(); track e.id) {
+            <li>
+              <a [routerLink]="[]" [fragment]="e.id"><sax-inline [text]="e.text" /></a>
+            </li>
+          }
+        </ul>
+      </aside>
+    }
+  </div>
+} @else {
+  <div class="missing">
+    <h1>Page not found</h1>
+    <p>There is no guide page called "{{ slug() }}".</p>
+    <p><a routerLink="/guide/introduction">Start at the introduction</a></p>
+  </div>
+}

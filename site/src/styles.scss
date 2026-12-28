@@ -1,0 +1,137 @@
+/* Design tokens and base styles for the sax site. */
+:root {
+  --bg: #0b0d10;
+  --surface: #12161b;
+  --code-bg: #0e1115;
+  --border: #1f262e;
+  --border-strong: #2c3540;
+  --heading: #f2f5f8;
+  --text: #d3dae2;
+  --text-soft: #a9b4c0;
+  --muted: #7d8a98;
+  --code-text: #e4e9ee;
+  --accent: #f5a524;
+  --accent-strong: #ffb847;
+  --accent-soft: rgba(245, 165, 36, 0.1);
+  --info: #6cb6ff;
+  --ok: #3fd0a4;
+  --warn: #ff8f6b;
+  --radius: 8px;
+  --header-h: 3.75rem;
+  --wide: 84rem;
+  --sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  -webkit-text-size-adjust: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  font: 16px/1.6 var(--sans);
+  color: var(--text);
+  background:
+    radial-gradient(60rem 30rem at 85% -10%, rgba(245, 165, 36, 0.07), transparent 60%),
+    var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+main {
+  min-height: calc(100vh - var(--header-h) - 8rem);
+}
+
+a {
+  color: var(--accent);
+  text-underline-offset: 3px;
+}
+
+a:hover {
+  color: var(--accent-strong);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* inline code from sax-inline, wherever it renders */
+:not(pre) > code {
+  padding: 0.12em 0.4em;
+  font-family: var(--mono);
+  font-size: 0.86em;
+  color: var(--code-text);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow-wrap: anywhere;
+}
+
+kbd {
+  padding: 0.1em 0.45em;
+  font: 0.82em/1.4 var(--mono);
+  color: var(--heading);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+}
+
+strong {
+  color: var(--heading);
+}
+
+::selection {
+  background: rgba(245, 165, 36, 0.3);
+}
+
+.skip {
+  position: absolute;
+  left: 1rem;
+  top: -3rem;
+  z-index: 100;
+  padding: 0.6rem 1rem;
+  color: var(--bg);
+  background: var(--accent);
+  border-radius: var(--radius);
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.skip:focus {
+  top: 0.75rem;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* flags and commands in table cells stay on one line; the table scrolls */
+.table-wrap td code,
+.table-wrap th code {
+  white-space: nowrap;
+  overflow-wrap: normal;
+}

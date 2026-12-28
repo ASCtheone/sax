@@ -1,0 +1,27 @@
+<div class="tabs" role="tablist" aria-label="Install methods">
+  @for (m of methods; track m.id; let i = $index) {
+    <button
+      type="button"
+      role="tab"
+      [id]="'tab-' + m.id"
+      [attr.aria-selected]="m.id === selected()"
+      [attr.aria-controls]="'panel-' + m.id"
+      [attr.tabindex]="m.id === selected() ? 0 : -1"
+      [class.active]="m.id === selected()"
+      (click)="select(m.id)"
+      (keydown)="onKey($event, i)"
+    >
+      {{ m.label }}
+    </button>
+  }
+</div>
+
+@if (current(); as m) {
+  <div class="panel" role="tabpanel" [id]="'panel-' + m.id" [attr.aria-labelledby]="'tab-' + m.id">
+    <p class="intro"><sax-inline [text]="m.intro" /></p>
+    <sax-code [code]="m.code" [lang]="m.lang" />
+    @if (m.note) {
+      <p class="note">{{ m.note }}</p>
+    }
+  </div>
+}
