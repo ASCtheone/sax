@@ -1,0 +1,58 @@
+<div class="guide">
+  <button
+    type="button"
+    class="menu-toggle"
+    (click)="toggleMenu()"
+    [attr.aria-expanded]="menuOpen()"
+    aria-controls="guide-nav"
+  >
+    {{ menuOpen() ? 'Close menu' : 'Guide menu' }}
+  </button>
+
+  <nav id="guide-nav" class="sidebar" [class.open]="menuOpen()" aria-label="Guide">
+    <label class="search">
+      <span class="visually-hidden">Search the guide</span>
+      <input type="search" placeholder="Search the guide" [value]="query()" (input)="onQuery($event)" />
+    </label>
+
+    @if (query().trim()) {
+      <div class="results" role="status">
+        @if (hits().length === 0) {
+          <p class="empty">No page matches "{{ query() }}".</p>
+        }
+        <ul>
+          @for (h of hits(); track h.page.slug) {
+            <li>
+              <a [routerLink]="['/guide', h.page.slug]">
+                <span class="hit-title">{{ h.page.title }}</span>
+                <span class="hit-group">{{ h.group }}</span>
+              </a>
+            </li>
+          }
+        </ul>
+      </div>
+    } @else {
+      @for (g of groups; track g.title) {
+        <div class="group">
+          <p class="group-title">{{ g.title }}</p>
+          <ul>
+            @for (p of g.pages; track p.slug) {
+              <li>
+                <a
+                  [routerLink]="['/guide', p.slug]"
+                  routerLinkActive="active"
+                  ariaCurrentWhenActive="page"
+                  >{{ p.title }}</a
+                >
+              </li>
+            }
+          </ul>
+        </div>
+      }
+    }
+  </nav>
+
+  <div class="content">
+    <router-outlet />
+  </div>
+</div>
