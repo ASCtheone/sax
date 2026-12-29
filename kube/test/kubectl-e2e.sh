@@ -1,6 +1,7 @@
 #!/bin/sh
-# Runs sax k server and drives it with a real kubectl: what k0.2 supports
-# (Namespaces and ConfigMaps: create, apply, patch, get, watch, delete).
+# Runs sax k server and drives it with a real kubectl: what it supports so
+# far (Namespaces, ConfigMaps, Pods, Deployments and ReplicaSets: create,
+# apply, patch, scale, get, watch, delete).
 #   kube/test/kubectl-e2e.sh SAX_K_BINARY [WORKDIR]
 set -eu
 bin=${1:?usage: kubectl-e2e.sh SAX_K_BINARY [WORKDIR]}
@@ -60,6 +61,15 @@ kubectl -n demo delete cm w >/dev/null
 sleep 1
 kill $wpid 2>/dev/null || true
 check 'DELETED' cat "$work/watch.txt"
+# workloads (no controllers or nodes yet: nothing runs)
+check 'deployment.apps/web created' kubectl -n demo create deployment web --image=nginx:1.27 --replicas=2
+check 'deployment.apps/web scaled' kubectl -n demo scale deploy web --replicas=3
+check 'deployment.apps/web image updated' kubectl -n demo set image deploy/web nginx=nginx:1.28
+check '3 3 nginx:1.28' kubectl -n demo get deploy web -o 'jsonpath={.spec.replicas} {.metadata.generation} {.spec.template.spec.containers[0].image}'
+check 'pod/box created' kubectl -n demo run box --image=busybox -- sleep 3600
+check 'Pending' kubectl -n demo get pod box
+check 'deployment.apps/web' kubectl -n demo get all
+check 'pod "box" deleted' kubectl -n demo delete pod box
 check 'namespace "demo" deleted' kubectl delete ns demo
 check 'No resources found' kubectl get cm -A
 check 'forbidden' sh -c 'kubectl delete ns default 2>&1 || true'

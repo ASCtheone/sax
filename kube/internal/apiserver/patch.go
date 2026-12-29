@@ -50,7 +50,11 @@ func (s *Server) doPatch(r *http.Request, t target) (runtime.Object, []string, e
 	}
 	var warns []string
 	obj, err := s.update(t, o, func(cur runtime.Object) (runtime.Object, error) {
-		patched, err := applyPatch(t.res, cur, pt, body)
+		doc, err := json.Marshal(cur)
+		if err != nil {
+			return nil, apierrors.NewInternalError(err)
+		}
+		patched, err := patchDoc(doc, pt, body, t.res.newObj())
 		if err != nil {
 			return nil, err
 		}
@@ -66,13 +70,11 @@ func unsupportedPatch(ct string) error {
 		fmt.Sprintf("the patch content type %q is not supported: use application/json-patch+json, application/merge-patch+json or application/strategic-merge-patch+json", ct), 0, false)
 }
 
-// applyPatch is cur with patch applied.
-func applyPatch(res *resource, cur runtime.Object, pt types.PatchType, patch []byte) ([]byte, error) {
-	doc, err := json.Marshal(cur)
-	if err != nil {
-		return nil, apierrors.NewInternalError(err)
-	}
+// patchDoc is JSON document doc with patch applied; schema (a Go type)
+// is what a strategic merge patch merges by.
+func patchDoc(doc []byte, pt types.PatchType, patch []byte, schema runtime.Object) ([]byte, error) {
 	var out []byte
+	var err error
 	switch pt {
 	case types.JSONPatchType:
 		var p jsonpatch.Patch
@@ -82,7 +84,7 @@ func applyPatch(res *resource, cur runtime.Object, pt types.PatchType, patch []b
 	case types.MergePatchType:
 		out, err = jsonpatch.MergePatch(doc, patch)
 	default:
-		out, err = strategicpatch.StrategicMergePatch(doc, patch, res.newObj())
+		out, err = strategicpatch.StrategicMergePatch(doc, patch, schema)
 	}
 	if err != nil {
 		return nil, apierrors.NewBadRequest("apply the patch: " + err.Error())

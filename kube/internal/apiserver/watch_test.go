@@ -179,17 +179,28 @@ func TestDiscovery(t *testing.T) {
 		t.Fatalf("/api %v", v)
 	}
 	g := expect(t, do(t, h, http.MethodGet, "/apis", nil), 200, "")
-	if g["kind"] != "APIGroupList" || len(g["groups"].([]any)) != 0 {
+	if g["kind"] != "APIGroupList" || fmt.Sprint(g["groups"]) != "[map[name:apps preferredVersion:map[groupVersion:apps/v1 version:v1] versions:[map[groupVersion:apps/v1 version:v1]]]]" {
 		t.Fatalf("/apis %v", g)
 	}
-	rl := expect(t, do(t, h, http.MethodGet, "/api/v1", nil), 200, "")
-	var got []string
-	for _, r := range rl["resources"].([]any) {
-		r := r.(map[string]any)
-		got = append(got, fmt.Sprintf("%v %v %v %v", r["name"], r["kind"], r["namespaced"], r["shortNames"]))
+	if ag := expect(t, do(t, h, http.MethodGet, "/apis/apps", nil), 200, ""); ag["kind"] != "APIGroup" || ag["name"] != "apps" {
+		t.Fatalf("/apis/apps %v", ag)
 	}
-	if strings.Join(got, ";") != "namespaces Namespace false [ns];configmaps ConfigMap true [cm]" {
+	resources := func(path string) string {
+		rl := expect(t, do(t, h, http.MethodGet, path, nil), 200, "")
+		var got []string
+		for _, r := range rl["resources"].([]any) {
+			r := r.(map[string]any)
+			got = append(got, fmt.Sprintf("%v %v %v %v %v", r["name"], r["kind"], r["namespaced"], r["shortNames"], r["categories"]))
+		}
+		return strings.Join(got, ";")
+	}
+	if got := resources("/api/v1"); got != "namespaces Namespace false [ns] <nil>;namespaces/status Namespace false <nil> <nil>;"+
+		"configmaps ConfigMap true [cm] <nil>;pods Pod true [po] [all];pods/status Pod true <nil> <nil>" {
 		t.Fatalf("/api/v1 %v", got)
+	}
+	if got := resources("/apis/apps/v1"); got != "deployments Deployment true [deploy] [all];deployments/status Deployment true <nil> <nil>;deployments/scale Scale true <nil> <nil>;"+
+		"replicasets ReplicaSet true [rs] [all];replicasets/status ReplicaSet true <nil> <nil>;replicasets/scale Scale true <nil> <nil>" {
+		t.Fatalf("/apis/apps/v1 %v", got)
 	}
 	paths := expect(t, do(t, h, http.MethodGet, "/openapi/v3", nil), 200, "")
 	u, _ := dig(paths, "paths", "api/v1", "serverRelativeURL").(string)
@@ -197,6 +208,11 @@ func TestDiscovery(t *testing.T) {
 		t.Fatalf("/openapi/v3 %v", paths)
 	}
 	doc := expect(t, do(t, h, http.MethodGet, u, nil), 200, "")
+	apps, _ := dig(paths, "paths", "apis/apps/v1", "serverRelativeURL").(string)
+	appsDoc := expect(t, do(t, h, http.MethodGet, apps, nil), 200, "")
+	if dig(appsDoc, "paths", "/apis/apps/v1/namespaces/{namespace}/deployments/{name}", "patch", "x-kubernetes-group-version-kind", "group") != "apps" {
+		t.Fatalf("apps openapi %v", appsDoc)
+	}
 	patch := dig(doc, "paths", "/api/v1/namespaces/{namespace}/configmaps/{name}", "patch").(map[string]any)
 	if dig(patch, "x-kubernetes-group-version-kind", "kind") != "ConfigMap" || !strings.Contains(fmt.Sprint(patch["parameters"]), "fieldValidation") {
 		t.Fatalf("openapi patch %v", patch)
