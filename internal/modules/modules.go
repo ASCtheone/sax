@@ -22,6 +22,7 @@ var All = []Module{
 	{Name: "term", Summary: "terminal: sessions, sax mcp, nx, cuc, sax net, sax cmm"},
 	{Name: "cm", Summary: "containers: sax cm (machines, build, sandboxes)", Short: "sxcm"},
 	{Name: "vm", Summary: "saxvm: the micro-VM runtime sandboxes run on", Short: "sxvm"},
+	{Name: "k", Summary: "clusters: sax k, Kubernetes-compatible, containers and micro-VMs", Short: "sxk"},
 }
 
 // Known reports whether name is a module.
@@ -50,6 +51,7 @@ var shortNames = map[string]string{
 	"sxp":  PluginCommand,
 	"sxcm": "cm",
 	"sxvm": "vm",
+	"sxk":  "k",
 }
 
 // Alias turns a run under a short name (sxcm, sxvm, sxp) into the sax
@@ -65,7 +67,7 @@ func Alias(prog string, args []string) []string {
 }
 
 // For is the module that owns the command in args: cm and vm by their
-// first word, everything else (sessions, mcp, nx, cmm, ...) is term's.
+// first word (and k), everything else (sessions, mcp, nx, cmm, ...) is term's.
 func For(args []string) string {
 	if len(args) > 0 {
 		switch args[0] {
@@ -73,6 +75,8 @@ func For(args []string) string {
 			return "cm"
 		case "vm":
 			return "vm"
+		case "k":
+			return "k"
 		}
 	}
 	return "term"

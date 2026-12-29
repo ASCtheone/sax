@@ -4,7 +4,7 @@
 #   sax-engine-linux-ARCH.tar.gz   the tarball install.sh installs from, under
 #                                  a name that stays the same from release to
 #                                  release (it unpacks to sax-VERSION-linux-ARCH/)
-#   sax_*.deb, sax-*.rpm           the sax, sax-term and sax-cm packages
+#   sax_*.deb, sax-*.rpm           the sax, sax-term, sax-cm and sax-k packages
 #                                  (and sax-vm, with SAXVM_ASSETS set)
 # The release workflow publishes them; the Linux workflow builds them on
 # every pull request that touches packaging, without publishing.

@@ -114,11 +114,11 @@ install_all() {
 	getent group sax >/dev/null || groupadd --system sax
 	install -d "$prefix/bin" "$libexec/cni"
 	install -m 0755 "$here/bin/sax" "$here/bin/sax-build" "$prefix/bin/"
-	for b in sxp sxcm sxvm; do # sax's short names
+	for b in sxp sxcm sxvm sxk; do # sax's short names
 		ln -sfn sax "$prefix/bin/$b"
 	done
 	# the sax core finds its modules in ../libexec/sax
-	install -m 0755 "$here/libexec/sax-term" "$here/libexec/sax-cm" "$here/libexec/sax-engine" "$here/libexec/buildkitd" \
+	install -m 0755 "$here/libexec/sax-term" "$here/libexec/sax-cm" "$here/libexec/sax-k" "$here/libexec/sax-engine" "$here/libexec/buildkitd" \
 		"$here/libexec/rootlesskit" "$here/libexec/sax-rootless.sh" "$libexec/"
 	install -m 0755 "$here"/libexec/cni/* "$libexec/cni/"
 	install_vm

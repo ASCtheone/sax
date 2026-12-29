@@ -20,6 +20,7 @@ func TestAlias(t *testing.T) {
 	}{
 		{"/usr/local/bin/sxcm", []string{"machine", "start"}, []string{"cm", "machine", "start"}},
 		{"sxvm", nil, []string{"vm"}},
+		{"/usr/bin/sxk", []string{"get", "pods"}, []string{"k", "get", "pods"}},
 		{"sxp", []string{"-i", "cm"}, []string{"plugin", "-i", "cm"}},
 		{`C:\sax\sxp.exe`, nil, []string{"plugin"}},
 		{"/usr/local/bin/sax", []string{"cm"}, []string{"cm"}},
@@ -41,6 +42,8 @@ func TestFor(t *testing.T) {
 		"":                    "term",
 		"cm machine start":    "cm",
 		"vm status":           "vm",
+		"k get pods":          "k",
+		"kube":                "term",
 		"cmm up":              "term",
 		"mcp":                 "term",
 		"-a work":             "term",
@@ -59,7 +62,7 @@ func TestFor(t *testing.T) {
 }
 
 func TestKnown(t *testing.T) {
-	for _, n := range []string{"term", "cm", "vm"} {
+	for _, n := range []string{"term", "cm", "vm", "k"} {
 		if !Known(n) {
 			t.Errorf("Known(%q) = false", n)
 		}

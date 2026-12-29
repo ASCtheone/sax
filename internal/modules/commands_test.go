@@ -31,7 +31,7 @@ func TestSuggest(t *testing.T) {
 }
 
 func TestIsCommand(t *testing.T) {
-	for _, w := range []string{"update", "plugin", "help", "mcp", "theme", "__complete", "cm", "vm"} {
+	for _, w := range []string{"update", "plugin", "help", "mcp", "theme", "__complete", "cm", "vm", "k"} {
 		if !IsCommand(w) {
 			t.Errorf("%s isn't a command", w)
 		}

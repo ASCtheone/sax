@@ -10,6 +10,8 @@ func TestInvokedAs(t *testing.T) {
 	}{
 		{"/usr/local/bin/sxcm", []string{"machine", "status"}, "sxcm"},
 		{"/opt/sax/sxvm.exe", nil, "sxvm"},
+		{"/usr/bin/sxk", []string{"get"}, "sxk"},
+		{"sax", []string{"k", "get"}, "sax k"},
 		{"sxp", []string{"-i", "cm"}, "sxp"},
 		{"/usr/bin/sax", []string{"cm", "machine"}, "sax cm"},
 		{"sax", []string{"vm"}, "sax vm"},

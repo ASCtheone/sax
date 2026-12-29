@@ -1,12 +1,12 @@
 #!/bin/sh
 # sax's pkg installs under /usr/local/sax; put sax and ss on PATH, and
-# sax's short names: sxp (sax plugin), sxcm (sax cm), sxvm (sax vm).
+# sax's short names: sxp (sax plugin), sxcm (sax cm), sxvm (sax vm), sxk (sax k).
 set -e
 mkdir -p /usr/local/bin
 for b in sax ss; do
 	ln -sfn /usr/local/sax/bin/$b /usr/local/bin/$b
 done
-for b in sxp sxcm sxvm; do
+for b in sxp sxcm sxvm sxk; do
 	ln -sfn /usr/local/sax/bin/sax /usr/local/bin/$b
 done
 # sax 1.15 and older carried the container machine here: it's in the cm

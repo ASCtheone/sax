@@ -14,7 +14,7 @@ import (
 // them through the core and its short names.
 func TestModuleBinaries(t *testing.T) {
 	if testing.Short() {
-		t.Skip("builds five binaries")
+		t.Skip("builds six binaries")
 	}
 	if runtime.GOOS == "windows" {
 		t.Skip("symlinked short names")
@@ -31,7 +31,7 @@ func TestModuleBinaries(t *testing.T) {
 		}
 	}
 	build("sax_core", filepath.Join(bin, "sax"))
-	for _, short := range []string{"sxp", "sxcm", "sxvm"} {
+	for _, short := range []string{"sxp", "sxcm", "sxvm", "sxk"} {
 		if err := os.Symlink("sax", filepath.Join(bin, short)); err != nil {
 			t.Fatal(err)
 		}
@@ -53,6 +53,9 @@ func TestModuleBinaries(t *testing.T) {
 	// core only: modules are missing
 	if out, code := run("sxcm", "machine", "ls"); code != 1 || !strings.Contains(out, "the cm module isn't installed: run sxp -i cm") {
 		t.Errorf("core only, sxcm: exit %d, %q", code, out)
+	}
+	if out, code := run("sxk", "get", "pods"); code != 1 || !strings.Contains(out, "the k module isn't installed: run sxp -i k") {
+		t.Errorf("core only, sxk: exit %d, %q", code, out)
 	}
 	if out, code := run("sax", "-l"); code != 1 || !strings.Contains(out, "the term module isn't installed") {
 		t.Errorf("core only, sax -l: exit %d, %q", code, out)
@@ -81,6 +84,12 @@ func TestModuleBinaries(t *testing.T) {
 	build("sax_term", filepath.Join(libexec, "sax-term"))
 	build("sax_cm", filepath.Join(libexec, "sax-cm"))
 	build("sax_vm", filepath.Join(libexec, "sax-vm"))
+	// k is its own Go module (kube/), built from there
+	k := exec.Command("go", "build", "-ldflags", "-X main.version=v7.7.7", "-o", filepath.Join(libexec, "sax-k"), "./cmd/sax-k")
+	k.Dir = "kube"
+	if b, err := k.CombinedOutput(); err != nil {
+		t.Fatalf("build sax-k: %v\n%s", err, b)
+	}
 
 	// help and messages name the command the way it was typed, and the
 	// short forms work
@@ -91,6 +100,10 @@ func TestModuleBinaries(t *testing.T) {
 		code int
 	}{
 		{"sxvm", []string{"version"}, []string{"sxvm v7.7.7"}, 0},
+		{"sxk", []string{"version"}, []string{"sxk v7.7.7"}, 0},
+		{"sax", []string{"k", "help"}, []string{"usage: sax k version", "sxk is short for sax k."}, 0},
+		{"sxk", []string{"help"}, []string{"usage: sxk version"}, 0},
+		{"sxk", []string{"bogus"}, []string{`sxk: unknown command "bogus"`}, 2},
 		{"sxvm", []string{"v"}, []string{"sxvm v7.7.7"}, 0},
 		{"sax", []string{"vm", "v"}, []string{"sax vm v7.7.7"}, 0},
 		{"sxcm", []string{"machine", "help"}, []string{"usage: sxcm build", "sxcm m st is\nsxcm machine status", "sxcm is short for sax cm."}, 0},
@@ -118,7 +131,7 @@ func TestModuleBinaries(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("sxp: exit %d, %q", code, out)
 	}
-	for _, m := range []string{"core", "term", "cm", "vm"} {
+	for _, m := range []string{"core", "term", "cm", "vm", "k"} {
 		line := ""
 		for _, l := range strings.Split(out, "\n") {
 			if strings.HasPrefix(l, m+" ") {

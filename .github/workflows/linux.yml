@@ -13,6 +13,7 @@ on:
       - "internal/machine/**"
       - "cmd_cm*.go"
       - "go.mod"
+      - "kube/go.mod"
       - ".github/workflows/linux.yml"
       - ".github/workflows/release.yml"
   push:
@@ -129,10 +130,10 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           tar -tzf "dist/sax-engine-linux-$ARCH.tar.gz" >"$RUNNER_TEMP/list"
-          for f in install.sh bin/sax bin/sax-build libexec/sax-engine libexec/buildkitd libexec/cni/bridge sax-engine.service sax-buildkitd.service; do
+          for f in install.sh bin/sax bin/sax-build libexec/sax-k libexec/sax-engine libexec/buildkitd libexec/cni/bridge sax-engine.service sax-buildkitd.service; do
             grep -q "^sax-[^/]*-linux-$ARCH/$f\$" "$RUNNER_TEMP/list" || { echo "::error::the tarball has no $f"; exit 1; }
           done
-          for p in sax sax-term sax-cm; do
+          for p in sax sax-term sax-cm sax-k; do
             dpkg-deb --field dist/${p}_*_"$ARCH".deb Architecture | grep -qx "$ARCH"
             ls dist/"$p"-[0-9]*.rpm >/dev/null
           done

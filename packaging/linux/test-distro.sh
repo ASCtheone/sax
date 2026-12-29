@@ -4,7 +4,7 @@
 # privileged container, sax is installed on the distribution's own
 # containerd, and the suite runs against it. PACKAGE is the tarball
 # (installed with install.sh), or the sax (core) .deb or .rpm: the core is
-# installed alone and checked, then the sax-term and sax-cm packages next
+# installed alone and checked, then the sax-term, sax-cm and sax-k packages next
 # to it (the package manager).
 #   packaging/linux/test-distro.sh ubuntu|fedora|arch PACKAGE
 # Needs docker (the host's engine runs the test container). KEEP=1 keeps
@@ -129,17 +129,17 @@ core_check() {
 case $pkg in
 *.deb)
 	docker cp "$pkg" "$name:/root/sax.deb" # docker cp can't write into a tmpfs
-	for m in term cm; do docker cp "$(ls "$dir"/sax-${m}_*.deb)" "$name:/root/sax-$m.deb"; done
+	for m in term cm k; do docker cp "$(ls "$dir"/sax-${m}_*.deb)" "$name:/root/sax-$m.deb"; done
 	inside 'apt-get install -y /root/sax.deb'
 	core_check 'apt-get install --only-upgrade sax'
-	inside 'apt-get install -y /root/sax-term.deb /root/sax-cm.deb'
+	inside 'apt-get install -y /root/sax-term.deb /root/sax-cm.deb /root/sax-k.deb'
 	;;
 *.rpm)
 	docker cp "$pkg" "$name:/root/sax.rpm"
-	for m in term cm; do docker cp "$(ls "$dir"/sax-$m-[0-9]*.rpm)" "$name:/root/sax-$m.rpm"; done
+	for m in term cm k; do docker cp "$(ls "$dir"/sax-$m-[0-9]*.rpm)" "$name:/root/sax-$m.rpm"; done
 	inside 'dnf install -y /root/sax.rpm'
 	core_check 'dnf upgrade sax'
-	inside 'dnf install -y /root/sax-term.rpm /root/sax-cm.rpm'
+	inside 'dnf install -y /root/sax-term.rpm /root/sax-cm.rpm /root/sax-k.rpm'
 	;;
 *.tar.gz)
 	docker cp "$pkg" "$name:/root/sax.tar.gz"
@@ -153,6 +153,8 @@ inside 'sax plugin | grep -Eq "^term +v" && sax plugin | grep -Eq "^cm +v"' ||
 	{ echo "== $distro: the core doesn't find its modules"; inside 'sax plugin; ls -la /usr/libexec/sax /usr/local/libexec/sax 2>&1'; exit 1; }
 inside 'sax cm machine status'
 inside 'sxcm machine status && sxvm --version && sxp --help >/dev/null' # the short names (vm comes later)
+inside 'sxk version | grep -q "^sxk v" && sax k version | grep -q "^sax k v"' ||
+	{ echo "== $distro: the k module doesn't run"; inside 'sax plugin; sxk version'; exit 1; }
 # a user in the sax group, not root, reaches the engine and BuildKit
 inside 'useradd -m -G sax saxuser && su saxuser -c "sax cm machine status && DOCKER_HOST=unix:///run/sax/engine.sock docker version --format {{.Server.Version}} && ls -l /run/sax/buildkit/buildkitd.sock"' ||
 	{ echo "== $distro: a sax group member can't use the engine"; inside 'ls -la /run/sax /run/sax/buildkit'; exit 1; }
