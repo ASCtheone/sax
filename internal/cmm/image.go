@@ -84,6 +84,7 @@ func (r *Runner) pull(ctx context.Context, s types.ServiceConfig, ref string) er
 		}
 		o.Platforms = []ocispec.Platform{p}
 	}
+	o.RegistryAuth = r.registryAuth(ref)
 	resp, err := r.Engine.ImagePull(ctx, ref, o)
 	if err != nil {
 		return fmt.Errorf("pull %s: %w", ref, err)
@@ -99,6 +100,21 @@ func (r *Runner) pull(ctx context.Context, s types.ServiceConfig, ref string) er
 	}
 	r.say("Image", ref, "Pulled")
 	return nil
+}
+
+// registryAuth is the saved login for ref's registry; one that cannot be
+// read is reported and the pull goes on anonymously, as public images
+// need none.
+func (r *Runner) registryAuth(ref string) string {
+	if r.Auth == nil {
+		return ""
+	}
+	a, err := r.Auth(ref)
+	if err != nil {
+		r.say("Image", ref, "registry login unreadable, pulling anonymously: "+err.Error())
+		return ""
+	}
+	return a
 }
 
 // parsePlatform reads os/arch[/variant].

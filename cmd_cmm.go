@@ -15,6 +15,7 @@ import (
 
 	"github.com/asc/sax/internal/cmm"
 	"github.com/asc/sax/internal/machine"
+	"github.com/asc/sax/internal/regauth"
 )
 
 const cmmUsage = `usage: sax cmm [-f FILE]... [-p NAME] [--profile P]... [--env-file F]...
@@ -290,7 +291,7 @@ func cmmRunner(ctx context.Context, g cmmGlobal, out io.Writer) (*cmm.Runner, er
 	if err != nil {
 		return nil, err
 	}
-	r := &cmm.Runner{Engine: c, Project: p, Out: out, Builder: cmmBuilder(g.machine)}
+	r := &cmm.Runner{Engine: c, Project: p, Out: out, Builder: cmmBuilder(g.machine), Auth: regauth.PullAuthFunc()}
 	if mover, err := cmm.NewEnginePorts(c.DaemonHost()); err == nil {
 		r.Ports = mover
 	}

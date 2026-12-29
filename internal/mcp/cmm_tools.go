@@ -11,6 +11,7 @@ import (
 	"github.com/moby/moby/client"
 
 	"github.com/asc/sax/internal/cmm"
+	"github.com/asc/sax/internal/regauth"
 )
 
 // docker compose's labels, which sax cmm writes too.
@@ -44,7 +45,8 @@ func withProject(ctx context.Context, a toolArgs, services []string, fn func(p c
 	}
 	return withEngine(a, func(e cmEngine) (any, error) {
 		out := newBoundedBuffer()
-		r := &cmm.Runner{Engine: e, Project: proj, Out: out, Builder: cmmBuilder(a.machineName(), out)}
+		r := &cmm.Runner{Engine: e, Project: proj, Out: out, Builder: cmmBuilder(a.machineName(), out),
+			Auth: regauth.PullAuthFunc()}
 		return fn(cmmProject{runner: r, out: out, engine: e})
 	})
 }

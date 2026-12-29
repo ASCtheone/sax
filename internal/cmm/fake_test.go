@@ -30,6 +30,7 @@ type fakeEngine struct {
 	netInUse      map[string]bool
 	logOpts       []client.ContainerLogsOptions
 	pulled        []string
+	pullAuth      []string // X-Registry-Auth sent with each pull
 	pullErr       error
 	pullStreamErr string                            // reported inside the pull's progress stream
 	health        map[string]container.HealthStatus // by name: what inspect reports
@@ -283,13 +284,14 @@ func (f *fakeEngine) ImageInspect(_ context.Context, id string, _ ...client.Imag
 	return res, nil
 }
 
-func (f *fakeEngine) ImagePull(_ context.Context, ref string, _ client.ImagePullOptions) (client.ImagePullResponse, error) {
+func (f *fakeEngine) ImagePull(_ context.Context, ref string, o client.ImagePullOptions) (client.ImagePullResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.pullErr != nil {
 		return nil, f.pullErr
 	}
 	f.pulled = append(f.pulled, ref)
+	f.pullAuth = append(f.pullAuth, o.RegistryAuth)
 	if f.pullStreamErr != "" {
 		return fakePull{io.NopCloser(strings.NewReader("")), f.pullStreamErr}, nil
 	}

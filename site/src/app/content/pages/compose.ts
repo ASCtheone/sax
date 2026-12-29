@@ -202,6 +202,26 @@ sax cmm exec -T db pg_dumpall -U postgres | gzip > dump.sql.gz`,
       text:
         '`sax cmm systemd` writes a systemd unit that brings the project up at boot, and with `--backup` a timer that backs up its volumes. `sax cmm backup` and `sax cmm restore` back up and restore every named volume of the project. See [Run in production](/guide/run-in-production) and [Backups and restore](/guide/backups-restore).',
     },
+    { kind: 'h2', text: 'Private registries' },
+    {
+      kind: 'p',
+      text:
+        '`sax cm login` saves a registry login, and `sax cmm pull`, `up` and `run` send it whenever they pull from that registry. No docker CLI is needed. sax keeps logins where the docker CLI does: with the credential helper `config.json` names (`credsStore`, `credHelpers`), else in `config.json` itself (`$DOCKER_CONFIG`, or `~/.docker`). A login made with `docker login` works too.',
+    },
+    {
+      kind: 'code',
+      lang: 'bash',
+      code: `sax cm login registry.example.com             # asks for the user and password
+echo "$TOKEN" | sax cm login registry.example.com -u ci --password-stdin
+sax cmm up -d                                  # pulls with the saved login
+sax cm logout registry.example.com`,
+    },
+    {
+      kind: 'callout',
+      tone: 'warn',
+      text:
+        'Logins belong to the user that runs sax. A project under a system unit (`sax cmm systemd`) runs as root, so log in with `sudo sax cm login`. Without a credential helper the password is stored base64-encoded, not encrypted, in a file only that user can read.',
+    },
     { kind: 'h2', text: 'Working with docker compose' },
     {
       kind: 'p',
