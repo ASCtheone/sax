@@ -55,14 +55,14 @@ func TestKey(t *testing.T) {
 
 func TestKeyOf(t *testing.T) {
 	cases := map[string]string{
-		"nginx":                             HubKey,
-		"library/nginx:1":                   HubKey,
-		"docker.io/library/nginx":           HubKey,
-		"ghcr.io/a/b:1":                     "ghcr.io",
-		"localhost/img":                     "localhost",
-		"localhost:5000/img":                "localhost:5000",
+		"nginx":                      HubKey,
+		"library/nginx:1":            HubKey,
+		"docker.io/library/nginx":    HubKey,
+		"ghcr.io/a/b:1":              "ghcr.io",
+		"localhost/img":              "localhost",
+		"localhost:5000/img":         "localhost:5000",
 		"nexus.example.com/team/x:1": "nexus.example.com",
-		"org/img@sha256:abc":                HubKey,
+		"org/img@sha256:abc":         HubKey,
 	}
 	for in, want := range cases {
 		if got := KeyOf(in); got != want {
