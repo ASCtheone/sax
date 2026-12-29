@@ -1,0 +1,367 @@
+package apiserver
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	apivalidation "k8s.io/apimachinery/pkg/api/validation"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	utilrand "k8s.io/apimachinery/pkg/util/rand"
+	"k8s.io/apimachinery/pkg/util/uuid"
+	"k8s.io/apimachinery/pkg/util/validation/field"
+
+	"github.com/asc/sax/kube/internal/store"
+)
+
+// maxRetries bounds an update's retries after a concurrent write.
+const maxRetries = 5
+
+// writeOptions are a write's query parameters.
+type writeOptions struct {
+	fv     fieldValidation
+	dryRun bool
+}
+
+func parseWriteOptions(r *http.Request) (writeOptions, error) {
+	q := r.URL.Query()
+	fv, err := parseFieldValidation(q.Get("fieldValidation"))
+	if err != nil {
+		return writeOptions{}, err
+	}
+	o := writeOptions{fv: fv}
+	for _, d := range q["dryRun"] {
+		if d != metav1.DryRunAll {
+			return writeOptions{}, apierrors.NewBadRequest(fmt.Sprintf("dryRun must be All, not %q", d))
+		}
+		o.dryRun = true
+	}
+	return o, nil
+}
+
+func readBody(r *http.Request) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r.Body, maxBody+1))
+	if err != nil {
+		return nil, apierrors.NewBadRequest("read the body: " + err.Error())
+	}
+	if len(b) > maxBody {
+		return nil, apierrors.NewRequestEntityTooLargeError(fmt.Sprintf("the body is over %d bytes", maxBody))
+	}
+	return b, nil
+}
+
+// storeErr is a store error as an API error about t's object.
+func storeErr(t target, name string, err error) error {
+	gr := t.res.groupResource()
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return apierrors.NewNotFound(gr, name)
+	case errors.Is(err, store.ErrExists):
+		return apierrors.NewAlreadyExists(gr, name)
+	case errors.Is(err, store.ErrConflict):
+		return apierrors.NewConflict(gr, name, errors.New("the object has been modified; please apply your changes to the latest version and try again"))
+	case errors.Is(err, store.ErrCompacted):
+		return apierrors.NewResourceExpired("too old resource version: " + err.Error())
+	case errors.Is(err, store.ErrFutureRevision):
+		return apierrors.NewTimeoutError("Too large resource version: "+err.Error(), 1)
+	}
+	return apierrors.NewInternalError(err)
+}
+
+func (s *Server) create(w http.ResponseWriter, r *http.Request, t target) {
+	obj, warns, err := s.doCreate(r, t)
+	if err != nil {
+		writeStatus(w, err)
+		return
+	}
+	warn(w, warns)
+	s.writeObject(w, r, t.res, http.StatusCreated, obj)
+}
+
+func (s *Server) doCreate(r *http.Request, t target) (runtime.Object, []string, error) {
+	o, err := parseWriteOptions(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	body, err := bodyJSON(r)
+	if err != nil {
+		return nil, nil, err
+	}
+	obj, warns, err := t.res.decodeObject(body, o.fv)
+	if err != nil {
+		return nil, nil, err
+	}
+	m, _ := meta.Accessor(obj)
+	if err := placeIn(t, m); err != nil {
+		return nil, nil, err
+	}
+	if m.GetName() == "" && m.GetGenerateName() != "" {
+		m.SetName(m.GetGenerateName() + utilrand.String(5))
+	}
+	m.SetUID(uuid.NewUUID())
+	m.SetCreationTimestamp(metav1.NewTime(s.now().Truncate(1e9)))
+	m.SetResourceVersion("")
+	m.SetDeletionTimestamp(nil)
+	m.SetDeletionGracePeriodSeconds(nil)
+	m.SetGeneration(0)
+	m.SetManagedFields(nil)
+	t.res.prepare(obj, nil)
+	if err := validate(t.res, obj, nil); err != nil {
+		return nil, nil, err
+	}
+	if t.res.namespaced {
+		if err := s.namespaceOpen(t, m.GetNamespace()); err != nil {
+			return nil, nil, err
+		}
+	}
+	data, err := encodeStored(obj)
+	if err != nil {
+		return nil, nil, apierrors.NewInternalError(err)
+	}
+	if o.dryRun {
+		return obj, warns, nil
+	}
+	kv, err := s.st.Create(t.res.key(m.GetNamespace(), m.GetName()), data)
+	if err != nil {
+		return nil, nil, storeErr(t, m.GetName(), err)
+	}
+	out, err := t.res.decodeStored(kv)
+	return out, warns, err
+}
+
+// placeIn checks an object's namespace (and, for a named target, its
+// name) against the request's path, filling in what the body left out.
+func placeIn(t target, m metav1.Object) error {
+	if !t.res.namespaced {
+		m.SetNamespace("")
+	} else if m.GetNamespace() == "" {
+		m.SetNamespace(t.ns)
+	} else if m.GetNamespace() != t.ns {
+		return apierrors.NewBadRequest("the namespace of the provided object does not match the namespace sent on the request")
+	}
+	if t.name == "" {
+		return nil
+	}
+	if m.GetName() == "" {
+		m.SetName(t.name)
+	} else if m.GetName() != t.name {
+		return apierrors.NewBadRequest(fmt.Sprintf("the name of the object (%s) does not match the name on the URL (%s)", m.GetName(), t.name))
+	}
+	return nil
+}
+
+// validate checks obj's metadata and content; old is nil on create.
+func validate(res *resource, obj, old runtime.Object) error {
+	m, _ := meta.Accessor(obj)
+	path := field.NewPath("metadata")
+	errs := apivalidation.ValidateObjectMetaAccessor(m, res.namespaced, res.validName, path)
+	if old != nil {
+		om, _ := meta.Accessor(old)
+		errs = append(errs, apivalidation.ValidateObjectMetaAccessorUpdate(m, om, path)...)
+	}
+	errs = append(errs, res.validate(obj, old)...)
+	if len(errs) > 0 {
+		return apierrors.NewInvalid(res.gvk.GroupKind(), m.GetName(), errs)
+	}
+	return nil
+}
+
+// namespaceOpen checks that namespace ns exists and takes new objects.
+func (s *Server) namespaceOpen(t target, ns string) error {
+	nsRes := s.byPlural["namespaces"]
+	kv, err := s.st.Get(nsRes.key("", ns))
+	if errors.Is(err, store.ErrNotFound) {
+		return apierrors.NewNotFound(nsRes.groupResource(), ns)
+	}
+	if err != nil {
+		return apierrors.NewInternalError(err)
+	}
+	obj, err := nsRes.decodeStored(kv)
+	if err != nil {
+		return apierrors.NewInternalError(err)
+	}
+	if m, _ := meta.Accessor(obj); m.GetDeletionTimestamp() != nil {
+		return apierrors.NewForbidden(t.res.groupResource(), "", fmt.Errorf("unable to create new content in namespace %s because it is being terminated", ns))
+	}
+	return nil
+}
+
+// replace is PUT.
+func (s *Server) replace(w http.ResponseWriter, r *http.Request, t target) {
+	o, err := parseWriteOptions(r)
+	if err == nil {
+		var body []byte
+		if body, err = bodyJSON(r); err == nil {
+			var obj runtime.Object
+			var warns []string
+			if obj, warns, err = t.res.decodeObject(body, o.fv); err == nil {
+				m, _ := meta.Accessor(obj)
+				if err = placeIn(t, m); err == nil {
+					obj, err = s.update(t, o, func(runtime.Object) (runtime.Object, error) { return obj.DeepCopyObject(), nil })
+					if err == nil {
+						warn(w, warns)
+						s.writeObject(w, r, t.res, http.StatusOK, obj)
+						return
+					}
+				}
+			}
+		}
+	}
+	writeStatus(w, err)
+}
+
+// update reads t's object, makes the new one with mutate (whose
+// resourceVersion, if set, must be the current one), and writes it,
+// trying again when another write got in between.
+func (s *Server) update(t target, o writeOptions, mutate func(cur runtime.Object) (runtime.Object, error)) (runtime.Object, error) {
+	key := t.res.key(t.ns, t.name)
+	for range maxRetries {
+		kv, err := s.st.Get(key)
+		if err != nil {
+			return nil, storeErr(t, t.name, err)
+		}
+		cur, err := t.res.decodeStored(kv)
+		if err != nil {
+			return nil, apierrors.NewInternalError(err)
+		}
+		obj, err := mutate(cur.DeepCopyObject())
+		if err != nil {
+			return nil, err
+		}
+		m, _ := meta.Accessor(obj)
+		cm, _ := meta.Accessor(cur)
+		if rv := m.GetResourceVersion(); rv != "" {
+			n, err := strconv.ParseInt(rv, 10, 64)
+			if err != nil {
+				return nil, apierrors.NewBadRequest(fmt.Sprintf("invalid resourceVersion %q", rv))
+			}
+			if n != kv.ModRevision {
+				return nil, storeErr(t, t.name, store.ErrConflict)
+			}
+		}
+		if err := placeIn(t, m); err != nil {
+			return nil, err
+		}
+		m.SetUID(cm.GetUID())
+		m.SetCreationTimestamp(cm.GetCreationTimestamp())
+		m.SetDeletionTimestamp(cm.GetDeletionTimestamp())
+		m.SetGeneration(cm.GetGeneration())
+		m.SetResourceVersion(cm.GetResourceVersion())
+		t.res.prepare(obj, cur)
+		if err := validate(t.res, obj, cur); err != nil {
+			return nil, err
+		}
+		data, err := encodeStored(obj)
+		if err != nil {
+			return nil, apierrors.NewInternalError(err)
+		}
+		if old, _ := encodeStored(cur); bytes.Equal(data, old) || o.dryRun {
+			return obj, nil // nothing changed: no new revision
+		}
+		kv, err = s.st.Update(key, data, kv.ModRevision)
+		if errors.Is(err, store.ErrConflict) {
+			continue
+		}
+		if err != nil {
+			return nil, storeErr(t, t.name, err)
+		}
+		return t.res.decodeStored(kv)
+	}
+	return nil, storeErr(t, t.name, store.ErrConflict)
+}
+
+func (s *Server) delete(w http.ResponseWriter, r *http.Request, t target) {
+	o, err := parseWriteOptions(r)
+	if err != nil {
+		writeStatus(w, err)
+		return
+	}
+	pre, err := deletePreconditions(r)
+	if err != nil {
+		writeStatus(w, err)
+		return
+	}
+	if t.res.plural == "namespaces" {
+		obj, err := s.deleteNamespace(t, pre, o)
+		if err != nil {
+			writeStatus(w, err)
+			return
+		}
+		s.writeObject(w, r, t.res, http.StatusOK, obj)
+		return
+	}
+	obj, err := s.remove(t, t.ns, t.name, pre, o)
+	if err != nil {
+		writeStatus(w, err)
+		return
+	}
+	m, _ := meta.Accessor(obj)
+	writeJSON(w, http.StatusOK, &metav1.Status{
+		TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}, Status: metav1.StatusSuccess,
+		Details: &metav1.StatusDetails{Name: t.name, Group: t.res.gvk.Group, Kind: t.res.plural, UID: m.GetUID()}})
+}
+
+// deletePreconditions reads DeleteOptions' preconditions from the body.
+func deletePreconditions(r *http.Request) (*metav1.Preconditions, error) {
+	body, err := bodyJSON(r)
+	if err != nil || len(bytes.TrimSpace(body)) == 0 {
+		return nil, err
+	}
+	var opts metav1.DeleteOptions
+	if err := json.Unmarshal(body, &opts); err != nil {
+		return nil, apierrors.NewBadRequest("decode the DeleteOptions: " + err.Error())
+	}
+	return opts.Preconditions, nil
+}
+
+// remove deletes an object, checking the preconditions, and returns it as
+// it was.
+func (s *Server) remove(t target, ns, name string, pre *metav1.Preconditions, o writeOptions) (runtime.Object, error) {
+	key := t.res.key(ns, name)
+	for range maxRetries {
+		kv, err := s.st.Get(key)
+		if err != nil {
+			return nil, storeErr(t, name, err)
+		}
+		cur, err := t.res.decodeStored(kv)
+		if err != nil {
+			return nil, apierrors.NewInternalError(err)
+		}
+		if err := checkPreconditions(t, cur, pre); err != nil {
+			return nil, err
+		}
+		if o.dryRun {
+			return cur, nil
+		}
+		gone, err := s.st.Delete(key, kv.ModRevision)
+		if errors.Is(err, store.ErrConflict) {
+			continue
+		}
+		if err != nil {
+			return nil, storeErr(t, name, err)
+		}
+		return t.res.decodeStored(gone)
+	}
+	return nil, storeErr(t, name, store.ErrConflict)
+}
+
+func checkPreconditions(t target, obj runtime.Object, pre *metav1.Preconditions) error {
+	if pre == nil {
+		return nil
+	}
+	m, _ := meta.Accessor(obj)
+	if pre.UID != nil && *pre.UID != m.GetUID() {
+		return apierrors.NewConflict(t.res.groupResource(), m.GetName(), fmt.Errorf("precondition failed: UID in precondition: %v, UID in object meta: %v", *pre.UID, m.GetUID()))
+	}
+	if pre.ResourceVersion != nil && *pre.ResourceVersion != m.GetResourceVersion() {
+		return apierrors.NewConflict(t.res.groupResource(), m.GetName(), fmt.Errorf("precondition failed: ResourceVersion in precondition: %v, ResourceVersion in object meta: %v", *pre.ResourceVersion, m.GetResourceVersion()))
+	}
+	return nil
+}

@@ -41,10 +41,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	os.Exit(cli.Run(ctx, args, cli.Env{
-		Build:  apiserver.Build{Version: version, Commit: commit, Date: date},
-		Getenv: os.Getenv,
-		Out:    os.Stdout,
-		ErrOut: os.Stderr,
-		Listen: func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
+		Build:   apiserver.Build{Version: version, Commit: commit, Date: date},
+		Getenv:  os.Getenv,
+		DataDir: cli.DefaultDataDir(os.Geteuid(), os.Getenv("HOME")),
+		Out:     os.Stdout,
+		ErrOut:  os.Stderr,
+		Listen:  func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
 	}))
 }
