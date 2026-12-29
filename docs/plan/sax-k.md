@@ -1,0 +1,198 @@
+# Roadmap: sax k, a Kubernetes replacement for containers and micro-VMs
+
+**Goal:** people run their workloads on a sax cluster instead of Kubernetes, with the tools they already use. kubectl, helm, Argo CD and k9s talk to sax's API server as if it were Kubernetes. Each workload chooses: a container, or a micro-VM with its own kernel. Both run side by side on the same nodes and behind the same Services.
+
+```
+sxp -i k                                    # install the k module (needs cm; vm for micro-VM pods)
+sax k init                                  # node 1: the control plane
+sxk join https://10.0.0.1:6443 --token …    # nodes 2 and 3 (sxk = sax k)
+sxk apply -f deploy.yaml                    # standard Kubernetes YAML
+sxk get pods -o wide                        # or: kubectl get pods -o wide
+kubectl logs -f deploy/web; kubectl exec -it web-7d9-x2 -- sh
+```
+
+**Decisions (2026-12-29):**
+
+| # | Decision | Choice |
+|---|---|---|
+| 1 | Compatibility | **The full Kubernetes API is the goal.** kubectl, helm and controllers work without changes. Get there in steps, from an MVP. |
+| 2 | Strategy | **sax's own API server** (option B). Not an embedded kube-apiserver and not a k3s-style distribution. sax owns the storage, the controllers and the node agent. It may reuse the `k8s.io/api` types and `k8s.io/apimachinery` helpers (serialization, strategic merge patch, label selectors), so the wire format is exactly Kubernetes'. |
+| 3 | Scale | **Small fleets first:** 1 to ~20 nodes. Homelabs, small teams, edge sites, your own servers. |
+| 4 | Isolation | **Per workload.** Containers by default; `runtimeClassName: saxvm` gives a pod its own micro-VM. Both mix on every node that has KVM. |
+| 5 | Milestone 1 | **A 3-node cluster demo** (section 5). |
+| 6 | Packaging | **A sax module, like term, cm and vm**: the `k` module, binary `sax-k`, installed with `sxp -i k` (or `apt`/`dnf install sax-k`). The commands are `sax k …` and the short name `sxk …`. |
+
+---
+
+## 1. Landscape
+
+| Product | Model | Gap sax targets |
+|---|---|---|
+| Kubernetes (kubeadm) | etcd, kube-apiserver, scheduler, controllers, kubelet, kube-proxy, a CNI, CoreDNS | Many moving parts and a steep setup; VM workloads need Kata or KubeVirt bolted on |
+| k3s / k0s | Upstream Kubernetes in one binary, SQLite/etcd | Still Kubernetes inside, with the same operational surface; micro-VMs are an add-on |
+| Nomad | Its own API and job format; containers, VMs and plain binaries | Not Kubernetes: no kubectl, helm or Kubernetes YAML |
+| Kata Containers | A container runtime that puts pods in VMs, under Kubernetes | Not an orchestrator; ~1–2 s VM start (we measured 1.9 s; saxvm boots in ~170 ms) |
+| KubeVirt | Full VMs as Kubernetes objects | Heavy: full VM images, a separate model from pods |
+| Docker Swarm | Docker's own cluster mode | Frozen; not Kubernetes |
+
+**What sax k offers:**
+- one binary and one command to a working cluster, with networking, DNS and Services built in;
+- micro-VMs as a first-class runtime: one field per pod, ~170 ms boot;
+- the same tools on a laptop and in production: `sax cmm` compose files deploy to the cluster, the monitor alerts, and agents drive the cluster through MCP.
+
+## 2. Architecture
+
+```
+          kubectl / helm / sax k / Argo           (HTTPS, client certificates)
+                         │
+   ┌─────────────────────▼──────────────────────────┐
+   │ sax k server (control plane)                   │
+   │  API server: discovery, CRUD, watch, patch,    │
+   │    status, scale, logs/exec/port-forward proxy │
+   │  storage: revisioned KV with watch             │
+   │    (bbolt on 1 server; Raft on 3)              │
+   │  controllers: Deployment, ReplicaSet, Job,     │
+   │    EndpointSlice, Node lifecycle, Namespace,   │
+   │    garbage collection                          │
+   │  scheduler                                     │
+   └─────────────────────┬──────────────────────────┘
+                         │ watch pods for my node, report status
+   ┌─────────────────────▼──────────────────────────┐
+   │ saxlet (every node)                            │
+   │  pods on the sax engine: a sandbox per pod     │
+   │    (shared network namespace) + containers;    │
+   │    runtimeClassName saxvm → the saxvm runtime  │
+   │  probes, restarts, volumes, env from           │
+   │    ConfigMaps and Secrets                      │
+   │  logs/exec/port-forward endpoints              │
+   │  networking: pod CIDR per node, WireGuard      │
+   │    between nodes, Service VIPs (nftables),     │
+   │    cluster DNS                                 │
+   └────────────────────────────────────────────────┘
+```
+
+**The `k` module.** sax k is a sax module ([sax-modules.md](sax-modules.md)), like term, cm and vm:
+
+| | |
+|---|---|
+| Binary | `sax-k`, found as every module is (`$SAX_MODULES`, `~/.sax/modules/<version>/`, the package's `libexec/sax/`), and answering `--module-version` |
+| Commands | `sax k …`, and the short name `sxk …` (a link to the core, which reads `argv[0]`, as `sxcm` does). Help and errors name the command the way it was typed |
+| Install | `sxp -i k`; on Linux packages, `sax-k` (deb/rpm) next to `sax`, `sax-cm` and `sax-vm`; lockstep versions with the core |
+| Needs | `cm` (the engine runs the pods). `vm` for micro-VM pods: without it, a node does not offer `saxvm` |
+| Roles | One binary, two long-running roles under systemd: `sax-k server` (the control plane: the `sax-k-server.service` unit) and `sax-k agent` (saxlet: `sax-k-agent.service`). The CLI commands talk to the server through the Kubernetes API, as kubectl does |
+| Missing module | `sxk get pods` without k asks to install it, as `sxcm` does without cm |
+
+The code lives in a new Go module, `kube/` (`github.com/asc/sax/kube`), so its dependencies (`k8s.io/api`, `k8s.io/apimachinery`, bbolt, WireGuard) stay out of the core, as `engine/` and `machine/` do.
+
+**Reused from sax:**
+- the engine, with containerd, runc and the saxvm shim, runs pod containers;
+- vnet's address and port handling;
+- the monitor's alert webhooks;
+- the Linux packaging (systemd units, deb/rpm/tarball, install.sh);
+- the canary VM for end-to-end tests.
+
+## 3. What "Kubernetes-compatible" takes
+
+kubectl, helm and controllers rely on the following. Each item is a compatibility test in CI, run with the real kubectl.
+
+| Area | What it means | Phase |
+|---|---|---|
+| Discovery | `/version`, `/api`, `/apis`, `/api/v1`, `/apis/<group>/<version>`; aggregated discovery; OpenAPI v2/v3 (kubectl apply and explain read it) | MVP (OpenAPI for the MVP types) |
+| CRUD | GET, LIST, POST, PUT, DELETE on namespaced and cluster objects; `resourceVersion` and optimistic concurrency (409 Conflict); `generation` and `observedGeneration`; `metadata.uid`, timestamps and finalizers | MVP |
+| List options | `labelSelector`, `fieldSelector` (at least `metadata.name`, `metadata.namespace`, `spec.nodeName`, `status.phase`), `limit`/`continue`, the Table format (`application/json;as=Table`, which `kubectl get` uses) | MVP |
+| Watch | `?watch=1` streaming from a resourceVersion; bookmarks; 410 Gone when too old | MVP |
+| Patch | JSON patch, merge patch, strategic merge patch (`kubectl apply` client-side); server-side apply (managedFields) | MVP: the first three. Phase 3: server-side apply |
+| Subresources | `status`, `scale`, `pods/log` (follow), `pods/exec` and `pods/attach` (WebSocket and SPDY), `pods/portforward`, `pods/eviction` | MVP: status, scale, log, exec. Phase 2: the rest |
+| Errors | `metav1.Status` bodies with the right reason and code (NotFound, AlreadyExists, Conflict, Invalid with field causes) | MVP |
+| Auth | TLS with a cluster CA, client certificates, bearer tokens (join, service accounts); RBAC; admission (defaulting, validation, webhooks) | MVP: certificates and tokens, no RBAC. Phase 3: RBAC, ServiceAccounts, admission webhooks |
+| Types | core/v1, apps/v1, batch/v1, networking.k8s.io/v1, node.k8s.io/v1 (RuntimeClass), coordination.k8s.io/v1 (Lease), discovery.k8s.io/v1, events, policy | Section 5 lists the MVP set |
+| CRDs | apiextensions/v1: dynamic types, schema validation, status/scale subresources, conversion | Phase 3 (operators and Argo need them) |
+| Conformance | The CNCF conformance suite (Sonobuoy / hydrophone) | Phase 4: run it in CI and fix failures to 100% |
+
+**Rule:** a feature counts as compatible only when the real kubectl (pinned to a recent version), or helm, does it in a CI test. No claim without a test.
+
+## 4. Pods, containers and micro-VMs
+
+- **Container pods.** saxlet creates a sandbox: a pause container that owns the network namespace and the pod IP. The pod's containers join it (`--network container:<sandbox>`) and share `localhost`, as in Kubernetes. Init containers run first, in order.
+- **Micro-VM pods.** With `runtimeClassName: saxvm`, saxlet runs the pod on the saxvm runtime.
+  - **MVP:** one micro-VM per container, with the containers sharing the pod's network namespace (what `--isolation vm` does today).
+  - **Phase 3:** one VM per pod, holding all its containers (a pod sandbox VM, as Kata does), plus VM resource limits.
+  - A node advertises `saxvm` only when it has KVM. The scheduler places saxvm pods only on those nodes.
+- **RuntimeClass objects.** `saxvm` (handler `saxvm`) and `runc` (the default). Other names are refused at admission.
+- **Status.** Pod phase, conditions (PodScheduled, Initialized, ContainersReady, Ready), container states, restart counts and exit codes, all reported as Kubernetes reports them.
+
+## 5. Milestone 1 (MVP): a 3-node cluster
+
+**Done when this script passes in CI, on 3 Linux VMs:**
+
+1. `sax k init` on node 1 creates the cluster CA, the server and an admin kubeconfig. It starts the `sax-k-server` and `sax-k-agent` systemd units, and prints a join command.
+2. `sax k join` on nodes 2 and 3. `kubectl get nodes` shows 3 Ready nodes.
+3. `kubectl apply -f web.yaml`: a Deployment of 4 replicas (nginx; 2 with `runtimeClassName: saxvm` in a second Deployment) and a ClusterIP Service. Pods spread over the 3 nodes.
+4. From a pod on node 1: `curl web.default.svc.cluster.local` reaches replicas on every node.
+5. `kubectl logs -f`, `kubectl exec -it … -- sh`, `kubectl scale --replicas 6`, `kubectl set image` with a rolling update (`kubectl rollout status` finishes), `kubectl delete`.
+6. Stop node 2. After the grace period it is NotReady, and its pods come back on nodes 1 and 3. The Service keeps answering.
+7. A NodePort Service answers on every node's IP.
+8. `sax k get/apply/delete/logs/exec` do the same as kubectl for these cases.
+
+**API types in the MVP:**
+- core/v1: Namespace, Node, Pod, Service, Endpoints, ConfigMap, Secret, Event, ServiceAccount (stub);
+- apps/v1: Deployment, ReplicaSet;
+- discovery.k8s.io/v1: EndpointSlice;
+- node.k8s.io/v1: RuntimeClass;
+- coordination.k8s.io/v1: Lease (node heartbeats).
+
+**Out of the MVP:**
+- 3 control-plane servers (HA): phase 2;
+- Ingress, PersistentVolumes, StatefulSet, DaemonSet, Job/CronJob: phase 2;
+- RBAC, CRDs, admission webhooks, server-side apply: phase 3;
+- Mac hosts: phase 2, as sax machines;
+- autoscaling, network policies: phase 4.
+
+### MVP steps (each is a PR with tests)
+
+| Step | Content |
+|---|---|
+| k0.0 | The `k` module skeleton: `kube/` Go module, the `sax-k` binary (`--module-version`, `server`, `agent`), `sax k` / `sxk` dispatch and the `sxk` link, the missing-module prompt, and the module in the build and the packages. |
+| k0.1 | The storage layer: a revisioned KV (bbolt) with list-at-revision, watch from a revision, compaction, transactions with compare-on-revision. Behaves like etcd's subset, so Raft can replace it later. |
+| k0.2 | API server core: TLS and client-certificate auth, discovery, generic REST storage for any registered type (CRUD, list options, watch, the three patches, the Table format, Status errors), defaulting and validation from `k8s.io/api`. Test: kubectl get/apply/delete for ConfigMaps and Namespaces. |
+| k0.3 | Controllers runtime: informers on our own watch, work queues, leader lock. Deployment → ReplicaSet → Pod (rolling updates, `kubectl rollout`), garbage collection by ownerReferences, Namespace deletion. |
+| k0.4 | Scheduler: filters (resources, nodeSelector, node affinity basics, taints/tolerations, runtimeClass support) and scoring (spread by node, then least allocated); binds pods. |
+| k1.1 | saxlet: registers its Node and a heartbeat Lease, watches its pods, runs container pods on the engine (sandbox + containers, init containers, env, ConfigMap/Secret env and volumes, emptyDir, hostPath, resources), restart policy, liveness/readiness/startup probes, status. |
+| k1.2 | saxlet streaming: `pods/log` (follow), `pods/exec` (WebSocket v5 and SPDY, as kubectl negotiates), proxied by the server. |
+| k1.3 | Micro-VM pods through saxvm; node labels and a capacity for VM pods. |
+| k2.1 | Networking: a pod CIDR per node, WireGuard between nodes (kernel WireGuard, or wireguard-go without it), routes, masquerade for egress. |
+| k2.2 | Services: EndpointSlice controller, ClusterIP and NodePort through nftables on every node, session affinity none/ClientIP. |
+| k2.3 | Cluster DNS in saxlet: `svc.cluster.local` names, pod resolv.conf, upstream forwarding. |
+| k3.1 | `sax k init` / `join` / `status` / `kubeconfig`, certificates and join tokens, systemd units in the packages, node lifecycle (NotReady, eviction after a timeout, pod rescheduling). |
+| k3.2 | `sax k` / `sxk` commands (get/apply/delete/describe/logs/exec/scale/rollout), the `k` module in the release (tarballs, `modules.json`, the `sax-k` deb/rpm, `sxk` link), and the 3-VM end-to-end test in CI. Release. |
+
+## 6. Phases after the MVP
+
+| Phase | Content |
+|---|---|
+| 2: production basics | 3 control-plane servers on Raft (HA) with backup/restore of the store; Ingress with a built-in controller and automatic TLS (ACME); PersistentVolumes with a local-path provisioner and sax volume backups; StatefulSet, DaemonSet, Job, CronJob, PodDisruptionBudget; port-forward and attach; Mac hosts as sax machines |
+| 3: the ecosystem | RBAC, ServiceAccounts and their tokens, admission webhooks, CRDs (apiextensions/v1), server-side apply; helm install and Argo CD work unchanged (CI tests); one VM per pod for saxvm, VM resource limits, faster VM start from snapshots |
+| 4: full compatibility | The CNCF conformance suite in CI, to 100%; HorizontalPodAutoscaler and metrics; NetworkPolicy; certification |
+| 5: sax experience | `sax cmm` deploys a compose project to the cluster; sax views with a tab per pod; MCP tools for agents; monitor alerts for pods and nodes; a dashboard |
+
+## 7. Testing
+
+- Unit tests with -race and 80%+ coverage for each package. The storage, watch and patch code get table tests modeled on Kubernetes' own cases.
+- API compatibility: CI runs the pinned real kubectl and helm against a server started in the test. Each row of section 3 has a test.
+- End to end: 3 Linux VMs. Locally, three OrbStack machines like the canary. In CI, three VMs or a nested-KVM runner for saxvm pods.
+- Conformance (phase 4): hydrophone/Sonobuoy runs, tracked as a pass count that only goes up.
+
+## 8. Risks
+
+| Risk | Mitigation |
+|---|---|
+| API surface creep: compatibility is large and subtle (watch, patch, Table output, error shapes) | The kubectl/helm tests in CI define "done"; reuse `k8s.io/apimachinery` for patches, selectors and serialization instead of rewriting them |
+| Storage correctness (revisions, watch, compaction), especially with Raft later | Build an etcd-like interface first, with a test suite we can run against both backends |
+| Networking across hosts and clouds (MTU, NAT, firewalls) | WireGuard with a fixed MTU; a `sax k status` check of each node pair; document the ports |
+| Micro-VMs need KVM; many cloud VMs have no nested virtualization | Advertise `saxvm` only where KVM works; container pods work everywhere |
+| Scope: this is a multi-year product | Every milestone ships something usable: the MVP is a real small cluster |
+
+## 9. Open questions
+
+1. Where the MVP's end-to-end CI runs: GitHub-hosted runners (no nested KVM, so container pods only) or a self-hosted runner for saxvm pods.
+2. License and notices for reused `k8s.io` code (Apache-2.0, like sax).
