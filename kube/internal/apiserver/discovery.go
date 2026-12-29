@@ -5,11 +5,17 @@ import (
 	"encoding/hex"
 	"net/http"
 
+	autoscalingv1 "k8s.io/api/autoscaling/v1"
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 func schemaGR() schema.GroupResource { return schema.GroupResource{} }
+
+// subresourceVerbs are what status and scale take.
+var subresourceVerbs = metav1.Verbs{"get", "patch", "update"}
 
 // apiVersions is /api: the core group's versions.
 func (s *Server) apiVersions(w http.ResponseWriter, r *http.Request) {
@@ -20,49 +26,115 @@ func (s *Server) apiVersions(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// groupList is /apis: no groups beyond the core one yet.
-func (s *Server) groupList(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, &metav1.APIGroupList{
-		TypeMeta: metav1.TypeMeta{Kind: "APIGroupList", APIVersion: "v1"},
-		Groups:   []metav1.APIGroup{},
-	})
+// apiGroup is gv's group, with gv as its only version.
+func apiGroup(gv schema.GroupVersion) metav1.APIGroup {
+	v := metav1.GroupVersionForDiscovery{GroupVersion: gv.String(), Version: gv.Version}
+	return metav1.APIGroup{TypeMeta: metav1.TypeMeta{Kind: "APIGroup", APIVersion: "v1"},
+		Name: gv.Group, Versions: []metav1.GroupVersionForDiscovery{v}, PreferredVersion: v}
 }
 
-// resourceList is /api/v1: the resources kubectl maps kinds and short
-// names to.
-func (s *Server) resourceList(w http.ResponseWriter, _ *http.Request) {
-	list := &metav1.APIResourceList{TypeMeta: metav1.TypeMeta{Kind: "APIResourceList", APIVersion: "v1"}, GroupVersion: "v1"}
-	for _, r := range s.order {
-		list.APIResources = append(list.APIResources, metav1.APIResource{
-			Name: r.plural, SingularName: r.singular, Namespaced: r.namespaced, Kind: r.gvk.Kind,
-			Verbs: verbs, ShortNames: r.shortNames,
-		})
+// groupList is /apis: the groups beyond the core one.
+func (s *Server) groupList(w http.ResponseWriter, _ *http.Request) {
+	list := &metav1.APIGroupList{TypeMeta: metav1.TypeMeta{Kind: "APIGroupList", APIVersion: "v1"}, Groups: []metav1.APIGroup{}}
+	for _, gv := range s.groupVersions {
+		g := apiGroup(gv)
+		g.TypeMeta = metav1.TypeMeta{}
+		list.Groups = append(list.Groups, g)
 	}
 	writeJSON(w, http.StatusOK, list)
 }
 
+// group is /apis/GROUP.
+func (s *Server) group(w http.ResponseWriter, r *http.Request) {
+	for _, gv := range s.groupVersions {
+		if gv.Group == r.PathValue("group") {
+			g := apiGroup(gv)
+			writeJSON(w, http.StatusOK, &g)
+			return
+		}
+	}
+	writeStatus(w, apierrors.NewNotFound(schema.GroupResource{Group: r.PathValue("group")}, ""))
+}
+
+// requestGV is the group version a discovery path names: /api/v1 or
+// /apis/GROUP/VERSION.
+func requestGV(r *http.Request) schema.GroupVersion {
+	if r.PathValue("version") == "" {
+		return corev1.SchemeGroupVersion
+	}
+	return schema.GroupVersion{Group: r.PathValue("group"), Version: r.PathValue("version")}
+}
+
+// resourceList is /api/v1 and /apis/GROUP/VERSION: the resources kubectl
+// maps kinds and short names to, with their subresources.
+func (s *Server) resourceList(w http.ResponseWriter, r *http.Request) {
+	gv := requestGV(r)
+	if s.byGV[gv] == nil {
+		writeStatus(w, apierrors.NewNotFound(schema.GroupResource{Group: gv.Group}, ""))
+		return
+	}
+	list := &metav1.APIResourceList{TypeMeta: metav1.TypeMeta{Kind: "APIResourceList", APIVersion: "v1"}, GroupVersion: gv.String()}
+	for _, res := range s.order {
+		if res.gvk.GroupVersion() != gv {
+			continue
+		}
+		list.APIResources = append(list.APIResources, metav1.APIResource{
+			Name: res.plural, SingularName: res.singular, Namespaced: res.namespaced, Kind: res.gvk.Kind,
+			Verbs: verbs, ShortNames: res.shortNames, Categories: res.categories,
+		})
+		for _, sub := range res.subresources() {
+			ar := metav1.APIResource{Name: res.plural + "/" + sub, Namespaced: res.namespaced, Kind: res.gvk.Kind, Verbs: subresourceVerbs}
+			if sub == "scale" {
+				ar.Group, ar.Version, ar.Kind = autoscalingv1.GroupName, "v1", "Scale"
+			}
+			list.APIResources = append(list.APIResources, ar)
+		}
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+// openAPIKey is gv's path in /openapi/v3: api/v1, apis/GROUP/VERSION.
+func openAPIKey(gv schema.GroupVersion) string {
+	if gv.Group == "" {
+		return "api/" + gv.Version
+	}
+	return "apis/" + gv.String()
+}
+
 // openAPIPaths is /openapi/v3: where each group version's document is.
 func (s *Server) openAPIPaths(w http.ResponseWriter, _ *http.Request) {
-	sum := sha256.Sum256(s.openAPIDoc())
-	writeJSON(w, http.StatusOK, map[string]any{"paths": map[string]any{
-		"api/v1": map[string]string{"serverRelativeURL": "/openapi/v3/api/v1?hash=" + hex.EncodeToString(sum[:8])},
-	}})
+	paths := map[string]any{}
+	for _, gv := range append([]schema.GroupVersion{corev1.SchemeGroupVersion}, s.groupVersions...) {
+		sum := sha256.Sum256(s.openAPIDoc(gv))
+		paths[openAPIKey(gv)] = map[string]string{"serverRelativeURL": "/openapi/v3/" + openAPIKey(gv) + "?hash=" + hex.EncodeToString(sum[:8])}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"paths": paths})
 }
 
-func (s *Server) openAPIv1(w http.ResponseWriter, _ *http.Request) {
+// openAPI is one group version's document.
+func (s *Server) openAPI(w http.ResponseWriter, r *http.Request) {
+	gv := requestGV(r)
+	if s.byGV[gv] == nil {
+		writeStatus(w, apierrors.NewNotFound(schema.GroupResource{Group: gv.Group}, ""))
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(s.openAPIDoc())
+	_, _ = w.Write(s.openAPIDoc(gv))
 }
 
-// openAPIDoc is core/v1's OpenAPI v3 document, as far as kubectl reads
-// it: each resource's create operation, its kind and its fieldValidation
-// parameter, which tells kubectl the server validates fields itself.
-func (s *Server) openAPIDoc() []byte {
+// openAPIDoc is gv's OpenAPI v3 document, as far as kubectl reads it:
+// each resource's create and patch operations, their kind and the
+// fieldValidation parameter, which tells kubectl the server validates
+// fields itself.
+func (s *Server) openAPIDoc(gv schema.GroupVersion) []byte {
 	paths := map[string]any{}
 	for _, r := range s.order {
-		path := "/api/v1/" + r.plural
+		if r.gvk.GroupVersion() != gv {
+			continue
+		}
+		path := "/" + openAPIKey(gv) + "/" + r.plural
 		if r.namespaced {
-			path = "/api/v1/namespaces/{namespace}/" + r.plural
+			path = "/" + openAPIKey(gv) + "/namespaces/{namespace}/" + r.plural
 		}
 		var params []map[string]any
 		for _, p := range []string{"dryRun", "fieldManager", "fieldValidation", "pretty"} {
@@ -70,7 +142,7 @@ func (s *Server) openAPIDoc() []byte {
 		}
 		op := func(id, action, code string) map[string]any {
 			return map[string]any{
-				"operationId":                     id + "CoreV1" + r.gvk.Kind,
+				"operationId":                     id + r.gvk.Kind,
 				"parameters":                      params,
 				"x-kubernetes-action":             action,
 				"x-kubernetes-group-version-kind": map[string]string{"group": r.gvk.Group, "version": r.gvk.Version, "kind": r.gvk.Kind},

@@ -111,7 +111,16 @@ func (s *Server) doCreate(r *http.Request, t target) (runtime.Object, []string, 
 	m.SetDeletionTimestamp(nil)
 	m.SetDeletionGracePeriodSeconds(nil)
 	m.SetGeneration(0)
+	if t.res.hasSpec {
+		m.SetGeneration(1)
+	}
 	m.SetManagedFields(nil)
+	if t.res.status {
+		if obj, err = clearStatus(t.res, obj); err != nil {
+			return nil, nil, apierrors.NewInternalError(err)
+		}
+		m, _ = meta.Accessor(obj)
+	}
 	t.res.prepare(obj, nil)
 	if err := validate(t.res, obj, nil); err != nil {
 		return nil, nil, err
@@ -175,7 +184,7 @@ func validate(res *resource, obj, old runtime.Object) error {
 
 // namespaceOpen checks that namespace ns exists and takes new objects.
 func (s *Server) namespaceOpen(t target, ns string) error {
-	nsRes := s.byPlural["namespaces"]
+	nsRes := s.namespaces
 	kv, err := s.st.Get(nsRes.key("", ns))
 	if errors.Is(err, store.ErrNotFound) {
 		return apierrors.NewNotFound(nsRes.groupResource(), ns)
@@ -254,6 +263,9 @@ func (s *Server) update(t target, o writeOptions, mutate func(cur runtime.Object
 		m.SetDeletionTimestamp(cm.GetDeletionTimestamp())
 		m.SetGeneration(cm.GetGeneration())
 		m.SetResourceVersion(cm.GetResourceVersion())
+		if obj, err = keepServerFields(t, obj, cur); err != nil {
+			return nil, apierrors.NewInternalError(err)
+		}
 		t.res.prepare(obj, cur)
 		if err := validate(t.res, obj, cur); err != nil {
 			return nil, err

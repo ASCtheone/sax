@@ -1,7 +1,7 @@
-// Package apiserver is sax k's Kubernetes-compatible API server: core/v1
-// Namespaces and ConfigMaps on sax's store, with discovery, list and
-// watch, the three patch types and kubectl's tables. kubectl works with it
-// for get, create, apply, edit, patch and delete.
+// Package apiserver is sax k's Kubernetes-compatible API server, on sax's
+// store: core/v1 Namespaces, ConfigMaps and Pods, apps/v1 Deployments and
+// ReplicaSets, with their status and scale subresources, discovery, list
+// and watch, the three patch types and kubectl's tables.
 package apiserver
 
 import (
@@ -11,8 +11,11 @@ import (
 	"net"
 	"net/http"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
+
+	corev1 "k8s.io/api/core/v1"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -47,20 +50,31 @@ type versionInfo struct {
 
 // Server serves the API from a store.
 type Server struct {
-	st       *store.Store
-	build    Build
-	now      func() time.Time
-	byPlural map[string]*resource
-	order    []*resource
+	st    *store.Store
+	build Build
+	now   func() time.Time
+	byGV  map[schema.GroupVersion]map[string]*resource
+	order []*resource
+	// groupVersions is the API groups' versions after core/v1, in order.
+	groupVersions []schema.GroupVersion
+	namespaces    *resource
 }
 
 // New is a server on st.
 func New(st *store.Store, b Build) *Server {
-	s := &Server{st: st, build: b, now: time.Now, byPlural: map[string]*resource{}}
+	s := &Server{st: st, build: b, now: time.Now, byGV: map[schema.GroupVersion]map[string]*resource{}}
 	for _, r := range resources() {
-		s.byPlural[r.plural] = r
+		gv := r.gvk.GroupVersion()
+		if s.byGV[gv] == nil {
+			s.byGV[gv] = map[string]*resource{}
+			if gv.Group != "" {
+				s.groupVersions = append(s.groupVersions, gv)
+			}
+		}
+		s.byGV[gv][r.plural] = r
 		s.order = append(s.order, r)
 	}
+	s.namespaces = s.byGV[corev1.SchemeGroupVersion]["namespaces"]
 	return s
 }
 
@@ -77,9 +91,13 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api", s.apiVersions)
 	mux.HandleFunc("GET /api/v1", s.resourceList)
 	mux.HandleFunc("GET /apis", s.groupList)
+	mux.HandleFunc("GET /apis/{group}", s.group)
+	mux.HandleFunc("GET /apis/{group}/{version}", s.resourceList)
 	mux.HandleFunc("GET /openapi/v3", s.openAPIPaths)
-	mux.HandleFunc("GET /openapi/v3/api/v1", s.openAPIv1)
+	mux.HandleFunc("GET /openapi/v3/api/v1", s.openAPI)
+	mux.HandleFunc("GET /openapi/v3/apis/{group}/{version}", s.openAPI)
 	mux.HandleFunc("/api/v1/", s.serveResource)
+	mux.HandleFunc("/apis/", s.serveResource)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeStatus(w, apierrors.NewNotFound(schema.GroupResource{}, ""))
 	})
@@ -100,26 +118,44 @@ func (s *Server) gitVersion() string {
 type target struct {
 	res      *resource
 	ns, name string
+	sub      string // a subresource: status, scale
 }
 
-// route parses /api/v1/... into a target.
+// route parses /api/v1/... and /apis/GROUP/VERSION/... into a target.
 func (s *Server) route(path string) (target, error) {
-	parts := strings.Split(strings.Trim(strings.TrimPrefix(path, "/api/v1/"), "/"), "/")
+	var gv schema.GroupVersion
+	var rest string
+	if r, ok := strings.CutPrefix(path, "/api/v1/"); ok {
+		gv, rest = corev1.SchemeGroupVersion, r
+	} else if parts := strings.SplitN(strings.TrimPrefix(path, "/apis/"), "/", 3); len(parts) == 3 {
+		gv, rest = schema.GroupVersion{Group: parts[0], Version: parts[1]}, parts[2]
+	}
+	byPlural := s.byGV[gv]
+	parts := strings.Split(strings.Trim(rest, "/"), "/")
 	var t target
 	plural := ""
-	switch {
-	case len(parts) == 1:
-		plural = parts[0]
-	case len(parts) == 2:
-		plural, t.name = parts[0], parts[1]
-	case len(parts) == 3 && parts[0] == "namespaces":
+	switch n := len(parts); {
+	case n >= 3 && n <= 5 && parts[0] == "namespaces" && byPlural[parts[2]] != nil && byPlural[parts[2]].namespaced:
 		t.ns, plural = parts[1], parts[2]
-	case len(parts) == 4 && parts[0] == "namespaces":
-		t.ns, plural, t.name = parts[1], parts[2], parts[3]
+		if n >= 4 {
+			t.name = parts[3]
+		}
+		if n == 5 {
+			t.sub = parts[4]
+		}
+	case n <= 3:
+		plural = parts[0]
+		if n >= 2 {
+			t.name = parts[1]
+		}
+		if n == 3 {
+			t.sub = parts[2]
+		}
 	}
-	t.res = s.byPlural[plural]
-	if t.res == nil || (t.ns != "" && !t.res.namespaced) || (t.name != "" && t.res.namespaced && t.ns == "") {
-		return target{}, apierrors.NewNotFound(schema.GroupResource{Resource: plural}, "")
+	t.res = byPlural[plural]
+	if t.res == nil || plural == "" || (t.ns != "" && !t.res.namespaced) || (t.name != "" && t.res.namespaced && t.ns == "") ||
+		(t.sub != "" && !slices.Contains(t.res.subresources(), t.sub)) {
+		return target{}, apierrors.NewNotFound(schema.GroupResource{Group: gv.Group, Resource: plural}, "")
 	}
 	return t, nil
 }
@@ -132,6 +168,12 @@ func (s *Server) serveResource(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	switch {
+	case t.sub == "scale":
+		s.serveScale(w, r, t)
+	case t.sub != "" && r.Method == http.MethodGet:
+		s.get(w, r, t)
+	case t.sub != "" && r.Method != http.MethodPut && r.Method != http.MethodPatch:
+		writeStatus(w, apierrors.NewMethodNotSupported(t.res.groupResource(), strings.ToLower(r.Method)))
 	case t.name == "" && r.Method == http.MethodGet && isTrue(q.Get("watch")):
 		s.watch(w, r, t)
 	case t.name == "" && r.Method == http.MethodGet:

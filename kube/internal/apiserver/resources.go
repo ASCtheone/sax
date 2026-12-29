@@ -31,6 +31,33 @@ type resource struct {
 	// columns and cells are kubectl get's table, after the name.
 	columns []metav1.TableColumnDefinition
 	cells   func(obj runtime.Object) []any
+	// status: a status subresource; writes to the object keep its status,
+	// and writes to /status change only that.
+	status bool
+	// hasSpec: metadata.generation counts the spec's changes.
+	hasSpec bool
+	// scale is the scale subresource, if there is one.
+	scale *scaler
+	// categories group resources for kubectl get (all).
+	categories []string
+}
+
+// scaler reads and sets an object's replica counts, for /scale.
+type scaler struct {
+	get func(obj runtime.Object) (spec, status int32, selector string)
+	set func(obj runtime.Object, replicas int32)
+}
+
+// subresources is the resource's subresource names.
+func (r *resource) subresources() []string {
+	var subs []string
+	if r.status {
+		subs = append(subs, "status")
+	}
+	if r.scale != nil {
+		subs = append(subs, "scale")
+	}
+	return subs
 }
 
 func (r *resource) groupResource() schema.GroupResource {
@@ -43,19 +70,22 @@ func (r *resource) key(ns, name string) string {
 }
 
 func (r *resource) prefix(ns string) string {
-	if r.namespaced && ns != "" {
-		return "/registry/" + r.plural + "/" + ns + "/"
+	base := "/registry/" + r.plural + "/" // core/v1's, as k0.2 stored them
+	if r.gvk.Group != "" {
+		base = "/registry/" + r.gvk.Group + "/" + r.plural + "/"
 	}
-	return "/registry/" + r.plural + "/"
+	if r.namespaced && ns != "" {
+		return base + ns + "/"
+	}
+	return base
 }
 
 // verbs every resource supports, for discovery.
 var verbs = metav1.Verbs{"create", "delete", "get", "list", "patch", "update", "watch"}
 
-// resources is what the server serves: core/v1 Namespaces and ConfigMaps
-// so far.
+// resources is what the server serves, in discovery's order.
 func resources() []*resource {
-	return []*resource{namespaces(), configMaps()}
+	return []*resource{namespaces(), configMaps(), pods(), deployments(), replicaSets()}
 }
 
 func namespaces() *resource {
@@ -64,6 +94,7 @@ func namespaces() *resource {
 		plural: "namespaces", singular: "namespace", shortNames: []string{"ns"},
 		newObj:    func() runtime.Object { return &corev1.Namespace{} },
 		validName: apivalidation.ValidateNamespaceName,
+		status:    true,
 		prepare: func(obj, old runtime.Object) {
 			ns := obj.(*corev1.Namespace)
 			if ns.Labels == nil {
@@ -75,10 +106,8 @@ func namespaces() *resource {
 				ns.Status = corev1.NamespaceStatus{Phase: corev1.NamespaceActive}
 				return
 			}
-			// spec and status are the server's (the finalize and status
-			// subresources)
-			o := old.(*corev1.Namespace)
-			ns.Spec, ns.Status = o.Spec, o.Status
+			// the spec (finalizers) is the server's: the finalize subresource
+			ns.Spec = old.(*corev1.Namespace).Spec
 		},
 		validate: func(runtime.Object, runtime.Object) field.ErrorList { return nil },
 		columns:  []metav1.TableColumnDefinition{{Name: "Status", Type: "string", Description: "The phase of the namespace."}},

@@ -257,7 +257,7 @@ func TestTerminatingNamespace(t *testing.T) {
 	s, h := testServer(t)
 	expect(t, do(t, h, http.MethodPost, "/api/v1/namespaces", map[string]any{"metadata": map[string]any{"name": "going"}}), 201, "")
 	// mark it terminating, as a deletion in progress does
-	res := s.byPlural["namespaces"]
+	res := s.namespaces
 	kv, err := s.st.Get(res.key("", "going"))
 	if err != nil {
 		t.Fatal(err)

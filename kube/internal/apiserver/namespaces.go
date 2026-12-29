@@ -19,7 +19,7 @@ var systemNamespaces = []string{metav1.NamespaceDefault, metav1.NamespaceSystem,
 
 // Init creates the system namespaces that don't exist yet.
 func (s *Server) Init() error {
-	res := s.byPlural["namespaces"]
+	res := s.namespaces
 	for _, name := range systemNamespaces {
 		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, UID: uuid.NewUUID(),
 			CreationTimestamp: metav1.NewTime(s.now().Truncate(1e9))}}
