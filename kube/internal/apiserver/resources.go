@@ -85,7 +85,7 @@ var verbs = metav1.Verbs{"create", "delete", "get", "list", "patch", "update", "
 
 // resources is what the server serves, in discovery's order.
 func resources() []*resource {
-	return []*resource{namespaces(), configMaps(), pods(), deployments(), replicaSets()}
+	return []*resource{namespaces(), configMaps(), pods(), deployments(), replicaSets(), leases()}
 }
 
 func namespaces() *resource {

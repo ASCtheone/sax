@@ -23,14 +23,17 @@ const ProgEnv = "SAX_PROG"
 
 const usage = `usage: sax k version                 this module's version
        sax k server [--listen ADDR] [--data-dir DIR] [--host NAME,...]
-                                     run the control plane (default 127.0.0.1:6443)
+                    [--controllers=false]
+                                     run the control plane (default 127.0.0.1:6443),
+                                     its controllers unless told not to
        sax k kubeconfig [--data-dir DIR] the admin's kubeconfig, for kubectl
        sax k agent                      run the node agent (coming in milestone k1)
 
 sax k runs clusters of containers and micro-VMs, with a Kubernetes-
 compatible API that kubectl talks to. It is being built (docs/plan/sax-k.md):
 so far the server stores Namespaces, ConfigMaps, Pods, Deployments and
-ReplicaSets, and nothing runs them yet.
+ReplicaSets, and its controllers roll Deployments out to ReplicaSets and
+Pods; nothing runs the pods yet.
 
   sax k server &
   sax k kubeconfig > ~/.kube/sax-k && KUBECONFIG=~/.kube/sax-k kubectl get ns`

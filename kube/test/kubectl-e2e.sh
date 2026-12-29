@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs sax k server and drives it with a real kubectl: what it supports so
 # far (Namespaces, ConfigMaps, Pods, Deployments and ReplicaSets: create,
-# apply, patch, scale, get, watch, delete).
+# apply, patch, scale, get, watch, delete; rollouts by the controllers).
 #   kube/test/kubectl-e2e.sh SAX_K_BINARY [WORKDIR]
 set -eu
 bin=${1:?usage: kubectl-e2e.sh SAX_K_BINARY [WORKDIR]}
@@ -10,7 +10,8 @@ port=${PORT:-16443}
 mkdir -p "$work"
 "$bin" k server --listen "127.0.0.1:$port" --data-dir "$work/data" >"$work/server.log" 2>&1 &
 pid=$!
-trap 'kill $pid 2>/dev/null || true' EXIT
+kpid=
+trap 'kill $pid $kpid 2>/dev/null || true' EXIT
 i=0
 until "$bin" k kubeconfig --data-dir "$work/data" >"$work/kubeconfig" 2>/dev/null && curl -fsk "https://127.0.0.1:$port/readyz" >/dev/null 2>&1; do
 	i=$((i + 1))
@@ -24,6 +25,28 @@ check() { # check WANT CMD...: CMD's output contains WANT
 	shift
 	out=$("$@" 2>&1) || fail "$* failed: $out"
 	case $out in *"$want"*) ;; *) fail "$*: want \"$want\" in: $out" ;; esac
+}
+eventually() { # eventually WANT CMD...: CMD's output comes to contain WANT
+	want=$1
+	shift
+	n=0
+	until out=$("$@" 2>&1) && case $out in *"$want"*) true ;; *) false ;; esac; do
+		n=$((n + 1))
+		[ $n -lt 100 ] || fail "$*: want \"$want\", last: $out"
+		sleep 0.3
+	done
+}
+# kubelet NS: until k1's node agent, mark NS's pending pods running and
+# ready, as a node would
+kubelet() {
+	while :; do
+		now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+		for p in $(kubectl -n "$1" get pods -o 'jsonpath={range .items[?(@.status.phase=="Pending")]}{.metadata.name}{" "}{end}' 2>/dev/null); do
+			kubectl -n "$1" patch pod "$p" --subresource=status --type=merge \
+				-p "{\"status\":{\"phase\":\"Running\",\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\",\"lastTransitionTime\":\"$now\"}]}}" >/dev/null 2>&1 || true
+		done
+		sleep 0.3
+	done
 }
 
 check 'Server Version: v1.37.0-sax.' kubectl version
@@ -61,15 +84,46 @@ kubectl -n demo delete cm w >/dev/null
 sleep 1
 kill $wpid 2>/dev/null || true
 check 'DELETED' cat "$work/watch.txt"
-# workloads (no controllers or nodes yet: nothing runs)
+# workloads: the controllers roll them out, the stand-in kubelet readies
+# their pods
+kubelet demo &
+kpid=$!
 check 'deployment.apps/web created' kubectl -n demo create deployment web --image=nginx:1.27 --replicas=2
+check 'successfully rolled out' kubectl -n demo rollout status deploy/web --timeout=60s
 check 'deployment.apps/web scaled' kubectl -n demo scale deploy web --replicas=3
+check 'successfully rolled out' kubectl -n demo rollout status deploy/web --timeout=60s
+check '3/3' kubectl -n demo get deploy web
 check 'deployment.apps/web image updated' kubectl -n demo set image deploy/web nginx=nginx:1.28
-check '3 3 nginx:1.28' kubectl -n demo get deploy web -o 'jsonpath={.spec.replicas} {.metadata.generation} {.spec.template.spec.containers[0].image}'
+check 'successfully rolled out' kubectl -n demo rollout status deploy/web --timeout=60s
+check '3 nginx:1.28' kubectl -n demo get deploy web -o 'jsonpath={.spec.replicas} {.spec.template.spec.containers[0].image}'
+eventually 'nginx:1.28 nginx:1.28 nginx:1.28 .' kubectl -n demo get pods -l app=web -o 'jsonpath={range .items[*]}{.spec.containers[0].image}{" "}{end}.'
+check '2         <none>' kubectl -n demo rollout history deploy/web
+check 'deployment.apps/web rolled back' kubectl -n demo rollout undo deploy/web
+check 'successfully rolled out' kubectl -n demo rollout status deploy/web --timeout=60s
+check '3 nginx:1.27' kubectl -n demo get deploy web -o 'jsonpath={.metadata.annotations.deployment\.kubernetes\.io/revision} {.spec.template.spec.containers[0].image}'
+check 'deployment.apps/web restarted' kubectl -n demo rollout restart deploy/web
+check 'successfully rolled out' kubectl -n demo rollout status deploy/web --timeout=60s
+check 'deployment.apps/web paused' kubectl -n demo rollout pause deploy/web
+kubectl -n demo set image deploy/web nginx=nginx:1.29 >/dev/null
+check '3' sh -c 'kubectl -n demo get rs -o name | wc -l'
+check 'deployment.apps/web resumed' kubectl -n demo rollout resume deploy/web
+check 'successfully rolled out' kubectl -n demo rollout status deploy/web --timeout=60s
+check 'deployment.apps/web scaled' kubectl -n demo scale deploy web --replicas=1
+eventually '1' sh -c 'kubectl -n demo get pods -l app=web -o name | wc -l'
+check 'replicaset.apps/web-' kubectl -n demo get all
+check 'deployment.apps "web" deleted' kubectl -n demo delete deploy web
+eventually 'No resources found' kubectl -n demo get rs,pods -l app=web
+check 'deployment.apps/keep created' kubectl -n demo create deployment keep --image=nginx:1.27
+check 'successfully rolled out' kubectl -n demo rollout status deploy/keep --timeout=60s
+check 'deployment.apps "keep" deleted' kubectl -n demo delete deploy keep --cascade=orphan
+sleep 1
+check 'keep-' kubectl -n demo get rs -l app=keep
 check 'pod/box created' kubectl -n demo run box --image=busybox -- sleep 3600
 check 'Pending' kubectl -n demo get pod box
-check 'deployment.apps/web' kubectl -n demo get all
+check 'replicaset.apps/keep-' kubectl -n demo get all
 check 'pod "box" deleted' kubectl -n demo delete pod box
+kill $kpid 2>/dev/null || true
+wait $kpid 2>/dev/null || true
 check 'namespace "demo" deleted' kubectl delete ns demo
 check 'No resources found' kubectl get cm -A
 check 'forbidden' sh -c 'kubectl delete ns default 2>&1 || true'

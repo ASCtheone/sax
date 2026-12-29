@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
+	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -28,6 +30,8 @@ const maxRetries = 5
 type writeOptions struct {
 	fv     fieldValidation
 	dryRun bool
+	// orphan: a delete removes dependents' references to the object
+	orphan bool
 }
 
 func parseWriteOptions(r *http.Request) (writeOptions, error) {
@@ -295,7 +299,7 @@ func (s *Server) delete(w http.ResponseWriter, r *http.Request, t target) {
 		writeStatus(w, err)
 		return
 	}
-	pre, err := deletePreconditions(r)
+	pre, policy, err := deleteOptions(r)
 	if err != nil {
 		writeStatus(w, err)
 		return
@@ -309,6 +313,7 @@ func (s *Server) delete(w http.ResponseWriter, r *http.Request, t target) {
 		s.writeObject(w, r, t.res, http.StatusOK, obj)
 		return
 	}
+	o.orphan = policy == metav1.DeletePropagationOrphan
 	obj, err := s.remove(t, t.ns, t.name, pre, o)
 	if err != nil {
 		writeStatus(w, err)
@@ -320,17 +325,34 @@ func (s *Server) delete(w http.ResponseWriter, r *http.Request, t target) {
 		Details: &metav1.StatusDetails{Name: t.name, Group: t.res.gvk.Group, Kind: t.res.plural, UID: m.GetUID()}})
 }
 
-// deletePreconditions reads DeleteOptions' preconditions from the body.
-func deletePreconditions(r *http.Request) (*metav1.Preconditions, error) {
+// propagationPolicies are what a delete may ask for. Foreground is
+// Background so far: the owner goes at once, its dependents after.
+var propagationPolicies = []metav1.DeletionPropagation{metav1.DeletePropagationBackground, metav1.DeletePropagationForeground, metav1.DeletePropagationOrphan}
+
+// deleteOptions reads DeleteOptions' preconditions and propagation policy
+// from the body, and the policy from the query.
+func deleteOptions(r *http.Request) (*metav1.Preconditions, metav1.DeletionPropagation, error) {
+	policy := metav1.DeletionPropagation(r.URL.Query().Get("propagationPolicy"))
 	body, err := bodyJSON(r)
-	if err != nil || len(bytes.TrimSpace(body)) == 0 {
-		return nil, err
+	if err != nil {
+		return nil, "", err
 	}
 	var opts metav1.DeleteOptions
-	if err := json.Unmarshal(body, &opts); err != nil {
-		return nil, apierrors.NewBadRequest("decode the DeleteOptions: " + err.Error())
+	if len(bytes.TrimSpace(body)) > 0 {
+		if err := json.Unmarshal(body, &opts); err != nil {
+			return nil, "", apierrors.NewBadRequest("decode the DeleteOptions: " + err.Error())
+		}
 	}
-	return opts.Preconditions, nil
+	if opts.PropagationPolicy != nil {
+		policy = *opts.PropagationPolicy
+	}
+	if opts.OrphanDependents != nil && *opts.OrphanDependents { // the deprecated form
+		policy = metav1.DeletePropagationOrphan
+	}
+	if policy != "" && !slices.Contains(propagationPolicies, policy) {
+		return nil, "", apierrors.NewBadRequest(fmt.Sprintf("propagationPolicy %q is not one of %v", policy, propagationPolicies))
+	}
+	return opts.Preconditions, policy, nil
 }
 
 // remove deletes an object, checking the preconditions, and returns it as
@@ -352,6 +374,20 @@ func (s *Server) remove(t target, ns, name string, pre *metav1.Preconditions, o 
 		if o.dryRun {
 			return cur, nil
 		}
+		if o.orphan {
+			// mark it going first, so no controller adopts what it
+			// orphans, then orphan, then delete
+			if kv, err = s.markDeleting(t, key, cur, kv.ModRevision); errors.Is(err, store.ErrConflict) {
+				continue
+			} else if err != nil {
+				return nil, err
+			}
+			m, _ := meta.Accessor(cur)
+			if err := s.orphanDependents(ns, m.GetUID()); err != nil {
+				return nil, err
+			}
+			o.orphan = false
+		}
 		gone, err := s.st.Delete(key, kv.ModRevision)
 		if errors.Is(err, store.ErrConflict) {
 			continue
@@ -362,6 +398,25 @@ func (s *Server) remove(t target, ns, name string, pre *metav1.Preconditions, o 
 		return t.res.decodeStored(gone)
 	}
 	return nil, storeErr(t, name, store.ErrConflict)
+}
+
+// markDeleting sets cur's deletionTimestamp, stored at revision rev.
+func (s *Server) markDeleting(t target, key string, cur runtime.Object, rev int64) (store.KeyValue, error) {
+	m, _ := meta.Accessor(cur)
+	if m.GetDeletionTimestamp() != nil {
+		return s.st.Get(key)
+	}
+	now := metav1.NewTime(s.now().Truncate(time.Second))
+	m.SetDeletionTimestamp(&now)
+	data, err := encodeStored(cur)
+	if err != nil {
+		return store.KeyValue{}, apierrors.NewInternalError(err)
+	}
+	kv, err := s.st.Update(key, data, rev)
+	if err != nil && !errors.Is(err, store.ErrConflict) {
+		return kv, storeErr(t, m.GetName(), err)
+	}
+	return kv, err
 }
 
 func checkPreconditions(t target, obj runtime.Object, pre *metav1.Preconditions) error {
