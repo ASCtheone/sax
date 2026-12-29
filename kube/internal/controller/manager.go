@@ -1,0 +1,128 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"time"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/informers"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/leaderelection"
+	"k8s.io/client-go/tools/leaderelection/resourcelock"
+)
+
+// LeaseName is the Lease in kube-system the controllers' leader holds.
+const LeaseName = "sax-k-controller-manager"
+
+// Options are how the controllers run.
+type Options struct {
+	// Identity is this process's, in the lease.
+	Identity string
+	// Logf logs; nil discards.
+	Logf Logf
+	// Now is the clock; nil is time.Now.
+	Now func() time.Time
+	// LeaseDuration, RenewDeadline and RetryPeriod are leader election's
+	// timings; zero is 15s, 10s and 2s.
+	LeaseDuration, RenewDeadline, RetryPeriod time.Duration
+	// Workers is each controller's workers; zero is 5.
+	Workers int
+}
+
+func (o *Options) defaults() {
+	if o.Logf == nil {
+		o.Logf = func(string, ...any) {}
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.LeaseDuration == 0 {
+		o.LeaseDuration, o.RenewDeadline, o.RetryPeriod = 15*time.Second, 10*time.Second, 2*time.Second
+	}
+	if o.Workers == 0 {
+		o.Workers = 5
+	}
+}
+
+// Run runs the controllers while this process leads, until ctx ends,
+// standing for election again if it loses the lease.
+func Run(ctx context.Context, client kubernetes.Interface, o Options) error {
+	o.defaults()
+	if o.Identity == "" {
+		return errors.New("controllers: an identity is required")
+	}
+	lock := &resourcelock.LeaseLock{
+		LeaseMeta:  metav1.ObjectMeta{Namespace: metav1.NamespaceSystem, Name: LeaseName},
+		Client:     client.CoordinationV1(),
+		LockConfig: resourcelock.ResourceLockConfig{Identity: o.Identity},
+	}
+	for ctx.Err() == nil {
+		le, err := leaderelection.NewLeaderElector(leaderelection.LeaderElectionConfig{
+			Lock: lock, Name: LeaseName, ReleaseOnCancel: true,
+			LeaseDuration: o.LeaseDuration, RenewDeadline: o.RenewDeadline, RetryPeriod: o.RetryPeriod,
+			Callbacks: leaderelection.LeaderCallbacks{
+				OnStartedLeading: func(ctx context.Context) {
+					o.Logf("controllers: leading as %s", o.Identity)
+					if err := runControllers(ctx, client, o); err != nil {
+						o.Logf("controllers: %v", err)
+					}
+				},
+				OnStoppedLeading: func() { o.Logf("controllers: no longer leading") },
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("controllers: %w", err)
+		}
+		le.Run(ctx)
+	}
+	return nil
+}
+
+// runControllers runs the controllers until ctx ends.
+func runControllers(ctx context.Context, client kubernetes.Interface, o Options) error {
+	f := informers.NewSharedInformerFactory(client, 0)
+	rs, err := newReplicaSets(client, f, o.Now, o.Logf)
+	if err != nil {
+		return err
+	}
+	d, err := newDeployments(client, f, o.Now, o.Logf)
+	if err != nil {
+		return err
+	}
+	g, err := newGC(client, f, o.Logf)
+	if err != nil {
+		return err
+	}
+	f.Start(ctx.Done())
+	defer f.Shutdown()
+	for typ, ok := range f.WaitForCacheSync(ctx.Done()) {
+		if !ok {
+			return fmt.Errorf("the %v cache didn't sync", typ)
+		}
+	}
+	done := make(chan struct{}, 3)
+	for _, l := range []*loop{rs.loop, d.loop, g.loop} {
+		go func() {
+			l.run(ctx, o.Workers)
+			done <- struct{}{}
+		}()
+	}
+	for range 3 {
+		<-done
+	}
+	return nil
+}
+
+// Config is a client configuration for the API server through dial: the
+// server's own connection to itself (apiserver.PipeListener), in JSON.
+func Config(dial func(ctx context.Context, network, address string) (net.Conn, error)) *rest.Config {
+	return &rest.Config{
+		Host: "http://sax-k-internal", Dial: dial, UserAgent: "sax-k-controllers",
+		ContentConfig: rest.ContentConfig{ContentType: "application/json", AcceptContentTypes: "application/json"},
+		QPS:           -1, // no client-side rate limit: the server is in the process
+	}
+}

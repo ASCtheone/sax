@@ -4,13 +4,20 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"k8s.io/apimachinery/pkg/util/rand"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/klog/v2"
+
 	"github.com/asc/sax/kube/internal/apiserver"
+	"github.com/asc/sax/kube/internal/controller"
 	"github.com/asc/sax/kube/internal/pki"
 	"github.com/asc/sax/kube/internal/store"
 )
@@ -23,6 +30,7 @@ func server(ctx context.Context, args []string, e Env) error {
 	listen := fs.String("listen", defaultListen, "")
 	dir := fs.String("data-dir", e.DataDir, "")
 	hostList := fs.String("host", "", "")
+	controllers := fs.Bool("controllers", true, "")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -63,13 +71,53 @@ func server(ctx context.Context, args []string, e Env) error {
 	if err != nil {
 		return err
 	}
-	go srv.Compact(ctx, compactEvery, func(f string, a ...any) { fmt.Fprintf(e.ErrOut, "sax k server: "+f+"\n", a...) })
+	logf := func(f string, a ...any) { fmt.Fprintf(e.ErrOut, "sax k server: "+f+"\n", a...) }
+	go srv.Compact(ctx, compactEvery, logf)
+	if *controllers {
+		stop, err := startControllers(ctx, srv, logf, e.ErrOut)
+		if err != nil {
+			return err
+		}
+		defer stop()
+	}
 	fmt.Fprintf(e.ErrOut, "sax k server %s: serving on https://%s, kubeconfig in %s (sax k kubeconfig)\n",
 		e.Build.Version, l.Addr(), filepath.Join(*dir, kubeconfigFile))
 	if e.Ready != nil {
 		e.Ready("https://" + l.Addr().String())
 	}
 	return apiserver.Serve(ctx, l, &http.Server{Handler: apiserver.Authenticated(srv.Handler()), TLSConfig: tlsConf})
+}
+
+// startControllers runs the controllers in this process, connected to
+// srv in memory; stop stops them and that connection.
+func startControllers(ctx context.Context, srv *apiserver.Server, logf controller.Logf, errOut io.Writer) (stop func(), err error) {
+	// client-go logs through klog: its warnings and errors, to our log
+	klog.SetSlogLogger(slog.New(slog.NewTextHandler(errOut, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	// the connection outlives the controllers, which release their lease
+	// through it as they stop
+	serveCtx, stopServing := context.WithCancel(context.WithoutCancel(ctx))
+	ctx, cancel := context.WithCancel(ctx)
+	pipe := apiserver.NewPipeListener()
+	served := make(chan error, 1)
+	go func() { served <- apiserver.Serve(serveCtx, pipe, &http.Server{Handler: srv.Handler()}) }()
+	client, err := kubernetes.NewForConfig(controller.Config(pipe.DialContext))
+	if err != nil {
+		cancel()
+		stopServing()
+		<-served
+		return nil, err
+	}
+	host, _ := os.Hostname()
+	ran := make(chan error, 1)
+	go func() {
+		ran <- controller.Run(ctx, client, controller.Options{Identity: host + "_" + rand.String(8), Logf: logf})
+	}()
+	return func() {
+		cancel()
+		<-ran
+		stopServing()
+		<-served
+	}, nil
 }
 
 // hostsFor is the names the server certificate is for, the one the
