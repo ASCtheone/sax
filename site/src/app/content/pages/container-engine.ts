@@ -156,6 +156,43 @@ sax cm context                   # or: export DOCKER_HOST=unix:///run/sax/engine
       text:
         'Published ports survive engine restarts: under systemd the engine keeps its listening sockets in the unit\'s descriptor store, so upgrades and restarts do not close them. This needs systemd 254 or later. See [Zero-downtime updates](/guide/compose-rollout).',
     },
+    { kind: 'h2', text: 'Run a container' },
+    {
+      kind: 'p',
+      text:
+        '`sax cm run` runs one container from an image, as `docker run` does, with no compose file and no docker CLI. It pulls a missing image with the login [sax cm login](/guide/compose#private-registries) saved for its registry. Attached, the output streams to your terminal and sax exits with the container\'s exit code; Ctrl-C stops it. Flags go before the image: what follows it is the command.',
+    },
+    {
+      kind: 'code',
+      lang: 'bash',
+      code: `sax cm run --rm hello-world
+sax cm run --rm -it alpine sh                  # a shell
+echo hi | sax cm run --rm -i alpine cat        # stdin
+sax cm run -d --name web -p 8080:80 --restart unless-stopped nginx`,
+    },
+    {
+      kind: 'table',
+      head: ['Flag', 'What it does'],
+      rows: [
+        ['`-d`, `--detach`', 'Run in the background and print the container ID.'],
+        ['`--rm`', 'Remove the container when it exits.'],
+        ['`-i`, `-t` (`-it`)', 'Keep stdin open; give it a terminal.'],
+        ['`--name NAME`', 'Name the container.'],
+        ['`-p [[ip:]host:]container[/proto]`', 'Publish a port.'],
+        ['`-e KEY=VALUE`', 'Set a variable; a bare `KEY` takes your shell\'s value.'],
+        ['`-v SRC:DST[:ro]`', 'Bind a path or a named volume.'],
+        ['`-l KEY=VALUE`, `--network NET`', 'Add a label; join a network.'],
+        ['`-u USER`, `-w DIR`, `--entrypoint CMD`', 'Run as a user, in a directory, with another entrypoint (`""` for none).'],
+        ['`--restart POLICY`', '`no`, `always`, `unless-stopped` or `on-failure[:N]`.'],
+        ['`--pull POLICY`', '`missing` (default), `always` or `never`.'],
+        ['`--machine NAME`', 'Run on another machine.'],
+      ],
+    },
+    {
+      kind: 'p',
+      text:
+        'For a long-running service, prefer a compose file and [sax cmm](/guide/compose): it keeps the settings in a file, and adds zero-downtime updates, backups and a systemd unit.',
+    },
     { kind: 'h2', text: 'Rootless mode' },
     {
       kind: 'p',

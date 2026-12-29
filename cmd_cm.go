@@ -21,6 +21,8 @@ import (
 
 const cmUsage = `usage: sax cm build [--machine name] [docker build flags] PATH
                                              build a Dockerfile on the machine's BuildKit
+       sax cm run [-d] [--rm] [-it] [-p ...] [-e ...] [-v ...] IMAGE [CMD...]
+                                             run one container from an image (docker run)
        sax cm context [name|ls|rm|default]  point the docker CLI at a machine
        sax cm sandbox run|ls|rm ...         agent sandboxes: egress allow-list, workspace at the same path
        sax cm image new|build|dockerfile|catalog  agent images: languages, tools and agent CLIs
@@ -72,6 +74,9 @@ func doCM(args []string) {
 	}
 	if len(args) > 0 && args[0] == "volume" {
 		os.Exit(doCMVolume(args[1:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	if len(args) > 0 && args[0] == "run" {
+		os.Exit(doCMRun(args[1:], terminalRunIO()))
 	}
 	if len(args) > 0 && (args[0] == "login" || args[0] == "logout") {
 		os.Exit(doCMLogin(args[0], args[1:], terminalLoginIO()))
