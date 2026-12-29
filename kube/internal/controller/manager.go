@@ -97,6 +97,10 @@ func runControllers(ctx context.Context, client kubernetes.Interface, o Options)
 	if err != nil {
 		return err
 	}
+	sch, err := newScheduler(client, f, o.Logf)
+	if err != nil {
+		return err
+	}
 	f.Start(ctx.Done())
 	defer f.Shutdown()
 	for typ, ok := range f.WaitForCacheSync(ctx.Done()) {
@@ -104,14 +108,19 @@ func runControllers(ctx context.Context, client kubernetes.Interface, o Options)
 			return fmt.Errorf("the %v cache didn't sync", typ)
 		}
 	}
-	done := make(chan struct{}, 3)
-	for _, l := range []*loop{rs.loop, d.loop, g.loop} {
+	loops := []*loop{rs.loop, d.loop, g.loop, sch.loop}
+	done := make(chan struct{}, len(loops))
+	for _, l := range loops {
+		n := o.Workers
+		if l == sch.loop {
+			n = 1 // one pod at a time: each placement counts in the next
+		}
 		go func() {
-			l.run(ctx, o.Workers)
+			l.run(ctx, n)
 			done <- struct{}{}
 		}()
 	}
-	for range 3 {
+	for range loops {
 		<-done
 	}
 	return nil

@@ -6,6 +6,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apivalidation "k8s.io/apimachinery/pkg/api/validation"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -34,12 +35,19 @@ type resource struct {
 	// status: a status subresource; writes to the object keep its status,
 	// and writes to /status change only that.
 	status bool
+	// statusOnCreate: a create keeps the status it is given (nodes').
+	statusOnCreate bool
+	// binding: a pods/binding subresource, for the scheduler.
+	binding bool
 	// hasSpec: metadata.generation counts the spec's changes.
 	hasSpec bool
 	// scale is the scale subresource, if there is one.
 	scale *scaler
 	// categories group resources for kubectl get (all).
 	categories []string
+	// fields are the object's fields a fieldSelector can use, beyond
+	// metadata.name and metadata.namespace.
+	fields func(obj runtime.Object) fields.Set
 }
 
 // scaler reads and sets an object's replica counts, for /scale.
@@ -56,6 +64,9 @@ func (r *resource) subresources() []string {
 	}
 	if r.scale != nil {
 		subs = append(subs, "scale")
+	}
+	if r.binding {
+		subs = append(subs, "binding")
 	}
 	return subs
 }
@@ -85,7 +96,7 @@ var verbs = metav1.Verbs{"create", "delete", "get", "list", "patch", "update", "
 
 // resources is what the server serves, in discovery's order.
 func resources() []*resource {
-	return []*resource{namespaces(), configMaps(), pods(), deployments(), replicaSets(), leases()}
+	return []*resource{namespaces(), configMaps(), pods(), nodes(), deployments(), replicaSets(), leases()}
 }
 
 func namespaces() *resource {

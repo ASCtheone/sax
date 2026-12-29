@@ -11,6 +11,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/kubernetes"
@@ -88,9 +89,26 @@ func (c *cluster) run(id string) context.CancelFunc {
 	return stop
 }
 
-// kubelet marks every pending pod running and ready, as a node would,
-// until the test ends.
+// node registers a ready node.
+func (c *cluster) node(name string, labels map[string]string, cpu string, taints ...corev1.Taint) {
+	c.t.Helper()
+	n := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: labels},
+		Spec:       corev1.NodeSpec{Taints: taints},
+		Status:     corev1.NodeStatus{Conditions: []corev1.NodeCondition{{Type: corev1.NodeReady, Status: corev1.ConditionTrue}}},
+	}
+	if cpu != "" {
+		n.Status.Allocatable = corev1.ResourceList{corev1.ResourceCPU: resource.MustParse(cpu), corev1.ResourceMemory: resource.MustParse("1Gi")}
+	}
+	if _, err := c.client.CoreV1().Nodes().Create(c.ctx, n, metav1.CreateOptions{}); err != nil {
+		c.t.Fatal(err)
+	}
+}
+
+// kubelet registers node n1 and marks every pod bound to a node running
+// and ready, as the node would, until the test ends.
 func (c *cluster) kubelet() {
+	c.node("n1", nil, "")
 	ctx, cancel := context.WithCancel(c.ctx)
 	c.t.Cleanup(cancel)
 	go func() {
@@ -99,7 +117,7 @@ func (c *cluster) kubelet() {
 			if err == nil {
 				for i := range pods.Items {
 					p := &pods.Items[i]
-					if p.Status.Phase != corev1.PodPending {
+					if p.Status.Phase != corev1.PodPending || p.Spec.NodeName == "" {
 						continue
 					}
 					p.Status.Phase = corev1.PodRunning

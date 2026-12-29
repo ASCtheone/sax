@@ -31,9 +31,9 @@ const usage = `usage: sax k version                 this module's version
 
 sax k runs clusters of containers and micro-VMs, with a Kubernetes-
 compatible API that kubectl talks to. It is being built (docs/plan/sax-k.md):
-so far the server stores Namespaces, ConfigMaps, Pods, Deployments and
-ReplicaSets, and its controllers roll Deployments out to ReplicaSets and
-Pods; nothing runs the pods yet.
+so far the server stores Namespaces, ConfigMaps, Nodes, Pods, Deployments
+and ReplicaSets; its controllers roll Deployments out to ReplicaSets and
+Pods, and its scheduler binds pods to nodes. Nothing runs the pods yet.
 
   sax k server &
   sax k kubeconfig > ~/.kube/sax-k && KUBECONFIG=~/.kube/sax-k kubectl get ns`

@@ -84,6 +84,9 @@ func (s *Server) resourceList(w http.ResponseWriter, r *http.Request) {
 		})
 		for _, sub := range res.subresources() {
 			ar := metav1.APIResource{Name: res.plural + "/" + sub, Namespaced: res.namespaced, Kind: res.gvk.Kind, Verbs: subresourceVerbs}
+			if sub == "binding" {
+				ar.Kind, ar.Verbs = "Binding", metav1.Verbs{"create"}
+			}
 			if sub == "scale" {
 				ar.Group, ar.Version, ar.Kind = autoscalingv1.GroupName, "v1", "Scale"
 			}

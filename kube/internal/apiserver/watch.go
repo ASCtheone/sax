@@ -30,7 +30,7 @@ const initialEventsEnd = "k8s.io/initial-events-end"
 // come first, as ADDED.
 func (s *Server) watch(w http.ResponseWriter, r *http.Request, t target) {
 	q := r.URL.Query()
-	sel, err := parseSelector(q)
+	sel, err := parseSelector(q, t.res)
 	if err != nil {
 		writeStatus(w, err)
 		return
@@ -61,6 +61,25 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request, t target) {
 		writeStatus(w, apierrors.NewBadRequest(fmt.Sprintf("invalid resourceVersion %q", rv)))
 		return
 	}
+	// a filtered watch tracks what the client has, to tell it when an
+	// object enters the selection (ADDED) or leaves it (DELETED)
+	var have map[string]bool
+	if !sel.empty() {
+		have = map[string]bool{}
+		if initial == nil {
+			page, err := s.collect(t, sel, from, "", 0)
+			if err != nil {
+				writeStatus(w, err)
+				return
+			}
+			for _, obj := range page.items {
+				have[objectKey(t.res, obj)] = true
+			}
+		}
+		for _, obj := range initial {
+			have[objectKey(t.res, obj)] = true
+		}
+	}
 	events, err := s.st.Watch(ctx, t.res.prefix(t.ns), from)
 	ws := &watchStream{s: s, w: w, res: t.res, table: wantsTable(r), include: q.Get("includeObject")}
 	w.Header().Set("Content-Type", "application/json")
@@ -86,7 +105,12 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request, t target) {
 			return
 		}
 	}
-	ws.follow(t, sel, events)
+	ws.follow(t, sel, have, events)
+}
+
+func objectKey(res *resource, obj runtime.Object) string {
+	m, _ := meta.Accessor(obj)
+	return res.key(m.GetNamespace(), m.GetName())
 }
 
 // watchStream writes a watch's events.
@@ -99,7 +123,9 @@ type watchStream struct {
 	started bool // a Table's columns went with the first event
 }
 
-func (ws *watchStream) follow(t target, sel selector, events <-chan store.Event) {
+// follow streams events; with have (a filtered watch), an object that
+// comes to match is ADDED, and one that stops matching DELETED.
+func (ws *watchStream) follow(t target, sel selector, have map[string]bool, events <-chan store.Event) {
 	for ev := range events {
 		if ev.Err != nil {
 			ws.fail(storeErr(t, "", ev.Err))
@@ -110,10 +136,26 @@ func (ws *watchStream) follow(t target, sel selector, events <-chan store.Event)
 			ws.fail(apierrors.NewInternalError(err))
 			return
 		}
-		if !sel.matches(obj) {
+		typ := eventType(ev.Type)
+		if have != nil {
+			k, had, now := ev.KV.Key, have[ev.KV.Key], ev.Type != store.Deleted && sel.matches(obj)
+			switch {
+			case now && !had:
+				typ = watch.Added
+			case had && !now:
+				typ = watch.Deleted
+			case !now:
+				continue
+			}
+			if now {
+				have[k] = true
+			} else {
+				delete(have, k)
+			}
+		} else if !sel.matches(obj) {
 			continue
 		}
-		if !ws.send(eventType(ev.Type), obj) {
+		if !ws.send(typ, obj) {
 			return
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	apivalidation "k8s.io/apimachinery/pkg/api/validation"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -20,7 +21,7 @@ func pods() *resource {
 		plural: "pods", singular: "pod", namespaced: true, shortNames: []string{"po"}, categories: []string{"all"},
 		newObj:    func() runtime.Object { return &corev1.Pod{} },
 		validName: apivalidation.NameIsDNSSubdomain,
-		status:    true, hasSpec: true,
+		status:    true, hasSpec: true, binding: true,
 		prepare: func(obj, old runtime.Object) {
 			p := obj.(*corev1.Pod)
 			defaultPodSpec(&p.Spec)
@@ -29,10 +30,17 @@ func pods() *resource {
 			}
 		},
 		validate: validatePod,
+		fields: func(obj runtime.Object) fields.Set {
+			p := obj.(*corev1.Pod)
+			return fields.Set{"spec.nodeName": p.Spec.NodeName, "status.phase": string(p.Status.Phase),
+				"spec.schedulerName": p.Spec.SchedulerName, "spec.restartPolicy": string(p.Spec.RestartPolicy)}
+		},
 		columns: []metav1.TableColumnDefinition{
 			{Name: "Ready", Type: "string", Description: "The containers ready, of all."},
 			{Name: "Status", Type: "string", Description: "The pod's phase, or why it isn't running."},
 			{Name: "Restarts", Type: "string", Description: "The containers' restarts."},
+			{Name: "IP", Type: "string", Priority: 1, Description: "The pod's IP."},
+			{Name: "Node", Type: "string", Priority: 1, Description: "The node it runs on."},
 		},
 		cells: func(obj runtime.Object) []any {
 			p := obj.(*corev1.Pod)
@@ -43,7 +51,8 @@ func pods() *resource {
 				}
 				restarts += c.RestartCount
 			}
-			return []any{fmt.Sprintf("%d/%d", ready, len(p.Spec.Containers)), podStatus(p), fmt.Sprint(restarts)}
+			return []any{fmt.Sprintf("%d/%d", ready, len(p.Spec.Containers)), podStatus(p), fmt.Sprint(restarts),
+				orNone(p.Status.PodIP), orNone(p.Spec.NodeName)}
 		},
 	}
 }
@@ -239,4 +248,11 @@ func validateContainer(c *corev1.Container, path *field.Path, names sets.Set[str
 		}
 	}
 	return errs
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "<none>"
+	}
+	return s
 }

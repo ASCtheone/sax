@@ -36,12 +36,14 @@ eventually() { # eventually WANT CMD...: CMD's output comes to contain WANT
 		sleep 0.3
 	done
 }
-# kubelet NS: until k1's node agent, mark NS's pending pods running and
-# ready, as a node would
+# kubelet NS: until k1's node agent, mark NS's pending pods that are
+# bound to a node running and ready, as the node would
 kubelet() {
 	while :; do
 		now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-		for p in $(kubectl -n "$1" get pods -o 'jsonpath={range .items[?(@.status.phase=="Pending")]}{.metadata.name}{" "}{end}' 2>/dev/null); do
+		for pn in $(kubectl -n "$1" get pods -o 'jsonpath={range .items[?(@.status.phase=="Pending")]}{.metadata.name}={.spec.nodeName}{" "}{end}' 2>/dev/null); do
+			p=${pn%%=*}
+			[ -n "${pn#*=}" ] || continue
 			kubectl -n "$1" patch pod "$p" --subresource=status --type=merge \
 				-p "{\"status\":{\"phase\":\"Running\",\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\",\"lastTransitionTime\":\"$now\"}]}}" >/dev/null 2>&1 || true
 		done
@@ -84,8 +86,21 @@ kubectl -n demo delete cm w >/dev/null
 sleep 1
 kill $wpid 2>/dev/null || true
 check 'DELETED' cat "$work/watch.txt"
-# workloads: the controllers roll them out, the stand-in kubelet readies
-# their pods
+# a node (registered as k1's agent will), the scheduler, and workloads:
+# the controllers roll them out, the stand-in kubelet readies their pods
+cat >"$work/node.yaml" <<'YAML'
+apiVersion: v1
+kind: Node
+metadata:
+  name: node-1
+  labels: {node-role.kubernetes.io/worker: ""}
+status:
+  conditions: [{type: Ready, status: "True"}]
+  allocatable: {cpu: "2", memory: 2Gi, pods: "20"}
+  nodeInfo: {kubeletVersion: v1.37.0-sax.e2e}
+YAML
+check 'node/node-1 created' kubectl apply -f "$work/node.yaml"
+check 'node-1   Ready    worker' kubectl get nodes
 kubelet demo &
 kpid=$!
 check 'deployment.apps/web created' kubectl -n demo create deployment web --image=nginx:1.27 --replicas=2
@@ -93,6 +108,7 @@ check 'successfully rolled out' kubectl -n demo rollout status deploy/web --time
 check 'deployment.apps/web scaled' kubectl -n demo scale deploy web --replicas=3
 check 'successfully rolled out' kubectl -n demo rollout status deploy/web --timeout=60s
 check '3/3' kubectl -n demo get deploy web
+check 'node-1' kubectl -n demo get pods -o wide
 check 'deployment.apps/web image updated' kubectl -n demo set image deploy/web nginx=nginx:1.28
 check 'successfully rolled out' kubectl -n demo rollout status deploy/web --timeout=60s
 check '3 nginx:1.28' kubectl -n demo get deploy web -o 'jsonpath={.spec.replicas} {.spec.template.spec.containers[0].image}'
@@ -118,8 +134,13 @@ check 'successfully rolled out' kubectl -n demo rollout status deploy/keep --tim
 check 'deployment.apps "keep" deleted' kubectl -n demo delete deploy keep --cascade=orphan
 sleep 1
 check 'keep-' kubectl -n demo get rs -l app=keep
+check 'node/node-1 cordoned' kubectl cordon node-1
+check 'Ready,SchedulingDisabled' kubectl get nodes
 check 'pod/box created' kubectl -n demo run box --image=busybox -- sleep 3600
-check 'Pending' kubectl -n demo get pod box
+eventually '1 node(s) were unschedulable' kubectl -n demo get pod box -o 'jsonpath={.status.conditions[0].message}'
+check 'node/node-1 uncordoned' kubectl uncordon node-1
+eventually 'node-1' kubectl -n demo get pod box -o 'jsonpath={.spec.nodeName}'
+
 check 'replicaset.apps/keep-' kubectl -n demo get all
 check 'pod "box" deleted' kubectl -n demo delete pod box
 kill $kpid 2>/dev/null || true

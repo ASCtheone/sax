@@ -36,12 +36,27 @@ func (s *Server) get(w http.ResponseWriter, r *http.Request, t target) {
 type selector struct {
 	labels labels.Selector
 	fields fields.Selector
+	res    *resource
 }
 
-// selectableFields are the fields a fieldSelector can use.
-var selectableFields = map[string]bool{"metadata.name": true, "metadata.namespace": true}
+// fieldsOf is obj's fields a fieldSelector can use: its name and
+// namespace, and the resource's own.
+func fieldsOf(res *resource, obj runtime.Object) fields.Set {
+	m, err := meta.Accessor(obj)
+	if err != nil {
+		return fields.Set{}
+	}
+	set := fields.Set{"metadata.name": m.GetName(), "metadata.namespace": m.GetNamespace()}
+	if res.fields != nil {
+		for k, v := range res.fields(obj) {
+			set[k] = v
+		}
+	}
+	return set
+}
 
-func parseSelector(q url.Values) (selector, error) {
+func parseSelector(q url.Values, res *resource) (selector, error) {
+	selectable := fieldsOf(res, res.newObj())
 	ls, err := labels.Parse(q.Get("labelSelector"))
 	if err != nil {
 		return selector{}, apierrors.NewBadRequest("labelSelector: " + err.Error())
@@ -51,11 +66,11 @@ func parseSelector(q url.Values) (selector, error) {
 		return selector{}, apierrors.NewBadRequest("fieldSelector: " + err.Error())
 	}
 	for _, req := range fs.Requirements() {
-		if !selectableFields[req.Field] {
+		if _, ok := selectable[req.Field]; !ok {
 			return selector{}, apierrors.NewBadRequest(fmt.Sprintf("field label not supported: %s", req.Field))
 		}
 	}
-	return selector{labels: ls, fields: fs}, nil
+	return selector{labels: ls, fields: fs, res: res}, nil
 }
 
 func (sel selector) matches(obj runtime.Object) bool {
@@ -63,8 +78,7 @@ func (sel selector) matches(obj runtime.Object) bool {
 	if err != nil {
 		return false
 	}
-	return sel.labels.Matches(labels.Set(m.GetLabels())) &&
-		sel.fields.Matches(fields.Set{"metadata.name": m.GetName(), "metadata.namespace": m.GetNamespace()})
+	return sel.labels.Matches(labels.Set(m.GetLabels())) && sel.fields.Matches(fieldsOf(sel.res, obj))
 }
 
 func (sel selector) empty() bool { return sel.labels.Empty() && sel.fields.Empty() }
@@ -173,7 +187,7 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, t target) {
 // listRequest runs a list request's query.
 func (s *Server) listRequest(r *http.Request, t target) (listPage, error) {
 	q := r.URL.Query()
-	sel, err := parseSelector(q)
+	sel, err := parseSelector(q, t.res)
 	if err != nil {
 		return listPage{}, err
 	}
