@@ -1,0 +1,36 @@
+# The sax-k package: sax's k module (sax k, sxk): clusters of containers
+# and micro-VMs with a Kubernetes-compatible API. A template, filled in
+# like nfpm.yaml.
+name: sax-k
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+version_schema: semver
+section: admin
+priority: optional
+maintainer: sax maintainers <noreply@github.com>
+description: |
+  sax's cluster module (sxk): a Kubernetes-compatible API server and node
+  agent that run pods as containers or as saxvm micro-VMs. Pods run on the
+  container engine (sax-cm); micro-VM pods need sax-vm.
+vendor: sax
+homepage: https://github.com/ASCtheone/sax
+license: Apache-2.0
+# modules move in lockstep with the core; pods run on the engine (sax-cm)
+overrides:
+  deb:
+    depends:
+      - sax (= ${VERSION})
+      - sax-cm (= ${VERSION})
+    suggests:
+      - sax-vm
+  rpm:
+    depends:
+      - sax = ${VERSION}
+      - sax-cm = ${VERSION}
+    suggests:
+      - sax-vm
+
+contents:
+  - src: ${STAGE}/libexec/sax-k
+    dst: /usr/libexec/sax/sax-k

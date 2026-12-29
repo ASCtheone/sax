@@ -1,9 +1,9 @@
 #!/bin/sh
-# Builds sax-<version>-linux-<arch>.tar.gz: the sax core, the term and cm
-# modules, sax-build, the engine, BuildKit and the CNI plugins it needs,
+# Builds sax-<version>-linux-<arch>.tar.gz: the sax core, the term, cm and
+# k modules, sax-build, the engine, BuildKit and the CNI plugins it needs,
 # the systemd units and install.sh; with --packages, also the deb and rpm
-# packages sax (the core), sax-term and sax-cm (the module and the engine,
-# its services enabled by the package scripts), installed in /usr.
+# packages sax (the core), sax-term, sax-cm (the module and the engine,
+# its services enabled by the package scripts) and sax-k, installed in /usr.
 # With SAXVM_ASSETS set to packaging/saxvm/build-assets.sh's output, the
 # tarball also carries saxvm (vm/: its shim, agent, kernel, Cloud
 # Hypervisor and virtiofsd), and --packages also makes the sax-vm packages.
@@ -50,6 +50,8 @@ ldflags="-s -w -X main.version=$version -X main.commit=$commit -X main.date=$dat
 for m in term cm; do # the modules: found in ../libexec/sax from sax
 	(cd "$root" && go build -trimpath -tags "sax_$m" -ldflags "$ldflags" -o "$stage/libexec/sax-$m" .)
 done
+# the k module is its own Go module (kube/)
+(cd "$root/kube" && go build -trimpath -ldflags "$ldflags" -o "$stage/libexec/sax-k" ./cmd/sax-k)
 (cd "$root/engine" && go build -trimpath -ldflags "-s -w" -o "$stage/bin/sax-build" ./cmd/sax-build)
 (cd "$root/engine" && go build -trimpath -ldflags "-s -w -X main.version=$version" -o "$stage/libexec/sax-engine" ./cmd/sax-engine)
 
@@ -118,7 +120,7 @@ done
 cp "$here/postinstall.sh" "$here/preremove.sh" "$here/postremove.sh" "$pkgdir/"
 # nfpm expands no variables in file paths: fill the template in
 cp "$here/vm-postinstall.sh" "$pkgdir/"
-configs="nfpm.yaml nfpm-term.yaml nfpm-cm.yaml"
+configs="nfpm.yaml nfpm-term.yaml nfpm-cm.yaml nfpm-k.yaml"
 [ -z "$vm" ] || configs="$configs nfpm-vm.yaml"
 for c in $configs; do
 	sed -e "s#\${STAGE}#$stage#g" -e "s#\${PKGDIR}#$pkgdir#g" \

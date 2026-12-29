@@ -47,7 +47,7 @@ const pluginUsage = `usage: sax plugin [list|ls]          modules: installed and
        sax plugin -i                    update sax and every installed module
 
 modules: term (sessions, sax mcp, nx, cuc, net, cmm), cm (sax cm, short:
-sxcm), vm (the saxvm runtime, short: sxvm)`
+sxcm), vm (the saxvm runtime, short: sxvm), k (clusters: sax k, short: sxk)`
 
 // Plugin is `sax plugin` (sxp). It returns the exit code.
 func Plugin(ctx context.Context, args []string, env Env, out, errOut io.Writer) int {

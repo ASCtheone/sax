@@ -21,11 +21,12 @@ license: Apache-2.0
 suggests:
   - sax-term
   - sax-cm
+  - sax-k
 
 contents:
   - src: ${STAGE}/bin/sax
     dst: /usr/bin/sax
-  # short names: sxp (sax plugin), sxcm (sax cm), sxvm (sax vm)
+  # short names: sxp (sax plugin), sxcm (sax cm), sxvm (sax vm), sxk (sax k)
   - src: sax
     dst: /usr/bin/sxp
     type: symlink
@@ -34,4 +35,7 @@ contents:
     type: symlink
   - src: sax
     dst: /usr/bin/sxvm
+    type: symlink
+  - src: sax
+    dst: /usr/bin/sxk
     type: symlink

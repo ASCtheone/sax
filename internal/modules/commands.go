@@ -34,6 +34,7 @@ var Commands = []Command{
 	{Name: "__complete", Module: "term", Hidden: true},
 	{Name: "cm", Module: "cm", Summary: "machines, image builds, sandboxes (short: sxcm)"},
 	{Name: "vm", Module: "vm", Summary: "the saxvm runtime (short: sxvm)"},
+	{Name: "k", Module: "k", Summary: "clusters: Kubernetes-compatible, containers and micro-VMs (short: sxk)"},
 }
 
 // IsCommand reports whether word is one of sax's top-level commands.
