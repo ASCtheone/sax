@@ -45,6 +45,8 @@ options:
       --entrypoint CMD     replace the image's entrypoint ("" for none)
       --restart POLICY     no, always, unless-stopped or on-failure[:N]
       --pull POLICY        missing (default), always or never
+      --runtime R          the OCI runtime (saxvm: its own VM)
+      --isolation vm       the container in its own VM (saxvm)
       --machine NAME       the machine to run on (default: default)
 
 Attached (no -d), its output streams here and sax exits with its exit
@@ -66,7 +68,8 @@ type cmRunArgs struct {
 // runValueFlags are sax cm run's flags that take a value.
 var runValueFlags = map[string]bool{"name": true, "p": true, "publish": true, "e": true, "env": true,
 	"v": true, "volume": true, "l": true, "label": true, "network": true, "u": true, "user": true,
-	"w": true, "workdir": true, "entrypoint": true, "restart": true, "pull": true, "machine": true}
+	"w": true, "workdir": true, "entrypoint": true, "restart": true, "pull": true, "machine": true,
+	"runtime": true, "isolation": true}
 
 // shortCombo is a run of docker's single-letter switches: -it, -dit.
 var shortCombo = regexp.MustCompile(`^-[dit]{2,}$`)
@@ -118,7 +121,7 @@ func parseCMRun(args []string) (cmRunArgs, error) {
 	}
 	for n, v := range map[string]*string{"name": &a.spec.Name, "network": &a.spec.Network, "u": &a.spec.User,
 		"user": &a.spec.User, "w": &a.spec.WorkDir, "workdir": &a.spec.WorkDir, "restart": &a.spec.Restart,
-		"pull": &a.pull, "entrypoint": &entrypoint} {
+		"pull": &a.pull, "entrypoint": &entrypoint, "runtime": &a.spec.Runtime, "isolation": &a.spec.Isolation} {
 		fs.StringVar(v, n, *v, "")
 	}
 	fs.StringVar(&a.machine, "machine", machine.DefaultName, "")

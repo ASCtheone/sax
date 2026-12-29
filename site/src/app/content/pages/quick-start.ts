@@ -116,17 +116,20 @@ sax net down v1      # stop them`,
       code: `sax cm machine start      # macOS: boot the default machine
 sax cm machine status     # macOS: the machine; Linux: the engine and BuildKit`,
     },
-    { kind: 'h3', text: 'Point the docker CLI at it' },
+    { kind: 'h3', text: 'Run a container' },
     {
       kind: 'p',
       text:
-        '`sax cm context` writes a docker context named `sax` and switches to it, so the docker CLI you already have talks to the sax engine. `sax cm context default` switches back.',
+        'sax replaces the docker CLI: `sax cm run`, `ps`, `logs`, `exec`, `stop` and `rm` take docker\'s flags. See [Run and manage containers](/guide/container-engine#run-and-manage-containers).',
     },
     {
       kind: 'code',
       lang: 'bash',
-      code: `sax cm context
-docker run --rm alpine echo hello`,
+      code: `sax cm run --rm alpine echo hello
+sax cm run -d --name web -p 8080:80 nginx:alpine
+sax cm ps
+sax cm logs web
+sax cm stop web && sax cm rm web`,
     },
     { kind: 'h3', text: 'A compose project' },
     {

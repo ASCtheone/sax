@@ -64,7 +64,7 @@ sax cm volume backup pgdata -o - | ssh backup-host 'cat > pgdata.tar.gz'`,
       kind: 'code',
       lang: 'bash',
       code: `sax cm volume restore pgdata-new /srv/backups/pgdata.tar.gz
-docker stop db
+sax cm stop db
 sax cm volume restore --replace pgdata /srv/backups/pgdata.tar.gz
 ssh backup-host 'cat pgdata.tar.gz' | sax cm volume restore pgdata -`,
     },

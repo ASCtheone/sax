@@ -125,7 +125,7 @@ func TestParseCMRun(t *testing.T) {
 	t.Setenv("FROM_HOST", "h")
 	a, err := parseCMRun([]string{"-d", "--rm", "--name", "web", "-p", "8080:80", "-e", "A=1", "-e", "FROM_HOST", "-e", "UNSET_X",
 		"-v", "/a:/b", "-l", "k=v", "--network", "n", "-u", "1", "-w", "/w", "--entrypoint", "", "--restart", "no",
-		"--pull", "always", "--machine", "m", "nginx", "nginx", "-g", "daemon off;"})
+		"--pull", "always", "--machine", "m", "--runtime", "saxvm", "--isolation", "vm", "nginx", "nginx", "-g", "daemon off;"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,8 @@ func TestParseCMRun(t *testing.T) {
 		!slices.Equal(s.Cmd, []string{"nginx", "-g", "daemon off;"}) || s.Name != "web" ||
 		!slices.Equal(s.Env, []string{"A=1", "FROM_HOST=h"}) || s.Entrypoint == nil || len(s.Entrypoint) != 0 ||
 		s.Publish[0] != "8080:80" || s.Volumes[0] != "/a:/b" || s.Labels[0] != "k=v" || s.Network != "n" ||
-		s.User != "1" || s.WorkDir != "/w" || s.Restart != "no" || !s.AutoRemove || s.Attach {
+		s.User != "1" || s.WorkDir != "/w" || s.Restart != "no" || !s.AutoRemove || s.Attach ||
+		s.Runtime != "saxvm" || s.Isolation != "vm" {
 		t.Fatalf("%+v", a)
 	}
 	a, err = parseCMRun([]string{"-it", "--entrypoint", "sh", "alpine"})

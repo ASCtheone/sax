@@ -59,7 +59,7 @@ func TestLabelMap(t *testing.T) {
 func TestCreateOptions(t *testing.T) {
 	o, err := CreateOptions(Spec{Image: "nginx", Name: "web", Cmd: []string{"a"}, Entrypoint: []string{},
 		Env: []string{"K=V"}, Publish: []string{"8080:80", "53/udp"}, Volumes: []string{"/x:/y:ro"},
-		Labels: []string{"l=1"}, Network: "net1", User: "1000", WorkDir: "/w", Restart: "on-failure:3",
+		Labels: []string{"l=1"}, Network: "net1", Runtime: "saxvm", Isolation: "vm", User: "1000", WorkDir: "/w", Restart: "on-failure:3",
 		Attach: true, Interactive: true, TTY: true, Height: 40, Width: 120})
 	if err != nil {
 		t.Fatal(err)
@@ -78,6 +78,9 @@ func TestCreateOptions(t *testing.T) {
 	}
 	if len(h.PortBindings) != 1 {
 		t.Fatalf("an exposed-only port got a binding: %v", h.PortBindings)
+	}
+	if h.Runtime != "saxvm" || h.Isolation != "vm" {
+		t.Fatalf("runtime %q isolation %q", h.Runtime, h.Isolation)
 	}
 	if h.NetworkMode != "net1" || h.Binds[0] != "/x:/y:ro" || h.ConsoleSize != [2]uint{40, 120} ||
 		h.RestartPolicy != (container.RestartPolicy{Name: "on-failure", MaximumRetryCount: 3}) {
