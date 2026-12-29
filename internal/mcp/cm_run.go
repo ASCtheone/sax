@@ -5,17 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/netip"
 	"sort"
 	"strconv"
-	"strings"
 	"time"
 
-	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/pkg/stdcopy"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
+
+	"github.com/asc/sax/internal/cmrun"
+	"github.com/asc/sax/internal/regauth"
 )
 
 func bindingPorts(pm network.PortMap) []portInfo {
@@ -39,110 +39,39 @@ func bindingPorts(pm network.PortMap) []portInfo {
 	return out
 }
 
-// parsePublish reads docker run -p: [[ip:]host:]container[/proto].
-func parsePublish(spec string) (network.Port, network.PortBinding, error) {
-	rest, proto, _ := strings.Cut(spec, "/")
-	if proto == "" {
-		proto = "tcp"
-	}
-	var b network.PortBinding
-	parts := strings.Split(rest, ":")
-	if len(parts) > 3 {
-		return network.Port{}, b, fmt.Errorf("port %q: want [[ip:]host:]container[/proto]", spec)
-	}
-	if len(parts) == 3 {
-		ip, err := netip.ParseAddr(parts[0])
-		if err != nil {
-			return network.Port{}, b, fmt.Errorf("port %q: host ip: %w", spec, err)
-		}
-		b.HostIP, parts = ip, parts[1:]
-	}
-	if len(parts) == 2 {
-		b.HostPort, parts = parts[0], parts[1:]
-	}
-	port, err := network.ParsePort(parts[0] + "/" + proto)
-	if err != nil {
-		return network.Port{}, b, fmt.Errorf("port %q: %w", spec, err)
-	}
-	return port, b, nil
-}
-
-// labelMap reads key=value labels (a bare key gets an empty value).
-func labelMap(kvs []string) map[string]string {
-	if len(kvs) == 0 {
-		return nil
-	}
-	out := make(map[string]string, len(kvs))
-	for _, kv := range kvs {
-		k, v, _ := strings.Cut(kv, "=")
-		out[k] = v
-	}
-	return out
-}
+// parsePublish and labelMap are cmrun's, for the other cm tools.
+var (
+	parsePublish = cmrun.ParsePublish
+	labelMap     = cmrun.LabelMap
+)
 
 // createSpec turns sax_cm_run / sax_cm_create arguments into the API's.
 func createSpec(a toolArgs) (client.ContainerCreateOptions, error) {
-	cfg := &container.Config{Image: a.str("image"), Cmd: a.strs("cmd"), Env: a.strs("env"), User: a.str("user"),
-		WorkingDir: a.str("workdir"), Labels: labelMap(a.strs("label")), ExposedPorts: network.PortSet{}}
+	s := cmrun.Spec{Image: a.str("image"), Name: a.str("name"), Cmd: a.strs("cmd"), Env: a.strs("env"),
+		Publish: a.strs("publish"), Volumes: a.strs("volume"), Labels: a.strs("label"), Network: a.str("network"),
+		User: a.str("user"), WorkDir: a.str("workdir"), Restart: a.str("restart"),
+		AutoRemove: a.boolean("rm") && a.boolOr("detach", true)}
 	if ep := a.strs("entrypoint"); len(ep) > 0 {
-		cfg.Entrypoint = ep
+		s.Entrypoint = ep
 	}
-	hc := &container.HostConfig{Binds: a.strs("volume"), PortBindings: network.PortMap{}, AutoRemove: a.boolean("rm") && a.boolOr("detach", true)}
-	if n := a.str("network"); n != "" {
-		hc.NetworkMode = container.NetworkMode(n)
-	}
-	if r := a.str("restart"); r != "" {
-		hc.RestartPolicy = container.RestartPolicy{Name: container.RestartPolicyMode(r)}
-	}
-	for _, spec := range a.strs("publish") {
-		port, b, err := parsePublish(spec)
-		if err != nil {
-			return client.ContainerCreateOptions{}, err
-		}
-		cfg.ExposedPorts[port] = struct{}{}
-		if b.HostPort != "" || b.HostIP.IsValid() {
-			hc.PortBindings[port] = append(hc.PortBindings[port], b)
-		}
-	}
-	return client.ContainerCreateOptions{Name: a.str("name"), Config: cfg, HostConfig: hc}, nil
+	return cmrun.CreateOptions(s)
 }
 
-// ensureImage pulls ref per policy: missing (default), always or never.
+// ensureImage pulls ref per policy (missing, always or never), with the
+// saved registry login.
 func ensureImage(ctx context.Context, e cmEngine, ref, policy string) error {
-	switch policy {
-	case "", "missing":
-		_, err := e.ImageInspect(ctx, ref)
-		if err == nil {
-			return nil
-		}
-		if !cerrdefs.IsNotFound(err) {
-			return fmt.Errorf("inspect image %s: %w", ref, err)
-		}
-	case "never":
-		return nil
-	case "always":
-	default:
-		return fmt.Errorf("pull %q: want missing, always or never", policy)
-	}
-	return pullImage(ctx, e, ref, client.ImagePullOptions{})
+	_, err := cmrun.EnsureImage(ctx, e, ref, policy, regauth.PullAuthFunc())
+	return err
 }
 
 // pullImage pulls ref to the end; errors inside the progress stream fail it.
 func pullImage(ctx context.Context, e cmEngine, ref string, o client.ImagePullOptions) error {
-	resp, err := e.ImagePull(ctx, ref, o)
-	if err != nil {
-		return fmt.Errorf("pull %s: %w", ref, err)
-	}
-	defer resp.Close()
-	for jm, err := range resp.JSONMessages(ctx) {
-		if err != nil {
-			return fmt.Errorf("pull %s: %w", ref, err)
-		}
-		if jm.Error != nil {
-			return fmt.Errorf("pull %s: %s", ref, jm.Error.Message)
+	if o.RegistryAuth == "" {
+		if auth := regauth.PullAuthFunc(); auth != nil {
+			o.RegistryAuth, _ = auth(ref) // unreadable: anonymous
 		}
 	}
-	return nil
+	return cmrun.Pull(ctx, e, ref, o)
 }
 
 // runResult is sax_cm_run's answer.

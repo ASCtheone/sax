@@ -135,6 +135,7 @@ export const cliReference: Page = {
       head: ['Command', 'What it does'],
       rows: [
         ['`sax cm build [--machine name] [docker build flags] PATH`', 'Build a Dockerfile on the machine\'s BuildKit.'],
+        ['`sax cm run [-d] [--rm] [-it] [-p ...] [-e ...] [-v ...] IMAGE [CMD...]`', 'Run one container from an image, as `docker run` does. See [Run a container](/guide/container-engine#run-a-container).'],
         ['`sax cm context [name]`', 'Make the docker CLI use a machine (context `sax`, or `sax-<name>`).'],
         ['`sax cm context ls`', 'Docker contexts, the current one marked.'],
         ['`sax cm context rm [name]`', 'Remove a machine\'s context.'],
