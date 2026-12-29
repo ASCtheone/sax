@@ -140,6 +140,8 @@ export const cliReference: Page = {
         ['`sax cm context rm [name]`', 'Remove a machine\'s context.'],
         ['`sax cm context default`', 'Switch the docker CLI back to its default context.'],
         ['`sax cm context link [name] [--force]`', 'Link `/var/run/docker.sock` to the machine (sudo), for tools that ignore contexts.'],
+        ['`sax cm login [REGISTRY] [-u USER] [--password-stdin]`', 'Check a registry login through the engine and save it for `sax cmm` pulls (Docker Hub by default).'],
+        ['`sax cm logout [REGISTRY]`', 'Forget a registry login.'],
       ],
     },
     { kind: 'h3', text: 'Machines' },

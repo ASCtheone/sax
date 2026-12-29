@@ -21,6 +21,9 @@ type Runner struct {
 	Out     io.Writer
 	Builder Builder   // builds images for build: services; nil, none can be built
 	Ports   PortMover // sax's port takeover, for up --rollout; nil, none
+	// Auth is the X-Registry-Auth value for pulling ref ("": anonymous);
+	// nil pulls anonymously.
+	Auth func(ref string) (string, error)
 }
 
 func (r *Runner) say(kind, name, what string) {

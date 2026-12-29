@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+
+	"github.com/asc/sax/internal/regauth"
 )
 
 // The docker CLI keeps contexts in <config>/contexts/meta/<sha256(name)>/
@@ -42,16 +44,7 @@ func ContextName(machine string) string {
 }
 
 // DockerConfigDir is $DOCKER_CONFIG, else ~/.docker.
-func DockerConfigDir() (string, error) {
-	if d := os.Getenv("DOCKER_CONFIG"); d != "" {
-		return d, nil
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(home, ".docker"), nil
-}
+func DockerConfigDir() (string, error) { return regauth.ConfigDir() }
 
 func contextDir(cfgDir, name string) string {
 	sum := sha256.Sum256([]byte(name))
