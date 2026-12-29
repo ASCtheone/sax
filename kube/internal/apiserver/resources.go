@@ -1,0 +1,164 @@
+package apiserver
+
+import (
+	"strconv"
+
+	corev1 "k8s.io/api/core/v1"
+	apivalidation "k8s.io/apimachinery/pkg/api/validation"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation"
+	"k8s.io/apimachinery/pkg/util/validation/field"
+)
+
+// resource is a kind the server stores: its names, its Go type (for strict
+// decoding, strategic merge patches and validation), and its rules.
+type resource struct {
+	gvk        schema.GroupVersionKind
+	plural     string
+	singular   string
+	namespaced bool
+	shortNames []string
+	newObj     func() runtime.Object
+	// validName checks metadata.name.
+	validName apivalidation.ValidateNameFunc
+	// prepare sets defaults and server-owned fields on create (old nil)
+	// and update.
+	prepare func(obj, old runtime.Object)
+	// validate checks the object, on create (old nil) and update.
+	validate func(obj, old runtime.Object) field.ErrorList
+	// columns and cells are kubectl get's table, after the name.
+	columns []metav1.TableColumnDefinition
+	cells   func(obj runtime.Object) []any
+}
+
+func (r *resource) groupResource() schema.GroupResource {
+	return schema.GroupResource{Group: r.gvk.Group, Resource: r.plural}
+}
+
+// key is where an object is stored; prefix is where a list looks.
+func (r *resource) key(ns, name string) string {
+	return r.prefix(ns) + name
+}
+
+func (r *resource) prefix(ns string) string {
+	if r.namespaced && ns != "" {
+		return "/registry/" + r.plural + "/" + ns + "/"
+	}
+	return "/registry/" + r.plural + "/"
+}
+
+// verbs every resource supports, for discovery.
+var verbs = metav1.Verbs{"create", "delete", "get", "list", "patch", "update", "watch"}
+
+// resources is what the server serves: core/v1 Namespaces and ConfigMaps
+// so far.
+func resources() []*resource {
+	return []*resource{namespaces(), configMaps()}
+}
+
+func namespaces() *resource {
+	return &resource{
+		gvk:    corev1.SchemeGroupVersion.WithKind("Namespace"),
+		plural: "namespaces", singular: "namespace", shortNames: []string{"ns"},
+		newObj:    func() runtime.Object { return &corev1.Namespace{} },
+		validName: apivalidation.ValidateNamespaceName,
+		prepare: func(obj, old runtime.Object) {
+			ns := obj.(*corev1.Namespace)
+			if ns.Labels == nil {
+				ns.Labels = map[string]string{}
+			}
+			ns.Labels[corev1.LabelMetadataName] = ns.Name
+			if old == nil {
+				ns.Spec.Finalizers = []corev1.FinalizerName{corev1.FinalizerKubernetes}
+				ns.Status = corev1.NamespaceStatus{Phase: corev1.NamespaceActive}
+				return
+			}
+			// spec and status are the server's (the finalize and status
+			// subresources)
+			o := old.(*corev1.Namespace)
+			ns.Spec, ns.Status = o.Spec, o.Status
+		},
+		validate: func(runtime.Object, runtime.Object) field.ErrorList { return nil },
+		columns:  []metav1.TableColumnDefinition{{Name: "Status", Type: "string", Description: "The phase of the namespace."}},
+		cells:    func(obj runtime.Object) []any { return []any{string(obj.(*corev1.Namespace).Status.Phase)} },
+	}
+}
+
+// maxConfigMapSize is Kubernetes' limit on a ConfigMap's data.
+const maxConfigMapSize = 1 << 20
+
+func configMaps() *resource {
+	return &resource{
+		gvk:    corev1.SchemeGroupVersion.WithKind("ConfigMap"),
+		plural: "configmaps", singular: "configmap", namespaced: true, shortNames: []string{"cm"},
+		newObj:    func() runtime.Object { return &corev1.ConfigMap{} },
+		validName: apivalidation.NameIsDNSSubdomain,
+		prepare:   func(runtime.Object, runtime.Object) {},
+		validate:  validateConfigMap,
+		columns:   []metav1.TableColumnDefinition{{Name: "Data", Type: "string", Description: "The number of keys."}},
+		cells: func(obj runtime.Object) []any {
+			cm := obj.(*corev1.ConfigMap)
+			return []any{strconv.Itoa(len(cm.Data) + len(cm.BinaryData))}
+		},
+	}
+}
+
+func validateConfigMap(obj, old runtime.Object) field.ErrorList {
+	cm := obj.(*corev1.ConfigMap)
+	var errs field.ErrorList
+	size := 0
+	for k, v := range cm.Data {
+		p := field.NewPath("data").Key(k)
+		for _, msg := range validation.IsConfigMapKey(k) {
+			errs = append(errs, field.Invalid(p, k, msg))
+		}
+		if _, dup := cm.BinaryData[k]; dup {
+			errs = append(errs, field.Invalid(p, k, "duplicate of key present in binaryData"))
+		}
+		size += len(k) + len(v)
+	}
+	for k, v := range cm.BinaryData {
+		for _, msg := range validation.IsConfigMapKey(k) {
+			errs = append(errs, field.Invalid(field.NewPath("binaryData").Key(k), k, msg))
+		}
+		size += len(k) + len(v)
+	}
+	if size > maxConfigMapSize {
+		errs = append(errs, field.TooLong(field.NewPath(""), "", maxConfigMapSize))
+	}
+	if o, ok := old.(*corev1.ConfigMap); ok && o.Immutable != nil && *o.Immutable {
+		if cm.Immutable == nil || !*cm.Immutable {
+			errs = append(errs, field.Forbidden(field.NewPath("immutable"), "field is immutable when `immutable` is set"))
+		}
+		if !equalStrings(cm.Data, o.Data) || !equalBytes(cm.BinaryData, o.BinaryData) {
+			errs = append(errs, field.Forbidden(field.NewPath("data"), "field is immutable when `immutable` is set"))
+		}
+	}
+	return errs
+}
+
+func equalStrings(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if w, ok := b[k]; !ok || w != v {
+			return false
+		}
+	}
+	return true
+}
+
+func equalBytes(a, b map[string][]byte) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if w, ok := b[k]; !ok || string(w) != string(v) {
+			return false
+		}
+	}
+	return true
+}

@@ -1,7 +1,7 @@
 name: Kube
 
 # Tests the k module (kube/, sax k and sxk): its Go module on its own, then
-# the sax-k binary against a real kubectl.
+# the sax-k binary driven by a real kubectl (kube/test/kubectl-e2e.sh).
 on:
   pull_request:
     paths: ["kube/**", ".github/workflows/kube.yml"]
@@ -30,11 +30,9 @@ jobs:
           go vet ./...
       - name: Test
         run: go test -race -cover ./...
-      - name: kubectl version against sax k server
+      - name: kubectl against sax k server
         run: |
           go build -ldflags "-X main.version=v0.0.0-ci" -o "$RUNNER_TEMP/sax-k" ./cmd/sax-k
           "$RUNNER_TEMP/sax-k" --module-version | grep -qx v0.0.0-ci
-          "$RUNNER_TEMP/sax-k" k server --listen 127.0.0.1:6443 &
-          for i in $(seq 1 20); do curl -fsS 127.0.0.1:6443/readyz >/dev/null 2>&1 && break; sleep 0.5; done
-          kubectl --server http://127.0.0.1:6443 version | tee "$RUNNER_TEMP/version"
-          grep -q 'Server Version: v1.32.0-sax.v0.0.0-ci' "$RUNNER_TEMP/version"
+          kubectl version --client
+          test/kubectl-e2e.sh "$RUNNER_TEMP/sax-k" "$RUNNER_TEMP/e2e"

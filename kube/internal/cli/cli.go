@@ -9,7 +9,10 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/asc/sax/kube/internal/apiserver"
 )
@@ -18,17 +21,27 @@ import (
 // command: "sxk" or "sax k" (the core's modules.ProgEnv).
 const ProgEnv = "SAX_PROG"
 
-const usage = `usage: sax k version              this module's version
-       sax k server [--listen ADDR]  run the control plane (default 127.0.0.1:6443)
-       sax k agent                   run the node agent (coming in milestone k1)
+const usage = `usage: sax k version                 this module's version
+       sax k server [--listen ADDR] [--data-dir DIR] [--host NAME,...]
+                                     run the control plane (default 127.0.0.1:6443)
+       sax k kubeconfig [--data-dir DIR] the admin's kubeconfig, for kubectl
+       sax k agent                      run the node agent (coming in milestone k1)
 
 sax k runs clusters of containers and micro-VMs, with a Kubernetes-
-compatible API: kubectl talks to sax k server. It is being built: see
-docs/plan/sax-k.md. So far the server answers /version and the health
-checks (kubectl --server http://127.0.0.1:6443 version).`
+compatible API that kubectl talks to. It is being built (docs/plan/sax-k.md):
+so far the server stores Namespaces and ConfigMaps.
+
+  sax k server &
+  sax k kubeconfig > ~/.kube/sax-k && KUBECONFIG=~/.kube/sax-k kubectl get ns`
 
 // defaultListen is where the server listens without --listen.
 const defaultListen = "127.0.0.1:6443"
+
+// compactEvery is how often the server compacts its store.
+const compactEvery = 5 * time.Minute
+
+// kubeconfigFile is the admin's kubeconfig, in the data directory.
+const kubeconfigFile = "admin.kubeconfig"
 
 // Env is what a run needs from the process.
 type Env struct {
@@ -36,8 +49,21 @@ type Env struct {
 	Getenv func(string) string
 	Out    io.Writer
 	ErrOut io.Writer
+	// DataDir is the server's directory without --data-dir.
+	DataDir string
 	// Listen opens the server's listener; tests use a free port.
 	Listen func(addr string) (net.Listener, error)
+	// Ready, if set, is called once the server serves, with its URL.
+	Ready func(url string)
+}
+
+// DefaultDataDir is where the server keeps its store and certificates:
+// /var/lib/sax/k as root, else ~/.sax/k.
+func DefaultDataDir(euid int, home string) string {
+	if euid == 0 {
+		return "/var/lib/sax/k"
+	}
+	return filepath.Join(home, ".sax", "k")
 }
 
 // prog is the command as the user typed it.
@@ -72,6 +98,8 @@ func Run(ctx context.Context, args []string, e Env) int {
 		return 0
 	case "server":
 		return e.fail("server", server(ctx, args[1:], e))
+	case "kubeconfig":
+		return e.fail("kubeconfig", kubeconfig(args[1:], e))
 	case "agent":
 		fmt.Fprintln(e.ErrOut, e.say("sax k agent: the node agent comes in milestone k1 (docs/plan/sax-k.md)"))
 		return 1
@@ -90,26 +118,37 @@ func (e Env) fail(cmd string, err error) int {
 		fmt.Fprintf(e.ErrOut, "%s %s: %v\n%s\n", e.prog(), cmd, err, e.say(usage))
 		return 2
 	}
-	fmt.Fprintf(e.ErrOut, "%s %s: %v\n", e.prog(), cmd, err)
+	fmt.Fprintf(e.ErrOut, "%s %s: %s\n", e.prog(), cmd, e.say(err.Error()))
 	return 1
 }
 
 type usageError struct{ error }
 
-func server(ctx context.Context, args []string, e Env) error {
-	fs := flag.NewFlagSet("server", flag.ContinueOnError)
+// parse parses a command's flags, which take no arguments after them.
+func parse(fs *flag.FlagSet, args []string) error {
 	fs.SetOutput(io.Discard)
-	listen := fs.String("listen", defaultListen, "")
 	if err := fs.Parse(args); err != nil {
 		return usageError{err}
 	}
 	if fs.NArg() > 0 {
 		return usageError{fmt.Errorf("unexpected argument %q", fs.Arg(0))}
 	}
-	l, err := e.Listen(*listen)
+	return nil
+}
+
+func kubeconfig(args []string, e Env) error {
+	fs := flag.NewFlagSet("kubeconfig", flag.ContinueOnError)
+	dir := fs.String("data-dir", e.DataDir, "")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	b, err := os.ReadFile(filepath.Join(*dir, kubeconfigFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("no kubeconfig in %s: start the server first (sax k server)", *dir)
+	}
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(e.ErrOut, "sax k server %s: listening on http://%s\n", e.Build.Version, l.Addr())
-	return apiserver.Serve(ctx, l, e.Build)
+	_, err = e.Out.Write(b)
+	return err
 }
