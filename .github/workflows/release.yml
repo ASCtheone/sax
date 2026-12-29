@@ -194,6 +194,9 @@ jobs:
           fi
           go run ./cmd/sax-release manifest "${{ github.ref_name }}" release
           (cd release && sha256sum modules.json modules.json.sig >> SHA256SUMS)
+          # the modules sax 1.22 and older don't know (sax update refuses them in modules.json)
+          test -f release/extra-modules.json || { echo "::error::no extra-modules.json (sax-k)"; exit 1; }
+          (cd release && sha256sum extra-modules.json extra-modules.json.sig >> SHA256SUMS)
           # the Mac pkgs, for a pkg install's sax update
           if ls release/*.pkg >/dev/null 2>&1; then
             test -f release/packages.json || { echo "::error::no packages.json for the Mac pkgs"; exit 1; }

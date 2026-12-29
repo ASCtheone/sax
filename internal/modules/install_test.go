@@ -95,17 +95,34 @@ func newRelease(t *testing.T, version string, archives map[string][]byte) *relea
 		sum := sha256.Sum256(data)
 		m.Modules[name] = map[string]Artifact{platform: {URL: r.srv.URL + p, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data))}}
 	}
+	// as sax-release does: modules sax 1.22 doesn't know go apart
+	extra := Manifest{Version: version, Modules: map[string]map[string]Artifact{}}
+	for name, a := range m.Modules {
+		if !InBase(name) {
+			extra.Modules[name] = a
+			delete(m.Modules, name)
+		}
+	}
+	r.priv = priv
+	r.publish(t, version, ManifestName, SignatureName, m)
+	if len(extra.Modules) > 0 {
+		r.publish(t, version, ExtraName, ExtraSignatureName, extra)
+	}
+	return r
+}
+
+// publish signs m and serves it as version's (and latest's) file name.
+func (r *release) publish(t *testing.T, version, name, sigName string, m Manifest) {
+	t.Helper()
 	data, err := m.Encode()
 	if err != nil {
 		t.Fatal(err)
 	}
-	sig := Sign(data, priv)
+	sig := Sign(data, r.priv)
 	for _, dir := range []string{"/download/" + version + "/", "/latest/download/"} {
-		r.files[dir+ManifestName] = data
-		r.files[dir+SignatureName] = sig
+		r.files[dir+name] = data
+		r.files[dir+sigName] = sig
 	}
-	r.priv = priv
-	return r
 }
 
 // addVersion publishes an older release on the same server (latest stays).
@@ -336,5 +353,54 @@ func TestHumanSize(t *testing.T) {
 		if got := humanSize(n); got != want {
 			t.Errorf("humanSize(%d) = %q, want %q", n, got, want)
 		}
+	}
+}
+
+func kArchive(t *testing.T) []byte {
+	return makeTarGz(t, []tarEntry{{name: "bin/" + BinaryName("k"), body: "#!/bin/sh\necho v1.5.0\n", mode: 0o755}})
+}
+
+// Modules sax 1.22 doesn't know come from extra-modules.json, so that
+// modules.json stays readable to it.
+func TestFetchManifestExtra(t *testing.T) {
+	r := newRelease(t, "v1.5.0", map[string][]byte{"cm": cmArchive(t), "k": kArchive(t)})
+	if strings.Contains(string(r.files["/latest/download/"+ManifestName]), `"k"`) {
+		t.Fatal("modules.json lists k")
+	}
+	in := r.installer(t.TempDir())
+	for _, v := range []string{"latest", "v1.5.0"} {
+		m, err := in.FetchManifest(context.Background(), v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Join(m.Names(), ",") != "cm,k" {
+			t.Fatalf("%s: names %v", v, m.Names())
+		}
+	}
+	m, _ := in.FetchManifest(context.Background(), "latest")
+	if err := in.Install(context.Background(), m, "k"); err != nil {
+		t.Fatal(err)
+	}
+	// a latest extra list of another release (mid-publish) is left out
+	other := Manifest{Version: "v1.6.0", Modules: map[string]map[string]Artifact{"k": m.Modules["k"]}}
+	r.publish(t, "v1.6.0", ExtraName, ExtraSignatureName, other)
+	if m, err := in.FetchManifest(context.Background(), "latest"); err != nil || strings.Join(m.Names(), ",") != "cm" {
+		t.Fatalf("mismatched extra: %v %v", m.Names(), err)
+	}
+	// a pinned release's must match
+	r.files["/download/v1.5.0/"+ExtraName] = r.files["/download/v1.6.0/"+ExtraName]
+	r.files["/download/v1.5.0/"+ExtraSignatureName] = r.files["/download/v1.6.0/"+ExtraSignatureName]
+	if _, err := in.FetchManifest(context.Background(), "v1.5.0"); err == nil || !strings.Contains(err.Error(), "says version v1.6.0") {
+		t.Fatalf("pinned mismatched extra: %v", err)
+	}
+	// a bad signature is an error, not a missing list
+	r.files["/download/v1.5.0/"+ExtraSignatureName] = []byte("bad")
+	if _, err := in.FetchManifest(context.Background(), "v1.5.0"); err == nil {
+		t.Fatal("bad extra signature accepted")
+	}
+	// none at all (sax 1.22's releases): the base list
+	delete(r.files, "/download/v1.5.0/"+ExtraName)
+	if m, err := in.FetchManifest(context.Background(), "v1.5.0"); err != nil || strings.Join(m.Names(), ",") != "cm" {
+		t.Fatalf("no extra: %v %v", m.Names(), err)
 	}
 }

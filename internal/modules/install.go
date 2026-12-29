@@ -67,10 +67,32 @@ func (in Installer) manifestURL(version, name string) string {
 }
 
 // FetchManifest downloads and verifies version's manifest ("latest": the
-// newest release's).
+// newest release's): modules.json, with extra-modules.json's modules
+// added when the release has one.
 func (in Installer) FetchManifest(ctx context.Context, version string) (Manifest, error) {
-	return in.fetchSigned(ctx, version, ManifestName, SignatureName)
+	m, err := in.fetchSigned(ctx, version, ManifestName, SignatureName)
+	if err != nil {
+		return Manifest{}, err
+	}
+	extra, err := in.fetchSigned(ctx, version, ExtraName, ExtraSignatureName)
+	switch {
+	case errors.Is(err, errMissing):
+		return m, nil // a release from before extra-modules.json
+	case err != nil:
+		return Manifest{}, err
+	case extra.Version != m.Version:
+		return m, nil // "latest" changed between the downloads
+	}
+	for name, platforms := range extra.Modules {
+		if _, ok := m.Modules[name]; !ok {
+			m.Modules[name] = platforms
+		}
+	}
+	return m, nil
 }
+
+// errMissing is a release file that isn't there.
+var errMissing = errors.New("not found")
 
 // fetchSigned downloads and verifies version's signed list file, with its
 // signature sigFile.
@@ -105,6 +127,9 @@ func (in Installer) get(ctx context.Context, url string, limit int64) ([]byte, e
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusNotFound {
+			return nil, fmt.Errorf("download %s: %s: %w", url, resp.Status, errMissing)
+		}
 		return nil, fmt.Errorf("download %s: %s", url, resp.Status)
 	}
 	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
