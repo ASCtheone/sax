@@ -7,7 +7,8 @@
 //	sax-release manifest VERSION DIR
 //	    writes DIR/modules.json and DIR/modules.json.sig, listing the
 //	    module archives (sax-<module>-<os>-<arch>.tar.gz) and core binaries
-//	    (sax-<os>-<arch>[.exe]) in DIR, and, when DIR has Mac pkgs
+//	    (sax-<os>-<arch>[.exe]) in DIR (modules sax 1.22 doesn't know in
+//	    DIR/extra-modules.json and its .sig), and, when DIR has Mac pkgs
 //	    (sax-<version>-darwin-<arch>.pkg), DIR/packages.json and its .sig
 //	    listing them; the key is $SAX_RELEASE_SIGNING_KEY
 //	    (base64), the download base $SAX_RELEASE_BASE (default this repo's
@@ -111,6 +112,7 @@ func manifest(version, dir, base string, key ed25519.PrivateKey, out io.Writer) 
 	}
 	m := modules.Manifest{Version: version, Modules: map[string]map[string]modules.Artifact{}}
 	pkgs := modules.Manifest{Version: version, Modules: map[string]map[string]modules.Artifact{}}
+	extra := modules.Manifest{Version: version, Modules: map[string]map[string]modules.Artifact{}}
 	addTo := func(m modules.Manifest, name, platform, file string) error {
 		a, err := artifact(filepath.Join(dir, file), base+"/download/"+version+"/"+file)
 		if err != nil {
@@ -129,7 +131,11 @@ func manifest(version, dir, base string, key ed25519.PrivateKey, out io.Writer) 
 		}
 		f := e.Name()
 		if g := moduleFile.FindStringSubmatch(f); g != nil && modules.Known(g[1]) {
-			if err := add(g[1], modules.Platform(g[2], g[3]), f); err != nil {
+			to := m
+			if !modules.InBase(g[1]) {
+				to = extra // sax 1.22 and older refuse a modules.json listing it
+			}
+			if err := addTo(to, g[1], modules.Platform(g[2], g[3]), f); err != nil {
 				return err
 			}
 		} else if g := coreFile.FindStringSubmatch(f); g != nil && !modules.Known(g[1]) {
@@ -144,6 +150,11 @@ func manifest(version, dir, base string, key ed25519.PrivateKey, out io.Writer) 
 	}
 	if err := writeSigned(dir, modules.ManifestName, modules.SignatureName, m, key, out); err != nil {
 		return err
+	}
+	if len(extra.Modules) > 0 {
+		if err := writeSigned(dir, modules.ExtraName, modules.ExtraSignatureName, extra, key, out); err != nil {
+			return err
+		}
 	}
 	if len(pkgs.Modules) == 0 {
 		return nil

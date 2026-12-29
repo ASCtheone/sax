@@ -33,6 +33,23 @@ const (
 	PackagesSignatureName = "packages.json.sig"
 )
 
+// ExtraName and ExtraSignatureName are the release files that list the
+// modules sax 1.22 and older don't know (k, and any newer), signed as
+// modules.json is: those releases refuse a modules.json with a name or a
+// field they don't know, which would stop them updating.
+const (
+	ExtraName          = "extra-modules.json"
+	ExtraSignatureName = "extra-modules.json.sig"
+)
+
+// baseNames are the names modules.json may list: what sax 1.22 and older
+// know.
+var baseNames = map[string]bool{CoreName: true, "term": true, "cm": true, "vm": true}
+
+// InBase reports whether modules.json may list name; other modules go in
+// extra-modules.json.
+func InBase(name string) bool { return baseNames[name] }
+
 // PkgName is the Mac pkg's entry in packages.json: a core installed from
 // the pkg updates by installing the new one.
 const PkgName = "pkg"
@@ -119,7 +136,8 @@ func Sign(data []byte, key ed25519.PrivateKey) []byte {
 var ErrBadSignature = errors.New("modules.json: signature doesn't verify")
 
 // VerifyManifest checks sig (base64) over data with the trusted keys and
-// decodes the manifest. Nothing in data is used before it verifies.
+// decodes the manifest. Nothing in data is used before it verifies. Fields
+// and modules this sax doesn't know (a newer release's) are left out.
 func VerifyManifest(data, sig []byte, trusted []ed25519.PublicKey) (Manifest, error) {
 	raw, err := base64.StdEncoding.DecodeString(string(bytes.TrimSpace(sig)))
 	if err != nil || len(raw) != ed25519.SignatureSize {
@@ -136,10 +154,13 @@ func VerifyManifest(data, sig []byte, trusted []ed25519.PublicKey) (Manifest, er
 		return Manifest{}, ErrBadSignature
 	}
 	var m Manifest
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&m); err != nil {
+	if err := json.Unmarshal(data, &m); err != nil {
 		return Manifest{}, fmt.Errorf("modules.json: %w", err)
+	}
+	for name := range m.Modules {
+		if name != CoreName && name != PkgName && !Known(name) {
+			delete(m.Modules, name)
+		}
 	}
 	if err := m.Validate(); err != nil {
 		return Manifest{}, fmt.Errorf("modules.json: %w", err)

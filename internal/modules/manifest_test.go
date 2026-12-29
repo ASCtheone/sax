@@ -110,14 +110,13 @@ func TestManifestValidate(t *testing.T) {
 		})
 	}
 	bad := map[string]Manifest{
-		"no version":     mutate(func(m *Manifest) { m.Version = "" }),
-		"no modules":     mutate(func(m *Manifest) { m.Modules = nil }),
-		"unknown module": mutate(func(m *Manifest) { m.Modules["docker"] = m.Modules["cm"] }),
-		"bad platform":   mutate(func(m *Manifest) { m.Modules["cm"]["Darwin/arm64"] = m.Modules["cm"]["darwin-arm64"] }),
-		"http url":       set("url", "http://example.com/x"),
-		"short sha":      set("sha", "abc"),
-		"upper sha":      set("sha", strings.Repeat("A", 64)),
-		"zero size":      set("size", int64(0)),
+		"no version":   mutate(func(m *Manifest) { m.Version = "" }),
+		"no modules":   mutate(func(m *Manifest) { m.Modules = nil }),
+		"bad platform": mutate(func(m *Manifest) { m.Modules["cm"]["Darwin/arm64"] = m.Modules["cm"]["darwin-arm64"] }),
+		"http url":     set("url", "http://example.com/x"),
+		"short sha":    set("sha", "abc"),
+		"upper sha":    set("sha", strings.Repeat("A", 64)),
+		"zero size":    set("size", int64(0)),
 	}
 	for name, m := range bad {
 		if err := m.Validate(); err == nil {
@@ -143,5 +142,32 @@ func TestParsePublicKeys(t *testing.T) {
 	}
 	if keys, err := ParsePublicKeys("# none\n"); err != nil || len(keys) != 0 {
 		t.Errorf("empty: %v, %v", keys, err)
+	}
+}
+
+// A newer release's modules and fields don't stop an older sax: it skips
+// what it doesn't know (sax 1.22 refused a manifest listing k).
+func TestManifestFromTheFuture(t *testing.T) {
+	pub, priv := testKey(t)
+	data := []byte(`{"version":"v9.0.0","modules":{"cm":{"linux-amd64":{"url":"https://example.com/cm","sha256":"` +
+		strings.Repeat("a", 64) + `","size":1}},"future":{"linux-amd64":{"url":"https://example.com/f","sha256":"` +
+		strings.Repeat("b", 64) + `","size":2}}},"channel":"stable"}`)
+	m, err := VerifyManifest(data, Sign(data, priv), []ed25519.PublicKey{pub})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.Lookup("cm", "linux-amd64"); !ok {
+		t.Fatal("cm missing")
+	}
+	if _, ok := m.Lookup("future", "linux-amd64"); ok {
+		t.Fatal("an unknown module is offered")
+	}
+}
+
+func TestInBase(t *testing.T) {
+	for name, want := range map[string]bool{"term": true, "cm": true, "vm": true, "k": false, CoreName: true, "x": false} {
+		if InBase(name) != want {
+			t.Errorf("InBase(%q) = %v", name, !want)
+		}
 	}
 }
