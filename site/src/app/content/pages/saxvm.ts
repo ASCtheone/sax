@@ -18,8 +18,8 @@ export const saxvm: Page = {
     {
       kind: 'code',
       lang: 'bash',
-      code: `docker run --rm --isolation vm alpine uname -r      # the guest kernel, not the host's
-docker run --rm --runtime saxvm alpine uname -r`,
+      code: `sax cm run --rm --isolation vm alpine uname -r      # the guest kernel, not the host's
+sax cm run --rm --runtime saxvm alpine uname -r`,
     },
     { kind: 'h2', text: 'Requirements' },
     { kind: 'h3', text: 'Linux' },

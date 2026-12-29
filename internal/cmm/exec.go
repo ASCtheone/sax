@@ -32,22 +32,40 @@ func (r *Runner) Exec(ctx context.Context, o ExecOptions, stdin io.Reader, stdou
 	if err != nil {
 		return 0, err
 	}
+	code, err := ExecIn(ctx, r.Engine, id, o, stdin, stdout, stderr)
+	if err != nil {
+		return code, fmt.Errorf("exec in %s: %w", o.Service, err)
+	}
+	return code, nil
+}
+
+// ExecEngine is the Docker API ExecIn needs.
+type ExecEngine interface {
+	ExecCreate(ctx context.Context, id string, o client.ExecCreateOptions) (client.ExecCreateResult, error)
+	ExecStart(ctx context.Context, id string, o client.ExecStartOptions) (client.ExecStartResult, error)
+	ExecAttach(ctx context.Context, id string, o client.ExecAttachOptions) (client.ExecAttachResult, error)
+	ExecInspect(ctx context.Context, id string, o client.ExecInspectOptions) (client.ExecInspectResult, error)
+}
+
+// ExecIn runs o.Cmd in container id (o.Service and o.Index are not used)
+// and, attached, returns its exit code.
+func ExecIn(ctx context.Context, e ExecEngine, id string, o ExecOptions, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	if len(o.Cmd) == 0 {
 		return 0, errors.New("no command given")
 	}
 	size := client.ConsoleSize{Height: o.Height, Width: o.Width}
-	created, err := r.Engine.ExecCreate(ctx, id, client.ExecCreateOptions{
+	created, err := e.ExecCreate(ctx, id, client.ExecCreateOptions{
 		Cmd: o.Cmd, TTY: o.TTY, AttachStdin: o.Interactive && !o.Detach, AttachStdout: !o.Detach, AttachStderr: !o.Detach,
 		User: o.User, WorkingDir: o.WorkingDir, Env: o.Env, Privileged: o.Privileged, ConsoleSize: size,
 	})
 	if err != nil {
-		return 0, fmt.Errorf("exec in %s: %w", o.Service, err)
-	}
-	if o.Detach {
-		_, err := r.Engine.ExecStart(ctx, created.ID, client.ExecStartOptions{Detach: true})
 		return 0, err
 	}
-	att, err := r.Engine.ExecAttach(ctx, created.ID, client.ExecAttachOptions{TTY: o.TTY, ConsoleSize: size})
+	if o.Detach {
+		_, err := e.ExecStart(ctx, created.ID, client.ExecStartOptions{Detach: true})
+		return 0, err
+	}
+	att, err := e.ExecAttach(ctx, created.ID, client.ExecAttachOptions{TTY: o.TTY, ConsoleSize: size})
 	if err != nil {
 		return 0, fmt.Errorf("attach exec: %w", err)
 	}
@@ -66,7 +84,7 @@ func (r *Runner) Exec(ctx context.Context, o ExecOptions, stdin io.Reader, stdou
 	if err != nil && ctx.Err() == nil {
 		return 0, fmt.Errorf("exec output: %w", err)
 	}
-	res, err := r.Engine.ExecInspect(ctx, created.ID, client.ExecInspectOptions{})
+	res, err := e.ExecInspect(ctx, created.ID, client.ExecInspectOptions{})
 	if err != nil {
 		return 0, fmt.Errorf("exec status: %w", err)
 	}

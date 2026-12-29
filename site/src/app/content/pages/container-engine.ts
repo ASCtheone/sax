@@ -40,8 +40,7 @@ export const containerEngine: Page = {
       kind: 'code',
       lang: 'bash',
       code: `sax cm machine start            # start the default machine
-sax cm context                  # make the docker CLI use it
-docker run --rm alpine echo hi`,
+sax cm run --rm alpine echo hi  # run a container on it`,
     },
     {
       kind: 'p',
@@ -135,7 +134,7 @@ sax cm machine ssh build -- uname -a`,
       lang: 'bash',
       code: `sudo usermod -aG sax "$USER"     # then log in again
 sax cm machine status            # is the engine (and BuildKit) running?
-sax cm context                   # or: export DOCKER_HOST=unix:///run/sax/engine.sock`,
+sax cm run --rm alpine echo hi   # run a container`,
     },
     {
       kind: 'list',
@@ -156,7 +155,7 @@ sax cm context                   # or: export DOCKER_HOST=unix:///run/sax/engine
       text:
         'Published ports survive engine restarts: under systemd the engine keeps its listening sockets in the unit\'s descriptor store, so upgrades and restarts do not close them. This needs systemd 254 or later. See [Zero-downtime updates](/guide/compose-rollout).',
     },
-    { kind: 'h2', text: 'Run a container' },
+    { kind: 'h2', text: 'Run and manage containers' },
     {
       kind: 'p',
       text:
@@ -185,8 +184,44 @@ sax cm run -d --name web -p 8080:80 --restart unless-stopped nginx`,
         ['`-u USER`, `-w DIR`, `--entrypoint CMD`', 'Run as a user, in a directory, with another entrypoint (`""` for none).'],
         ['`--restart POLICY`', '`no`, `always`, `unless-stopped` or `on-failure[:N]`.'],
         ['`--pull POLICY`', '`missing` (default), `always` or `never`.'],
+        ['`--runtime R`, `--isolation vm`', 'Run with another runtime; `vm` runs it in its own VM ([saxvm](/guide/saxvm)).'],
         ['`--machine NAME`', 'Run on another machine.'],
       ],
+    },
+    {
+      kind: 'p',
+      text:
+        '`sax cm run` also takes `--runtime` and `--isolation vm`, for [saxvm](/guide/saxvm).',
+    },
+    {
+      kind: 'p',
+      text:
+        'The rest of the docker CLI\'s everyday commands are there too, with docker\'s flags. Each takes `--machine NAME`.',
+    },
+    {
+      kind: 'table',
+      head: ['Command', 'What it does'],
+      rows: [
+        ['`sax cm ps [-a] [-q]`', 'List containers; `-a` includes stopped ones.'],
+        ['`sax cm logs [-f] [-n N] [-t] [--since T] CONTAINER`', 'Its output; `-f` follows until Ctrl-C.'],
+        ['`sax cm exec [-d] [-it] [-e K=V] [-u USER] [-w DIR] CONTAINER CMD...`', 'Run a command in a running container; `-it` for a shell.'],
+        ['`sax cm stop [-t S]` / `start` / `restart [-t S]` CONTAINER...', 'Stop (SIGTERM, then SIGKILL after S seconds), start, restart.'],
+        ['`sax cm kill [-s SIGNAL] CONTAINER...`', 'Send a signal (default SIGKILL).'],
+        ['`sax cm rm [-f] [-v] CONTAINER...`', 'Remove; `-f` even running, `-v` with its anonymous volumes.'],
+        ['`sax cm inspect CONTAINER|IMAGE...`', 'The engine\'s JSON.'],
+        ['`sax cm images [-a] [-q]`', 'List images.'],
+        ['`sax cm pull IMAGE...`', 'Pull, with the login `sax cm login` saved.'],
+        ['`sax cm rmi [-f] IMAGE...`', 'Remove images.'],
+      ],
+    },
+    {
+      kind: 'code',
+      lang: 'bash',
+      code: `sax cm run -d --name web -p 8080:80 nginx:alpine
+sax cm ps
+sax cm logs -f web
+sax cm exec -it web sh
+sax cm stop web && sax cm rm web`,
     },
     {
       kind: 'p',

@@ -29,6 +29,8 @@ type Spec struct {
 	User       string
 	WorkDir    string
 	Restart    string // no, always, unless-stopped, on-failure[:N]
+	Runtime    string // the OCI runtime, e.g. saxvm
+	Isolation  string // vm: the container in its own VM
 	AutoRemove bool   // the engine removes it when it exits
 	// Attached runs: stdout and stderr, and with Interactive stdin.
 	Attach, Interactive, TTY bool
@@ -106,7 +108,8 @@ func CreateOptions(s Spec) (client.ContainerCreateOptions, error) {
 		Labels: LabelMap(s.Labels), ExposedPorts: network.PortSet{}, Entrypoint: s.Entrypoint,
 		Tty: s.TTY, OpenStdin: s.Interactive, StdinOnce: s.Interactive,
 		AttachStdin: s.Interactive, AttachStdout: s.Attach, AttachStderr: s.Attach}
-	hc := &container.HostConfig{Binds: s.Volumes, PortBindings: network.PortMap{}, AutoRemove: s.AutoRemove}
+	hc := &container.HostConfig{Binds: s.Volumes, PortBindings: network.PortMap{}, AutoRemove: s.AutoRemove,
+		Runtime: s.Runtime, Isolation: container.Isolation(s.Isolation)}
 	if s.TTY {
 		hc.ConsoleSize = [2]uint{s.Height, s.Width}
 	}
