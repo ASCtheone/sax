@@ -62,11 +62,11 @@ func (h *hostNet) Up(ctx context.Context) (agent.Tunnel, error) {
 	}
 	// pods reaching services on the same bridge: their replies go
 	// through iptables too, to be translated back
-	if out, err := exec.CommandContext(ctx, "modprobe", "br_netfilter").CombinedOutput(); err != nil {
-		h.cfg.Logf("modprobe br_netfilter: %v %s (services between pods on one node may fail)", err, out)
-	}
+	// (br_netfilter: a module, or built in, which modprobe can't load)
+	out, modErr := exec.CommandContext(ctx, "modprobe", "br_netfilter").CombinedOutput()
 	if err := os.WriteFile("/proc/sys/net/bridge/bridge-nf-call-iptables", []byte("1"), 0o644); err != nil {
-		h.cfg.Logf("bridge-nf-call-iptables: %v (services between pods on one node may fail)", err)
+		h.cfg.Logf("bridge-nf-call-iptables: %v; modprobe br_netfilter: %v %s (services between pods on one node may fail)",
+			err, modErr, strings.TrimSpace(string(out)))
 	}
 	link, err := h.device()
 	if err != nil {

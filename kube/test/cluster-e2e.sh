@@ -189,8 +189,8 @@ k scale deploy/web --replicas 6 >/dev/null
 k rollout status deploy/web --timeout=180s >/dev/null || dump "scale to 6"
 k set image deploy/web web=mirror.gcr.io/library/busybox:1.36 >/dev/null
 k rollout status deploy/web --timeout=300s || dump "the rolling update"
-[ "$(k get pods -l variant=ctr -o jsonpath='{range .items[*]}{.spec.containers[0].image}{"\n"}{end}' | sort -u)" = mirror.gcr.io/library/busybox:1.36 ] ||
-	dump "pods left on the old image"
+# the old pods go once their grace period ends (httpd ignores SIGTERM)
+until_ok 90 "pods left on the old image" "[ \"\$(kubectl --kubeconfig $kc get pods -l variant=ctr --no-headers -o custom-columns=I:.spec.containers[0].image | sort -u)\" = mirror.gcr.io/library/busybox:1.36 ]"
 say "logs, exec, scale and a rolling update"
 
 # 7. a node port on every node's address
