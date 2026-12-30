@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"net/netip"
 	"sync"
 	"time"
 
@@ -92,15 +93,16 @@ func (o *Options) defaults() {
 
 // Agent runs a node's pods.
 type Agent struct {
-	opts   Options
-	client kubernetes.Interface
-	engine Engine
-	objs   Objects
-	nodeIP string
-	port   int32  // the agent's server's
-	vm     bool   // the engine has a micro-VM runtime
-	podNet string // the engine network pods join, once it is up
-	pods   corelisters.PodLister
+	opts    Options
+	client  kubernetes.Interface
+	engine  Engine
+	objs    Objects
+	nodeIP  string
+	port    int32        // the agent's server's
+	vm      bool         // the engine has a micro-VM runtime
+	podNet  string       // the engine network pods join, once it is up
+	podCIDR netip.Prefix // its addresses
+	pods    corelisters.PodLister
 
 	mu      sync.Mutex
 	workers map[types.UID]chan struct{} // each pod's wake-up
@@ -149,6 +151,9 @@ func (a *Agent) Run(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return nil // stopped while starting
 			}
+			return err
+		}
+		if err := a.startServices(ctx); err != nil {
 			return err
 		}
 	}

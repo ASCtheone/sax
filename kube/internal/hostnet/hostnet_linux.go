@@ -23,6 +23,7 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 
 	"github.com/asc/sax/kube/internal/agent"
+	"github.com/asc/sax/kube/internal/proxy"
 )
 
 // routeProto marks the routes the node makes, to find them again.
@@ -58,6 +59,14 @@ func (h *hostNet) Up(ctx context.Context) (agent.Tunnel, error) {
 	h.key = key
 	if err := os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1"), 0o644); err != nil {
 		return agent.Tunnel{}, fmt.Errorf("enable IP forwarding: %w", err)
+	}
+	// pods reaching services on the same bridge: their replies go
+	// through iptables too, to be translated back
+	if out, err := exec.CommandContext(ctx, "modprobe", "br_netfilter").CombinedOutput(); err != nil {
+		h.cfg.Logf("modprobe br_netfilter: %v %s (services between pods on one node may fail)", err, out)
+	}
+	if err := os.WriteFile("/proc/sys/net/bridge/bridge-nf-call-iptables", []byte("1"), 0o644); err != nil {
+		h.cfg.Logf("bridge-nf-call-iptables: %v (services between pods on one node may fail)", err)
 	}
 	link, err := h.device()
 	if err != nil {
@@ -228,6 +237,26 @@ func (h *hostNet) routes(plan agent.NetPlan) error {
 	return nil
 }
 
+// Services implements agent.HostNetwork.
+func (h *hostNet) Services(ctx context.Context, t proxy.Tables) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out, err := exec.CommandContext(ctx, "iptables-save", "-t", "nat").Output()
+	if err != nil {
+		return fmt.Errorf("iptables-save: %w", err)
+	}
+	t = t.WithStale(chains(string(out)))
+	if err := restore(ctx, t.NAT+t.Filter); err != nil {
+		return err
+	}
+	for _, j := range proxy.Jumps() {
+		if err := ensureJump(ctx, j.Table, j.Chain, j.Args); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // rules sets the node's iptables chains, each table in one step, and
 // jumps to them.
 func (h *hostNet) rules(ctx context.Context, plan agent.NetPlan) error {
@@ -241,20 +270,36 @@ func (h *hostNet) rules(ctx context.Context, plan agent.NetPlan) error {
 	}
 	table("nat", masqChain, masqRules(plan.PodNets))
 	table("filter", fwdChain, fwdRules(h.cfg.Device, plan.Bridge))
+	if err := restore(ctx, b.String()); err != nil {
+		return err
+	}
+	for _, j := range jumps(plan.PodCIDR) {
+		if err := ensureJump(ctx, j.table, j.chain, j.args); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// restore applies iptables-restore input, keeping what it doesn't name.
+func restore(ctx context.Context, input string) error {
 	cmd := exec.CommandContext(ctx, "iptables-restore", "-w", "--noflush")
-	cmd.Stdin = strings.NewReader(b.String())
+	cmd.Stdin = strings.NewReader(input)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("iptables-restore: %v: %s", err, out)
 	}
-	for _, j := range jumps(plan.PodCIDR) {
-		check := append([]string{"-w", "-t", j.table, "-C", j.chain}, j.args...)
-		if exec.CommandContext(ctx, "iptables", check...).Run() == nil {
-			continue
-		}
-		insert := append([]string{"-w", "-t", j.table, "-I", j.chain, "1"}, j.args...)
-		if out, err := exec.CommandContext(ctx, "iptables", insert...).CombinedOutput(); err != nil {
-			return fmt.Errorf("iptables %s: %v: %s", strings.Join(insert, " "), err, out)
-		}
+	return nil
+}
+
+// ensureJump puts a rule first in a built-in chain, unless it is there.
+func ensureJump(ctx context.Context, table, chain string, args []string) error {
+	check := append([]string{"-w", "-t", table, "-C", chain}, args...)
+	if exec.CommandContext(ctx, "iptables", check...).Run() == nil {
+		return nil
+	}
+	insert := append([]string{"-w", "-t", table, "-I", chain, "1"}, args...)
+	if out, err := exec.CommandContext(ctx, "iptables", insert...).CombinedOutput(); err != nil {
+		return fmt.Errorf("iptables %s: %v: %s", strings.Join(insert, " "), err, out)
 	}
 	return nil
 }

@@ -69,6 +69,16 @@ func newGC(client kubernetes.Interface, f informers.SharedInformerFactory, logf 
 					return err
 				},
 			},
+			"endpointslices": {
+				informer: f.Discovery().V1().EndpointSlices().Informer(),
+				delete: func(ctx context.Context, ns, name string, o metav1.DeleteOptions) error {
+					return client.DiscoveryV1().EndpointSlices(ns).Delete(ctx, name, o)
+				},
+				patch: func(ctx context.Context, ns, name string, data []byte) error {
+					_, err := client.DiscoveryV1().EndpointSlices(ns).Patch(ctx, name, types.MergePatchType, data, metav1.PatchOptions{})
+					return err
+				},
+			},
 			"pods": {
 				informer: f.Core().V1().Pods().Informer(),
 				delete: func(ctx context.Context, ns, name string, o metav1.DeleteOptions) error {
@@ -95,13 +105,24 @@ func newGC(client kubernetes.Interface, f informers.SharedInformerFactory, logf 
 			return nil, err
 		}
 	}
-	_, err := f.Apps().V1().Deployments().Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{DeleteFunc: c.ownerGone})
-	return c, err
+	for _, owner := range []cache.SharedIndexInformer{f.Apps().V1().Deployments().Informer(), f.Core().V1().Services().Informer()} {
+		if _, err := owner.AddEventHandler(cache.ResourceEventHandlerFuncs{DeleteFunc: c.ownerGone}); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
 }
 
 func ownerKinds(client kubernetes.Interface, f informers.SharedInformerFactory) map[string]ownerKind {
 	d, rs, pods := f.Apps().V1().Deployments().Lister(), f.Apps().V1().ReplicaSets().Lister(), f.Core().V1().Pods().Lister()
+	svcs := f.Core().V1().Services().Lister()
 	return map[string]ownerKind{
+		"v1/Service": {
+			cached: func(ns, name string) (metav1.Object, error) { return svcs.Services(ns).Get(name) },
+			get: func(ctx context.Context, ns, name string) (metav1.Object, error) {
+				return client.CoreV1().Services(ns).Get(ctx, name, metav1.GetOptions{})
+			},
+		},
 		"apps/v1/Deployment": {
 			cached: func(ns, name string) (metav1.Object, error) { return d.Deployments(ns).Get(name) },
 			get: func(ctx context.Context, ns, name string) (metav1.Object, error) {

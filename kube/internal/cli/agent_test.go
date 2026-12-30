@@ -22,6 +22,7 @@ import (
 
 	"github.com/asc/sax/kube/internal/agent"
 	"github.com/asc/sax/kube/internal/hostnet"
+	"github.com/asc/sax/kube/internal/proxy"
 )
 
 const testKubeconfig = `apiVersion: v1
@@ -156,5 +157,6 @@ func TestEngineSocket(t *testing.T) {
 
 type fakeNet struct{}
 
-func (fakeNet) Up(context.Context) (agent.Tunnel, error)  { return agent.Tunnel{}, nil }
-func (fakeNet) Sync(context.Context, agent.NetPlan) error { return nil }
+func (fakeNet) Up(context.Context) (agent.Tunnel, error)     { return agent.Tunnel{}, nil }
+func (fakeNet) Sync(context.Context, agent.NetPlan) error    { return nil }
+func (fakeNet) Services(context.Context, proxy.Tables) error { return nil }

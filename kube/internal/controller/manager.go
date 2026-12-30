@@ -123,6 +123,10 @@ func runControllers(ctx context.Context, client kubernetes.Interface, o Options)
 	if err != nil {
 		return err
 	}
+	eps, err := newEndpointSlices(client, f, o.Logf)
+	if err != nil {
+		return err
+	}
 	f.Start(ctx.Done())
 	defer f.Shutdown()
 	for typ, ok := range f.WaitForCacheSync(ctx.Done()) {
@@ -130,7 +134,7 @@ func runControllers(ctx context.Context, client kubernetes.Interface, o Options)
 			return fmt.Errorf("the %v cache didn't sync", typ)
 		}
 	}
-	loops := []*loop{rs.loop, d.loop, g.loop, sch.loop, ipam.loop}
+	loops := []*loop{rs.loop, d.loop, g.loop, sch.loop, ipam.loop, eps.loop}
 	done := make(chan struct{}, len(loops))
 	for _, l := range loops {
 		n := o.Workers

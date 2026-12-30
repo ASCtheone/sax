@@ -40,6 +40,7 @@ eventually() { # eventually WANT CMD...: CMD's output comes to contain WANT
 # bound to a node running and ready, and finish deleting terminating ones,
 # as the node would
 kubelet() {
+	ip=2
 	while :; do
 		for p in $(kubectl -n "$1" get pods -o 'jsonpath={range .items[?(@.metadata.deletionTimestamp)]}{.metadata.name}{" "}{end}' 2>/dev/null); do
 			kubectl -n "$1" delete pod "$p" --grace-period=0 --force >/dev/null 2>&1 || true
@@ -49,7 +50,8 @@ kubelet() {
 			p=${pn%%=*}
 			[ -n "${pn#*=}" ] || continue
 			kubectl -n "$1" patch pod "$p" --subresource=status --type=merge \
-				-p "{\"status\":{\"phase\":\"Running\",\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\",\"lastTransitionTime\":\"$now\"}]}}" >/dev/null 2>&1 || true
+				-p "{\"status\":{\"phase\":\"Running\",\"podIP\":\"10.244.0.$ip\",\"conditions\":[{\"type\":\"Ready\",\"status\":\"True\",\"lastTransitionTime\":\"$now\"}]}}" >/dev/null 2>&1 || true
+			ip=$((ip + 1))
 		done
 		sleep 0.3
 	done
@@ -145,6 +147,12 @@ check 'pod/box created' kubectl -n demo run box --image=busybox -- sleep 3600
 eventually '1 node(s) were unschedulable' kubectl -n demo get pod box -o 'jsonpath={.status.conditions[0].message}'
 check 'node/node-1 uncordoned' kubectl uncordon node-1
 eventually 'node-1' kubectl -n demo get pod box -o 'jsonpath={.spec.nodeName}'
+check 'service/box exposed' kubectl -n demo expose pod box --port 80 --target-port 8080 --type NodePort
+check '10.96.0.' kubectl -n demo get svc box -o 'jsonpath={.spec.clusterIP}'
+check '80:3' kubectl -n demo get svc box
+eventually 'IPv4          8080    10.244.0.' kubectl -n demo get endpointslices -l kubernetes.io/service-name=box
+check 'service/db created' kubectl -n demo create service clusterip db --clusterip=None
+check 'already allocated' sh -c "kubectl -n demo create service nodeport dup --tcp=80 --node-port=\$(kubectl -n demo get svc box -o 'jsonpath={.spec.ports[0].nodePort}') 2>&1 || true"
 
 check 'replicaset.apps/keep-' kubectl -n demo get all
 check 'secret/creds created' kubectl -n demo create secret generic creds --from-literal=user=admin
