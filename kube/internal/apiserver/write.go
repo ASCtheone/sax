@@ -127,7 +127,7 @@ func (s *Server) doCreate(r *http.Request, t target) (runtime.Object, []string, 
 	}
 	t.res.prepare(obj, nil)
 	if t.res.admit != nil {
-		if err := t.res.admit(s, obj); err != nil {
+		if err := t.res.admit(s, obj, nil); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -277,6 +277,11 @@ func (s *Server) update(t target, o writeOptions, mutate func(cur runtime.Object
 			return nil, apierrors.NewInternalError(err)
 		}
 		t.res.prepare(obj, cur)
+		if t.res.admit != nil {
+			if err := t.res.admit(s, obj, cur); err != nil {
+				return nil, err
+			}
+		}
 		if err := validate(t.res, obj, cur); err != nil {
 			return nil, err
 		}

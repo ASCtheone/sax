@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"runtime"
 	"slices"
 	"strings"
@@ -60,11 +61,13 @@ type Server struct {
 	groupVersions []schema.GroupVersion
 	namespaces    *resource
 	nodeTLS       *tls.Config
+	serviceCIDR   netip.Prefix // the cluster IPs'
 }
 
 // New is a server on st.
 func New(st *store.Store, b Build) *Server {
-	s := &Server{st: st, build: b, now: time.Now, byGV: map[schema.GroupVersion]map[string]*resource{}}
+	s := &Server{st: st, build: b, now: time.Now, byGV: map[schema.GroupVersion]map[string]*resource{},
+		serviceCIDR: netip.MustParsePrefix(DefaultServiceCIDR)}
 	for _, r := range resources() {
 		gv := r.gvk.GroupVersion()
 		if s.byGV[gv] == nil {

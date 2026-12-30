@@ -139,6 +139,19 @@ func tunnelAddr(podCIDR netip.Prefix) netip.Addr {
 	return podCIDR.Masked().Addr()
 }
 
+// chains are the chains in iptables-save output.
+func chains(save string) []string {
+	var out []string
+	for _, line := range strings.Split(save, "\n") {
+		if strings.HasPrefix(line, ":") {
+			if name, _, ok := strings.Cut(line[1:], " "); ok {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
 // peerCIDRs are plan's peers' pod CIDRs.
 func peerCIDRs(plan agent.NetPlan) []netip.Prefix {
 	var out []netip.Prefix

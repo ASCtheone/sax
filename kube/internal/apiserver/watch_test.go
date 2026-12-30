@@ -186,7 +186,8 @@ func TestDiscovery(t *testing.T) {
 	g := expect(t, do(t, h, http.MethodGet, "/apis", nil), 200, "")
 	if g["kind"] != "APIGroupList" || fmt.Sprint(g["groups"]) != "[map[name:apps preferredVersion:map[groupVersion:apps/v1 version:v1] versions:[map[groupVersion:apps/v1 version:v1]]] "+
 		"map[name:coordination.k8s.io preferredVersion:map[groupVersion:coordination.k8s.io/v1 version:v1] versions:[map[groupVersion:coordination.k8s.io/v1 version:v1]]] "+
-		"map[name:node.k8s.io preferredVersion:map[groupVersion:node.k8s.io/v1 version:v1] versions:[map[groupVersion:node.k8s.io/v1 version:v1]]]]" {
+		"map[name:node.k8s.io preferredVersion:map[groupVersion:node.k8s.io/v1 version:v1] versions:[map[groupVersion:node.k8s.io/v1 version:v1]]] "+
+		"map[name:discovery.k8s.io preferredVersion:map[groupVersion:discovery.k8s.io/v1 version:v1] versions:[map[groupVersion:discovery.k8s.io/v1 version:v1]]]]" {
 		t.Fatalf("/apis %v", g)
 	}
 	if ag := expect(t, do(t, h, http.MethodGet, "/apis/apps", nil), 200, ""); ag["kind"] != "APIGroup" || ag["name"] != "apps" {
@@ -204,7 +205,7 @@ func TestDiscovery(t *testing.T) {
 	if got := resources("/api/v1"); got != "namespaces Namespace false [ns] <nil>;namespaces/status Namespace false <nil> <nil>;"+
 		"configmaps ConfigMap true [cm] <nil>;pods Pod true [po] [all];pods/status Pod true <nil> <nil>;pods/binding Binding true <nil> <nil>;"+
 		"pods/exec PodExecOptions true <nil> <nil>;pods/log Pod true <nil> <nil>;"+
-		"nodes Node false [no] <nil>;nodes/status Node false <nil> <nil>;secrets Secret true <nil> <nil>" {
+		"nodes Node false [no] <nil>;nodes/status Node false <nil> <nil>;secrets Secret true <nil> <nil>;services Service true [svc] [all];services/status Service true <nil> <nil>" {
 		t.Fatalf("/api/v1 %v", got)
 	}
 	if got := resources("/apis/apps/v1"); got != "deployments Deployment true [deploy] [all];deployments/status Deployment true <nil> <nil>;deployments/scale Scale true <nil> <nil>;"+

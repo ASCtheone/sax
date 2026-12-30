@@ -15,6 +15,8 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/tools/cache"
+
+	"github.com/asc/sax/kube/internal/proxy"
 )
 
 // The pod network: each node's pods get addresses from its pod CIDR on
@@ -42,6 +44,8 @@ type HostNetwork interface {
 	Up(ctx context.Context) (Tunnel, error)
 	// Sync sets the tunnel's peers, routes and masquerade to plan.
 	Sync(ctx context.Context, plan NetPlan) error
+	// Services sets the node's service rules.
+	Services(ctx context.Context, t proxy.Tables) error
 }
 
 // Tunnel is how peers reach this node's tunnel.
@@ -97,7 +101,7 @@ func (a *Agent) startPodNetwork(ctx context.Context) error {
 		MTU: a.opts.TunnelMTU, Labels: map[string]string{ManagedLabel: "true"}}); err != nil {
 		return fmt.Errorf("the pods' network %s: %w", cidr, err)
 	}
-	a.podNet = PodNetworkName
+	a.podNet, a.podCIDR = PodNetworkName, cidr
 	a.logf("pod network %s on %s, tunnel port %d", cidr, PodBridge, tun.Port)
 	// nodes that join, leave or change their tunnel: at once; the rest
 	// (routes someone removed): every NetResync

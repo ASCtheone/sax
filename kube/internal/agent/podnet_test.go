@@ -10,17 +10,20 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 
+	"github.com/asc/sax/kube/internal/proxy"
 	"github.com/asc/sax/kube/internal/testcluster"
 )
 
 // fakeHostNet records the plans it is given.
 type fakeHostNet struct {
-	mu    sync.Mutex
-	plans []NetPlan
-	upErr error
+	mu     sync.Mutex
+	plans  []NetPlan
+	tables []proxy.Tables
+	upErr  error
 }
 
 func (f *fakeHostNet) Up(context.Context) (Tunnel, error) {
@@ -32,6 +35,22 @@ func (f *fakeHostNet) Sync(_ context.Context, p NetPlan) error {
 	defer f.mu.Unlock()
 	f.plans = append(f.plans, p)
 	return nil
+}
+
+func (f *fakeHostNet) Services(_ context.Context, t proxy.Tables) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.tables = append(f.tables, t)
+	return nil
+}
+
+func (f *fakeHostNet) lastTables() proxy.Tables {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.tables) == 0 {
+		return proxy.Tables{}
+	}
+	return f.tables[len(f.tables)-1]
 }
 
 func (f *fakeHostNet) last() (NetPlan, bool) {
@@ -104,6 +123,27 @@ func TestPodNetwork(t *testing.T) {
 			t.Errorf("sandbox on %q", s.NetworkMode)
 		}
 	}
+	// services: their rules, with the node's pod CIDR
+	svc, err := e.client.CoreV1().Services("default").Create(e.ctx, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "web"},
+		Spec: corev1.ServiceSpec{Selector: map[string]string{"app": "web"}, Ports: []corev1.ServicePort{{Name: "http", Port: 80}}}}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ready, name, port := true, "http", int32(80)
+	if _, err := e.client.DiscoveryV1().EndpointSlices("default").Create(e.ctx, &discoveryv1.EndpointSlice{
+		ObjectMeta: metav1.ObjectMeta{Name: "web-1", Labels: map[string]string{discoveryv1.LabelServiceName: "web"}}, AddressType: discoveryv1.AddressTypeIPv4,
+		Endpoints: []discoveryv1.Endpoint{{Addresses: []string{got.Status.PodIP}, Conditions: discoveryv1.EndpointConditions{Ready: &ready}}},
+		Ports:     []discoveryv1.EndpointPort{{Name: &name, Port: &port}}}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	e.eventually("the service's rules", func() error {
+		nat := hn.lastTables().NAT
+		if !strings.Contains(nat, "-d "+svc.Spec.ClusterIP+"/32") || !strings.Contains(nat, "--to-destination "+got.Status.PodIP+":80") ||
+			!strings.Contains(nat, "! -s 10.244.3.0/24") {
+			return fmt.Errorf("nat %s", nat)
+		}
+		return nil
+	})
 }
 
 func TestPodNetworkDown(t *testing.T) {

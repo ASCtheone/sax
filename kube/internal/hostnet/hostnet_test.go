@@ -57,6 +57,13 @@ func TestRules(t *testing.T) {
 	}
 }
 
+func TestChains(t *testing.T) {
+	save := "# Generated\n*nat\n:PREROUTING ACCEPT [0:0]\n:SAXK-SVC-AB - [0:0]\n-A PREROUTING -j SAXK-SERVICES\nCOMMIT\n"
+	if got := chains(save); !reflect.DeepEqual(got, []string{"PREROUTING", "SAXK-SVC-AB"}) {
+		t.Errorf("chains %v", got)
+	}
+}
+
 func TestRoutes(t *testing.T) {
 	plan := agent.NetPlan{Peers: []agent.Peer{{PodCIDR: netip.MustParsePrefix("10.244.1.0/24")}, {PodCIDR: netip.MustParsePrefix("10.244.2.0/24")}}}
 	want := peerCIDRs(plan)
