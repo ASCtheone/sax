@@ -100,6 +100,7 @@ type Replica struct {
 	snapIndex uint64
 	snapNow   bool // snapshot at the next chance: a server was added
 	lead      uint64
+	leadCh    chan struct{} // closed, and replaced, as the leader changes
 	removed   bool
 	err       error // the loop's failure
 
@@ -124,7 +125,7 @@ func Start(cfg Config) (*Replica, error) {
 	}
 	r := &Replica{cfg: cfg, st: cfg.Store, log: l, ms: raft.NewMemoryStorage(),
 		waiting: map[uint64]chan result{}, reads: map[uint64]chan uint64{},
-		appliedCh: make(chan struct{}), stop: make(chan struct{}), done: make(chan struct{})}
+		appliedCh: make(chan struct{}), leadCh: make(chan struct{}), stop: make(chan struct{}), done: make(chan struct{})}
 	if err := r.boot(); err != nil {
 		l.close()
 		return nil, err

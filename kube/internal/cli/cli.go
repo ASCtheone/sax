@@ -30,9 +30,15 @@ const usage = `usage: sax k version                 this module's version
                                      and prints the command that joins others
        sax k join https://SERVER:6443 --token TOKEN --ca-cert-hash sha256:HASH
                   [--node-name NAME] [--node-ip IP] [--agent-args "..."]
-                                     make this machine a node of that cluster
-       sax k token create [--ttl 24h] | list | delete ID
-                                     join tokens, on the control plane
+                  [--control-plane [--port 6443] [--server-args "..."]]
+                                     make this machine a node of that cluster;
+                                     with --control-plane (and a control-plane
+                                     token) also a control-plane server, which
+                                     shares the store through Raft: three
+                                     servers keep the cluster up when one fails
+       sax k token create [--ttl 24h] [--control-plane] | list | delete ID
+                                     join tokens, on the control plane: those
+                                     that also join servers to it get its CA
        sax k status [--kubeconfig FILE]
                                      the cluster's server, nodes and pods
        sax k server [--listen ADDR] [--data-dir DIR] [--host NAME,...]
@@ -54,7 +60,9 @@ const usage = `usage: sax k version                 this module's version
                                      server's store to FILE (the admin only)
        sax k restore FILE [--data-dir DIR]
                                      replace the store with a backup, the server
-                                     stopped; the replaced one is kept beside it
+                                     stopped; the replaced one is kept beside it,
+                                     and the server is a control plane of one
+                                     until the others join it again
        sax k agent [--kubeconfig FILE] [--node-name NAME] [--node-ip IP]
                    [--engine SOCKET] [--labels K=V,...] [--pause-image IMAGE]
                    [--listen ADDR] [--max-micro-vms N]
@@ -80,6 +88,7 @@ runtimeClassName: saxvm.
 
   sudo sax k init                    # node 1
   sudo sax k join https://…          # nodes 2 and 3: the command init printed
+  sudo sax k token create --control-plane   # for servers 2 and 3, for HA
   sudo sax k kubeconfig > ~/.kube/config && kubectl get nodes`
 
 // defaultListen is where the server listens without --listen.

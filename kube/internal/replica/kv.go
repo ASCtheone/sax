@@ -87,6 +87,9 @@ func (r *Replica) propose(c store.Command) (store.KeyValue, error) {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), r.cfg.Timeout)
 	defer cancel()
+	if err := r.waitLeader(ctx); err != nil {
+		return store.KeyValue{}, err
+	}
 	if err := r.node.Propose(ctx, data); err != nil {
 		return store.KeyValue{}, r.unavailable(ctx, err)
 	}
@@ -118,6 +121,9 @@ func (r *Replica) linearize() error {
 	defer cancel()
 	rctx := make([]byte, 8)
 	binary.BigEndian.PutUint64(rctx, seq)
+	if err := r.waitLeader(ctx); err != nil {
+		return err
+	}
 	if err := r.node.ReadIndex(ctx, rctx); err != nil {
 		return r.unavailable(ctx, err)
 	}
@@ -130,6 +136,29 @@ func (r *Replica) linearize() error {
 		return r.failed()
 	}
 	return r.waitApplied(ctx, index)
+}
+
+// waitLeader waits until a leader is known: Raft drops what is proposed
+// or read without one.
+func (r *Replica) waitLeader(ctx context.Context) error {
+	for {
+		r.mu.Lock()
+		lead, ch, err := r.lead, r.leadCh, r.err
+		r.mu.Unlock()
+		switch {
+		case err != nil:
+			return err
+		case lead != 0:
+			return nil
+		}
+		select {
+		case <-ch:
+		case <-r.done:
+			return r.failed()
+		case <-ctx.Done():
+			return r.unavailable(ctx, ctx.Err())
+		}
+	}
 }
 
 func (r *Replica) waitApplied(ctx context.Context, index uint64) error {

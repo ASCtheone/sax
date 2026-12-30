@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -163,7 +164,14 @@ func TestCompactLoop(t *testing.T) {
 	expect(t, do(t, h, http.MethodPost, "/api/v1/namespaces", map[string]any{"metadata": map[string]any{"name": "a"}}), 201, "")
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
+	var leads atomic.Bool // a follower leaves it to the leader
+	s.SetLeader(leads.Load)
 	go func() { s.Compact(ctx, 10*time.Millisecond, t.Logf); close(done) }()
+	time.Sleep(100 * time.Millisecond)
+	if c, _ := s.st.CompactRevision(); c != 0 {
+		t.Fatalf("a follower compacted to %d", c)
+	}
+	leads.Store(true)
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		if c, _ := s.st.CompactRevision(); c == 7 {

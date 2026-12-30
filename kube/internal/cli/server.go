@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"crypto/tls"
 	"flag"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"k8s.io/apimachinery/pkg/util/rand"
@@ -21,6 +23,7 @@ import (
 	"github.com/asc/sax/kube/internal/controller"
 	"github.com/asc/sax/kube/internal/join"
 	"github.com/asc/sax/kube/internal/pki"
+	"github.com/asc/sax/kube/internal/replica"
 	"github.com/asc/sax/kube/internal/store"
 )
 
@@ -54,34 +57,12 @@ func server(ctx context.Context, args []string, e Env) error {
 	if err := os.MkdirAll(*dir, 0o700); err != nil {
 		return err
 	}
-	st, err := store.Open(filepath.Join(*dir, storeFile))
-	if err != nil {
-		return err
-	}
-	defer st.Close()
-	srv := apiserver.New(st, e.Build)
-	if err := srv.SetServiceCIDR(*serviceCIDR); err != nil {
-		return usageError{err}
-	}
 	if *tolerate < 0 || *nodeGrace < time.Second {
 		return usageError{fmt.Errorf("--default-toleration-seconds %d and --node-grace-period %s: must be 0 or more, and at least 1s", *tolerate, *nodeGrace)}
 	}
-	srv.SetTolerationSeconds(*tolerate)
-	if err := srv.Init(); err != nil {
-		return err
-	}
-	if err := srv.EnsureStorageClass(); err != nil {
-		return err
-	}
-	if err := srv.EnsureIngressClass(); err != nil {
-		return err
-	}
 	hosts := hostsFor(host, *hostList)
-	if addr, ok := advertiseAddr(*advertise, hosts, port); ok {
-		if err := srv.EnsureAPIService(addr); err != nil {
-			return err
-		}
-	} else if *advertise != "" {
+	addr, advertised := advertiseAddr(*advertise, hosts, port)
+	if !advertised && *advertise != "" {
 		return usageError{fmt.Errorf("--advertise-address %q isn't an IPv4 address", *advertise)}
 	}
 	certs := pki.New(filepath.Join(*dir, "pki"))
@@ -92,43 +73,125 @@ func server(ctx context.Context, args []string, e Env) error {
 	if err != nil {
 		return err
 	}
-	url := "https://" + net.JoinHostPort(hosts[0], port)
-	kc, err := certs.Kubeconfig(url)
-	if err != nil {
-		return err
-	}
-	if err := pki.WriteFile(filepath.Join(*dir, kubeconfigFile), kc, 0o600); err != nil {
-		return err
-	}
 	nodeTLS, err := certs.AdminTLS() // agents' certificates are the CA's: checked
 	if err != nil {
 		return err
 	}
-	srv.SetNodeTLS(nodeTLS)
+	logf := func(f string, a ...any) { fmt.Fprintf(e.ErrOut, "sax k server: "+f+"\n", a...) }
+	st, err := store.Open(filepath.Join(*dir, storeFile))
+	if err != nil {
+		return err
+	}
+	id, err := raftID(*dir)
+	if err != nil {
+		st.Close()
+		return err
+	}
+	peerHost := hosts[0]
+	if advertised {
+		peerHost = addr.Addr().String()
+	}
+	rep, raftTransport, err := startReplica(*dir, st, replica.Member{ID: id, URL: "https://" + net.JoinHostPort(peerHost, port)}, nodeTLS, logf)
+	if err != nil {
+		st.Close()
+		return err
+	}
+	defer rep.Close()
+	defer raftTransport.Close()
+	// serve the peers (Raft, joins) at once: the store waits for them;
+	// the API once the store answers
 	l, err := e.Listen(*listen)
 	if err != nil {
 		return err
 	}
-	logf := func(f string, a ...any) { fmt.Fprintf(e.ErrOut, "sax k server: "+f+"\n", a...) }
+	var api atomic.Pointer[http.Handler]
+	mux := http.NewServeMux()
+	mux.Handle(join.SignPath, join.Handler(join.NewTokens(*dir), certs, logf))
+	mux.Handle(join.CAPath, join.Handler(join.NewTokens(*dir), certs, logf))
+	mux.Handle(join.ControlPlanePath, join.ControlPlaneHandler(join.NewTokens(*dir), controlPlane{PKI: certs, rep: rep}, logf))
+	mux.Handle(replica.RaftPath, peersOnly(raftTransport))
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h := api.Load(); h != nil {
+			(*h).ServeHTTP(w, r)
+			return
+		}
+		http.Error(w, "the control plane is starting", http.StatusServiceUnavailable)
+	}))
+	serveCtx, stopServing := context.WithCancel(ctx)
+	defer stopServing()
+	served := make(chan error, 1)
+	go func() { served <- apiserver.Serve(serveCtx, l, &http.Server{Handler: mux, TLSConfig: tlsConf}) }()
+	srv, err := e.startAPI(ctx, apiConfig{rep: rep, certs: certs, nodeTLS: nodeTLS, dir: *dir, serviceCIDR: *serviceCIDR,
+		tolerate: *tolerate, url: "https://" + net.JoinHostPort(hosts[0], port), advertise: addr, advertised: advertised, logf: logf})
+	if err != nil {
+		stopServing()
+		<-served
+		return err
+	}
 	go srv.Compact(ctx, compactEvery, logf)
 	if *controllers {
 		stop, err := startControllers(ctx, srv, controller.Options{Logf: logf, ClusterCIDR: *clusterCIDR, NodeCIDRSize: *nodeCIDRSize,
 			NodeGracePeriod: *nodeGrace, ACME: controller.ACME{Directory: *acmeDir, Email: *acmeEmail}}, e.ErrOut)
 		if err != nil {
+			stopServing()
+			<-served
 			return err
 		}
 		defer stop()
 	}
+	h := apiserver.Authenticated(srv.Handler())
+	api.Store(&h)
 	fmt.Fprintf(e.ErrOut, "sax k server %s: serving on https://%s, kubeconfig in %s (sax k kubeconfig)\n",
 		e.Build.Version, l.Addr(), filepath.Join(*dir, kubeconfigFile))
 	if e.Ready != nil {
 		e.Ready("https://" + l.Addr().String())
 	}
-	mux := http.NewServeMux()
-	mux.Handle(join.SignPath, join.Handler(join.NewTokens(*dir), certs, logf))
-	mux.Handle(join.CAPath, join.Handler(join.NewTokens(*dir), certs, logf))
-	mux.Handle("/", apiserver.Authenticated(srv.Handler()))
-	return apiserver.Serve(ctx, l, &http.Server{Handler: mux, TLSConfig: tlsConf})
+	return <-served
+}
+
+// apiConfig is what the API server starts with.
+type apiConfig struct {
+	rep         *replica.Replica
+	certs       *pki.PKI
+	nodeTLS     *tls.Config
+	dir         string
+	serviceCIDR string
+	tolerate    int64
+	url         string
+	advertise   netip.AddrPort
+	advertised  bool
+	logf        func(string, ...any)
+}
+
+// startAPI waits for the store, then sets the API server up on it and
+// writes the admin's kubeconfig.
+func (e Env) startAPI(ctx context.Context, c apiConfig) (*apiserver.Server, error) {
+	if err := waitStore(ctx, c.rep, c.logf); err != nil {
+		return nil, err
+	}
+	srv := apiserver.New(c.rep, e.Build)
+	srv.SetLeader(c.rep.IsLeader)
+	if err := srv.SetServiceCIDR(c.serviceCIDR); err != nil {
+		return nil, usageError{err}
+	}
+	srv.SetTolerationSeconds(c.tolerate)
+	for _, ensure := range []func() error{srv.Init, srv.EnsureStorageClass, srv.EnsureIngressClass} {
+		if err := ensure(); err != nil {
+			return nil, err
+		}
+	}
+	if c.advertised {
+		go serveAPIService(ctx, srv, c.rep, c.advertise, c.logf)
+	}
+	kc, err := c.certs.Kubeconfig(c.url)
+	if err != nil {
+		return nil, err
+	}
+	if err := pki.WriteFile(filepath.Join(c.dir, kubeconfigFile), kc, 0o600); err != nil {
+		return nil, err
+	}
+	srv.SetNodeTLS(c.nodeTLS)
+	return srv, nil
 }
 
 // startControllers runs the controllers in this process, connected to

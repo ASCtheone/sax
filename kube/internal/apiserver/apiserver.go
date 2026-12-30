@@ -55,8 +55,10 @@ type Server struct {
 	st    store.KV
 	build Build
 	now   func() time.Time
-	byGV  map[schema.GroupVersion]map[string]*resource
-	order []*resource
+	// isLeader is whether this server leads, on a replicated store
+	isLeader func() bool
+	byGV     map[schema.GroupVersion]map[string]*resource
+	order    []*resource
 	// groupVersions is the API groups' versions after core/v1, in order.
 	groupVersions []schema.GroupVersion
 	namespaces    *resource
@@ -268,6 +270,12 @@ func Serve(ctx context.Context, l net.Listener, srv *http.Server) error {
 const shutdownTimeout = 5 * time.Second
 
 // Compact compacts the store every interval, to the revision it was at
+// SetLeader tells a server on a replicated store whether it leads, for
+// what one server does for all (compaction).
+func (s *Server) SetLeader(isLeader func() bool) { s.isLeader = isLeader }
+
+func (s *Server) follower() bool { return s.isLeader != nil && !s.isLeader() }
+
 // the tick before, so a watch has an interval to catch up.
 func (s *Server) Compact(ctx context.Context, interval time.Duration, logf func(string, ...any)) {
 	t := time.NewTicker(interval)
@@ -278,6 +286,10 @@ func (s *Server) Compact(ctx context.Context, interval time.Duration, logf func(
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		}
+		if s.follower() { // the leader compacts, for every server
+			prev = 0
+			continue
 		}
 		if prev > 0 {
 			if err := s.st.Compact(prev); err != nil {

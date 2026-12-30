@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -97,10 +98,36 @@ func restoreCmd(args []string, e Env) error {
 	if err != nil {
 		return err
 	}
+	raftKept, err := resetRaft(*dir)
+	if err != nil {
+		return err
+	}
 	fmt.Fprintf(e.Out, "restored %s: the store is at revision %d", fs.Arg(0), rev)
 	if kept != "" {
 		fmt.Fprintf(e.Out, "; the one it replaced is %s", kept)
 	}
 	fmt.Fprintln(e.Out, "\nstart the server again; clients and agents relist")
+	if raftKept != "" {
+		fmt.Fprintf(e.Out, "this server is now a control plane of one (its Raft log was %s): other control-plane servers join it again\n", raftKept)
+	}
 	return nil
+}
+
+// resetRaft sets a restored server's Raft log aside, so that it starts a
+// new control plane of one from the restored store, as etcd's restore
+// does; it is where the log went ("" if there was none).
+func resetRaft(dir string) (string, error) {
+	rd := filepath.Join(dir, raftDir)
+	if err := os.Remove(filepath.Join(rd, raftJoinFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	log := filepath.Join(rd, "raft.db")
+	if _, err := os.Stat(log); errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	kept := fmt.Sprintf("%s.before-restore-%d", log, time.Now().Unix())
+	if err := os.Rename(log, kept); err != nil {
+		return "", err
+	}
+	return kept, nil
 }

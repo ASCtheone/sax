@@ -72,7 +72,11 @@ func (r *Replica) fail(err error) {
 func (r *Replica) ready(rd raft.Ready) error {
 	if rd.SoftState != nil {
 		r.mu.Lock()
-		r.lead = rd.SoftState.Lead
+		if r.lead != rd.SoftState.Lead {
+			r.lead = rd.SoftState.Lead
+			close(r.leadCh)
+			r.leadCh = make(chan struct{})
+		}
 		r.mu.Unlock()
 	}
 	// a snapshot's store goes in before the log records it: a crash
