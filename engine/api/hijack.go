@@ -95,6 +95,9 @@ func (h *hijacker) open(tty bool) (Streams, error) {
 	if !ok {
 		return Streams{}, fmt.Errorf("connection cannot be hijacked")
 	}
+	if err := h.discardBody(); err != nil {
+		return Streams{}, err
+	}
 	raw, rw, err := hj.Hijack()
 	if err != nil {
 		return Streams{}, fmt.Errorf("hijack: %w", err)
@@ -121,6 +124,23 @@ func (h *hijacker) open(tty bool) (Streams, error) {
 	st.Stdout = &frameWriter{w: conn, stream: "stdout", mu: mu}
 	st.Stderr = &frameWriter{w: conn, stream: "stderr", mu: mu}
 	return st, nil
+}
+
+// discardBody reads what is left of a declared request body, so that
+// stdin starts after it: the connection's buffered bytes go to the
+// process once hijacked.
+func (h *hijacker) discardBody() error {
+	if h.r.ContentLength <= 0 {
+		return nil
+	}
+	n, err := io.Copy(io.Discard, io.LimitReader(h.r.Body, maxAuthBody+1))
+	if err != nil {
+		return fmt.Errorf("read request body: %w", err)
+	}
+	if n > maxAuthBody {
+		return errs.Invalid("request body too large")
+	}
+	return nil
 }
 
 func reader(r *bufio.Reader) io.Reader { return r }

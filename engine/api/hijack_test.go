@@ -222,3 +222,33 @@ func TestAttachHalfCloseKeepsContext(t *testing.T) {
 		t.Fatalf("half-close cancelled the session: %q", rest)
 	}
 }
+
+// A declared request body is not the container's stdin: a client that
+// sends one (a JSON null, say) must not have it read by the process.
+func TestAttachDiscardsRequestBody(t *testing.T) {
+	fc := &fakeContainers{tty: true}
+	srv := httptest.NewServer(containersServer(fc))
+	defer srv.Close()
+	addr := strings.TrimPrefix(srv.URL, "http://")
+
+	for _, body := range []string{"null", "{}\n"} {
+		_, br, conn := rawRequest(t, addr, http.MethodPost, "/containers/web/attach?stream=1&stdin=1&stdout=1", body)
+		fmt.Fprint(conn, "hi\n")
+		if rest, _ := io.ReadAll(br); string(rest) != "echo:hi\nerr\n" {
+			t.Fatalf("body %q: stream = %q", body, rest)
+		}
+	}
+}
+
+func TestAttachRejectsLargeBody(t *testing.T) {
+	srv := httptest.NewServer(containersServer(&fakeContainers{tty: true}))
+	defer srv.Close()
+	resp, err := http.Post(srv.URL+"/containers/web/attach?stream=1", "text/plain", strings.NewReader(strings.Repeat("x", maxAuthBody+1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+}
