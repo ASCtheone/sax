@@ -185,6 +185,7 @@ func TestDiscovery(t *testing.T) {
 	}
 	g := expect(t, do(t, h, http.MethodGet, "/apis", nil), 200, "")
 	if g["kind"] != "APIGroupList" || fmt.Sprint(g["groups"]) != "[map[name:apps preferredVersion:map[groupVersion:apps/v1 version:v1] versions:[map[groupVersion:apps/v1 version:v1]]] "+
+		"map[name:batch preferredVersion:map[groupVersion:batch/v1 version:v1] versions:[map[groupVersion:batch/v1 version:v1]]] "+
 		"map[name:coordination.k8s.io preferredVersion:map[groupVersion:coordination.k8s.io/v1 version:v1] versions:[map[groupVersion:coordination.k8s.io/v1 version:v1]]] "+
 		"map[name:node.k8s.io preferredVersion:map[groupVersion:node.k8s.io/v1 version:v1] versions:[map[groupVersion:node.k8s.io/v1 version:v1]]] "+
 		"map[name:discovery.k8s.io preferredVersion:map[groupVersion:discovery.k8s.io/v1 version:v1] versions:[map[groupVersion:discovery.k8s.io/v1 version:v1]]]]" {

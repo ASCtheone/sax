@@ -2,6 +2,7 @@ package apiserver
 
 import (
 	"fmt"
+	"slices"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -148,6 +149,13 @@ func validateWorkload(replicas *int32, sel *metav1.LabelSelector, tmpl *corev1.P
 	if replicas != nil && *replicas < 0 {
 		errs = append(errs, field.Invalid(spec.Child("replicas"), *replicas, "must be greater than or equal to 0"))
 	}
+	return append(errs, validateTemplate(sel, tmpl, spec, corev1.RestartPolicyAlways)...)
+}
+
+// validateTemplate checks a workload's selector, that it selects its pod
+// template, and the template, with one of policies.
+func validateTemplate(sel *metav1.LabelSelector, tmpl *corev1.PodTemplateSpec, spec *field.Path, policies ...corev1.RestartPolicy) field.ErrorList {
+	var errs field.ErrorList
 	selPath := spec.Child("selector")
 	switch s, err := metav1.LabelSelectorAsSelector(sel); {
 	case sel == nil:
@@ -161,8 +169,8 @@ func validateWorkload(replicas *int32, sel *metav1.LabelSelector, tmpl *corev1.P
 	}
 	tp := spec.Child("template", "spec")
 	errs = append(errs, validatePodSpec(&tmpl.Spec, tp)...)
-	if tmpl.Spec.RestartPolicy != corev1.RestartPolicyAlways {
-		errs = append(errs, field.NotSupported(tp.Child("restartPolicy"), tmpl.Spec.RestartPolicy, []corev1.RestartPolicy{corev1.RestartPolicyAlways}))
+	if !slices.Contains(policies, tmpl.Spec.RestartPolicy) {
+		errs = append(errs, field.NotSupported(tp.Child("restartPolicy"), tmpl.Spec.RestartPolicy, policies))
 	}
 	return errs
 }

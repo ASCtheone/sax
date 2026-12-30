@@ -5,7 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
@@ -17,7 +16,6 @@ import (
 
 	"k8s.io/apimachinery/pkg/util/rand"
 	"k8s.io/client-go/kubernetes"
-	"k8s.io/klog/v2"
 
 	"github.com/asc/sax/kube/internal/apiserver"
 	"github.com/asc/sax/kube/internal/controller"
@@ -129,7 +127,7 @@ func server(ctx context.Context, args []string, e Env) error {
 // srv in memory; stop stops them and that connection.
 func startControllers(ctx context.Context, srv *apiserver.Server, o controller.Options, errOut io.Writer) (stop func(), err error) {
 	// client-go logs through klog: its warnings and errors, to our log
-	klog.SetSlogLogger(slog.New(slog.NewTextHandler(errOut, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	logKlogTo(errOut)
 	// the connection outlives the controllers, which release their lease
 	// through it as they stop
 	serveCtx, stopServing := context.WithCancel(context.WithoutCancel(ctx))

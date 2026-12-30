@@ -268,14 +268,17 @@ func TestGroupRoutes(t *testing.T) {
 		"/apis/apps/v1/deployments": 200,
 		"/apis/apps/v2/deployments": 404,
 		"/apis/apps":                200,
-		"/apis/batch":               404,
+		"/apis/batch":               200,
+		"/apis/policy":              404,
 		"/apis/apps/v1":             200,
-		"/apis/batch/v1":            404,
+		"/apis/batch/v1":            200,
+		"/apis/batch/v2":            404,
 		"/apis/apps/v1/namespaces/default/configmaps":   404, // configmaps are core
 		"/api/v1/namespaces/default/deployments":        404,
 		"/apis/apps/v1/namespaces/default/deployments/": 200,
-		"/apis/x":                   404,
-		"/openapi/v3/apis/batch/v1": 404,
+		"/apis/x":                    404,
+		"/openapi/v3/apis/batch/v1":  200,
+		"/openapi/v3/apis/policy/v1": 404,
 	} {
 		if rec := do(t, h, http.MethodGet, path, nil); rec.Code != code {
 			t.Errorf("%s: %d, want %d", path, rec.Code, code)
