@@ -170,10 +170,22 @@ kubectl, helm and controllers rely on the following. Each item is a compatibilit
 
 | Phase | Content |
 |---|---|
-| 2: production basics | 3 control-plane servers on Raft (HA) with backup/restore of the store; Ingress with a built-in controller and automatic TLS (ACME); PersistentVolumes with a local-path provisioner and sax volume backups; StatefulSet, DaemonSet, Job, CronJob, PodDisruptionBudget; port-forward and attach; Mac hosts as sax machines |
+| 2: production basics (steps below) | 3 control-plane servers on Raft (HA) with backup/restore of the store; Ingress with a built-in controller and automatic TLS (ACME); PersistentVolumes with a local-path provisioner and sax volume backups; StatefulSet, DaemonSet, Job, CronJob, PodDisruptionBudget; port-forward and attach; Mac hosts as sax machines |
 | 3: the ecosystem | RBAC, ServiceAccounts and their tokens, admission webhooks, CRDs (apiextensions/v1), server-side apply; helm install and Argo CD work unchanged (CI tests); one VM per pod for saxvm, VM resource limits, faster VM start from snapshots |
 | 4: full compatibility | The CNCF conformance suite in CI, to 100%; HorizontalPodAutoscaler and metrics; NetworkPolicy; certification |
 | 5: sax experience | `sax cmm` deploys a compose project to the cluster; sax views with a tab per pod; MCP tools for agents; monitor alerts for pods and nodes; a dashboard |
+
+Phase 2, step by step (each its own release):
+
+| Step | Content |
+|---|---|
+| k4.1 | `batch/v1`: Job (NonIndexed and Indexed, parallelism, backoffLimit with the pod failure backoff, activeDeadlineSeconds, suspend, ttlSecondsAfterFinished) and CronJob (schedules in a time zone, concurrency policies, starting deadlines, history limits). |
+| k4.2 | DaemonSet: a pod per eligible node, rolling updates. |
+| k4.3 | StatefulSet (ordered pods, stable names, headless Services, volumeClaimTemplates) and PodDisruptionBudget, with the eviction API. |
+| k4.4 | `kubectl port-forward` and `attach`. |
+| k4.5 | PersistentVolumes and claims, with a local-path provisioner and StorageClasses. |
+| k4.6 | Ingress with a built-in controller, and automatic TLS (ACME). |
+| k4.7 | 3 control-plane servers on Raft (HA), with backup/restore of the store. |
 
 ## 7. Testing
 

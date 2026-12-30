@@ -79,6 +79,16 @@ func newGC(client kubernetes.Interface, f informers.SharedInformerFactory, logf 
 					return err
 				},
 			},
+			"jobs": {
+				informer: f.Batch().V1().Jobs().Informer(),
+				delete: func(ctx context.Context, ns, name string, o metav1.DeleteOptions) error {
+					return client.BatchV1().Jobs(ns).Delete(ctx, name, o)
+				},
+				patch: func(ctx context.Context, ns, name string, data []byte) error {
+					_, err := client.BatchV1().Jobs(ns).Patch(ctx, name, types.MergePatchType, data, metav1.PatchOptions{})
+					return err
+				},
+			},
 			"pods": {
 				informer: f.Core().V1().Pods().Informer(),
 				delete: func(ctx context.Context, ns, name string, o metav1.DeleteOptions) error {
@@ -105,7 +115,8 @@ func newGC(client kubernetes.Interface, f informers.SharedInformerFactory, logf 
 			return nil, err
 		}
 	}
-	for _, owner := range []cache.SharedIndexInformer{f.Apps().V1().Deployments().Informer(), f.Core().V1().Services().Informer()} {
+	for _, owner := range []cache.SharedIndexInformer{f.Apps().V1().Deployments().Informer(), f.Core().V1().Services().Informer(),
+		f.Batch().V1().CronJobs().Informer()} {
 		if _, err := owner.AddEventHandler(cache.ResourceEventHandlerFuncs{DeleteFunc: c.ownerGone}); err != nil {
 			return nil, err
 		}
@@ -116,7 +127,20 @@ func newGC(client kubernetes.Interface, f informers.SharedInformerFactory, logf 
 func ownerKinds(client kubernetes.Interface, f informers.SharedInformerFactory) map[string]ownerKind {
 	d, rs, pods := f.Apps().V1().Deployments().Lister(), f.Apps().V1().ReplicaSets().Lister(), f.Core().V1().Pods().Lister()
 	svcs := f.Core().V1().Services().Lister()
+	jobs, cron := f.Batch().V1().Jobs().Lister(), f.Batch().V1().CronJobs().Lister()
 	return map[string]ownerKind{
+		"batch/v1/Job": {
+			cached: func(ns, name string) (metav1.Object, error) { return jobs.Jobs(ns).Get(name) },
+			get: func(ctx context.Context, ns, name string) (metav1.Object, error) {
+				return client.BatchV1().Jobs(ns).Get(ctx, name, metav1.GetOptions{})
+			},
+		},
+		"batch/v1/CronJob": {
+			cached: func(ns, name string) (metav1.Object, error) { return cron.CronJobs(ns).Get(name) },
+			get: func(ctx context.Context, ns, name string) (metav1.Object, error) {
+				return client.BatchV1().CronJobs(ns).Get(ctx, name, metav1.GetOptions{})
+			},
+		},
 		"v1/Service": {
 			cached: func(ns, name string) (metav1.Object, error) { return svcs.Services(ns).Get(name) },
 			get: func(ctx context.Context, ns, name string) (metav1.Object, error) {
