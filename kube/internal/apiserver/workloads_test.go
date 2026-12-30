@@ -269,7 +269,8 @@ func TestGroupRoutes(t *testing.T) {
 		"/apis/apps/v2/deployments": 404,
 		"/apis/apps":                200,
 		"/apis/batch":               200,
-		"/apis/policy":              404,
+		"/apis/policy":              200,
+		"/apis/networking.k8s.io":   404,
 		"/apis/apps/v1":             200,
 		"/apis/batch/v1":            200,
 		"/apis/batch/v2":            404,
@@ -278,7 +279,8 @@ func TestGroupRoutes(t *testing.T) {
 		"/apis/apps/v1/namespaces/default/deployments/": 200,
 		"/apis/x":                    404,
 		"/openapi/v3/apis/batch/v1":  200,
-		"/openapi/v3/apis/policy/v1": 404,
+		"/openapi/v3/apis/policy/v1": 200,
+		"/openapi/v3/apis/x/v1":      404,
 	} {
 		if rec := do(t, h, http.MethodGet, path, nil); rec.Code != code {
 			t.Errorf("%s: %d, want %d", path, rec.Code, code)

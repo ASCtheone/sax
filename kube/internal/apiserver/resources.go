@@ -70,7 +70,7 @@ func (r *resource) subresources() []string {
 		subs = append(subs, "scale")
 	}
 	if r.binding {
-		subs = append(subs, "binding", "exec", "log")
+		subs = append(subs, "binding", "eviction", "exec", "log")
 	}
 	return subs
 }
@@ -100,7 +100,7 @@ var verbs = metav1.Verbs{"create", "delete", "get", "list", "patch", "update", "
 
 // resources is what the server serves, in discovery's order.
 func resources() []*resource {
-	return []*resource{namespaces(), configMaps(), pods(), nodes(), secrets(), deployments(), replicaSets(), statefulSets(), daemonSets(), controllerRevisions(), jobs(), cronJobs(), leases(), runtimeClasses(), services(), endpointSlices()}
+	return []*resource{namespaces(), configMaps(), pods(), nodes(), secrets(), deployments(), replicaSets(), statefulSets(), daemonSets(), controllerRevisions(), jobs(), cronJobs(), podDisruptionBudgets(), leases(), runtimeClasses(), services(), endpointSlices()}
 }
 
 func namespaces() *resource {

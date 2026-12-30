@@ -7,6 +7,7 @@ import (
 
 	autoscalingv1 "k8s.io/api/autoscaling/v1"
 	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -86,6 +87,9 @@ func (s *Server) resourceList(w http.ResponseWriter, r *http.Request) {
 			ar := metav1.APIResource{Name: res.plural + "/" + sub, Namespaced: res.namespaced, Kind: res.gvk.Kind, Verbs: subresourceVerbs}
 			if sub == "binding" {
 				ar.Kind, ar.Verbs = "Binding", metav1.Verbs{"create"}
+			}
+			if sub == "eviction" {
+				ar.Group, ar.Version, ar.Kind, ar.Verbs = policyv1.GroupName, "v1", "Eviction", metav1.Verbs{"create"}
 			}
 			if sub == "exec" {
 				ar.Kind, ar.Verbs = "PodExecOptions", metav1.Verbs{"create", "get"}
