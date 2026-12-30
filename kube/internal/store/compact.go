@@ -10,8 +10,14 @@ import (
 // from, an earlier revision then fail with ErrCompacted. Each key's last
 // record up to rev stays, unless it is a deletion. Compacting to a
 // revision already compacted does nothing.
-func (s *Store) Compact(rev int64) error {
-	err := s.db.Update(func(tx *bolt.Tx) error {
+func (s *Store) Compact(rev int64) error { return s.compact(rev, 0) }
+
+// compact is Compact, with the log index of a replicated write (see write).
+func (s *Store) compact(rev int64, index uint64) error {
+	err := s.update(func(tx *bolt.Tx) error {
+		if err := markApplied(tx, index); err != nil {
+			return err
+		}
 		cur, done := metaInt(tx, revKey), metaInt(tx, compactKey)
 		if rev > cur {
 			return fmt.Errorf("%w: %d (at %d)", ErrFutureRevision, rev, cur)
@@ -32,7 +38,7 @@ func (s *Store) Compact(rev int64) error {
 		return putMetaInt(tx, compactKey, rev)
 	})
 	if err != nil {
-		return fmt.Errorf("compact to %d: %w", rev, err)
+		return fmt.Errorf("compact to %d: %w", rev, s.skip(index, err))
 	}
 	return nil
 }

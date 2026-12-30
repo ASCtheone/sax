@@ -52,7 +52,7 @@ type versionInfo struct {
 
 // Server serves the API from a store.
 type Server struct {
-	st    *store.Store
+	st    store.KV
 	build Build
 	now   func() time.Time
 	byGV  map[schema.GroupVersion]map[string]*resource
@@ -67,7 +67,7 @@ type Server struct {
 }
 
 // New is a server on st.
-func New(st *store.Store, b Build) *Server {
+func New(st store.KV, b Build) *Server {
 	s := &Server{st: st, build: b, now: time.Now, byGV: map[schema.GroupVersion]map[string]*resource{},
 		serviceCIDR: netip.MustParsePrefix(DefaultServiceCIDR), tolerationSeconds: DefaultTolerationSeconds}
 	for _, r := range resources() {

@@ -12,7 +12,7 @@ import (
 // Get is key's current value.
 func (s *Store) Get(key string) (KeyValue, error) {
 	var kv KeyValue
-	err := s.db.View(func(tx *bolt.Tx) error {
+	err := s.view(func(tx *bolt.Tx) error {
 		r, rev, err := live(tx, key)
 		if err != nil {
 			return err
@@ -52,7 +52,7 @@ type ListResult struct {
 // List lists the keys starting with prefix, in key order.
 func (s *Store) List(prefix string, o ListOptions) (ListResult, error) {
 	var res ListResult
-	err := s.db.View(func(tx *bolt.Tx) error {
+	err := s.view(func(tx *bolt.Tx) error {
 		cur, compact := metaInt(tx, revKey), metaInt(tx, compactKey)
 		rev := o.Revision
 		switch {

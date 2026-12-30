@@ -56,7 +56,7 @@ func (s *Store) Watch(ctx context.Context, prefix string, from int64) (<-chan Ev
 	s.watches.Add(1)
 	s.mu.Unlock()
 	var compact int64
-	err := s.db.View(func(tx *bolt.Tx) error {
+	err := s.view(func(tx *bolt.Tx) error {
 		compact = metaInt(tx, compactKey)
 		if from == 0 {
 			from = metaInt(tx, revKey)
@@ -121,7 +121,7 @@ func (s *Store) follow(ctx context.Context, prefix string, last int64, ch chan<-
 func (s *Store) eventsAfter(prefix string, last int64) ([]Event, int64, error) {
 	var evs []Event
 	scanned := last
-	err := s.db.View(func(tx *bolt.Tx) error {
+	err := s.view(func(tx *bolt.Tx) error {
 		if c := metaInt(tx, compactKey); last < c {
 			return fmt.Errorf("%w: %d (compacted to %d)", ErrCompacted, last, c)
 		}
