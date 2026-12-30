@@ -82,7 +82,11 @@ func TestPods(t *testing.T) {
 		t.Fatalf("a created pod's status is the server's: %v", m)
 	}
 	expect(t, do(t, h, http.MethodDelete, podsPath+"/p/status", nil), 405, metav1.StatusReasonMethodNotAllowed)
-	expect(t, do(t, h, http.MethodGet, podsPath+"/p/attach", nil), 404, metav1.StatusReasonNotFound)
+	expect(t, do(t, h, http.MethodGet, podsPath+"/p/proxy", nil), 404, metav1.StatusReasonNotFound)
+	expect(t, do(t, h, http.MethodGet, podsPath+"/p/attach", nil), 400, metav1.StatusReasonBadRequest) // no streams asked for
+	expect(t, do(t, h, http.MethodPut, podsPath+"/p/attach?stdout=1", nil), 405, metav1.StatusReasonMethodNotAllowed)
+	expect(t, do(t, h, http.MethodPut, podsPath+"/p/portforward", nil), 405, metav1.StatusReasonMethodNotAllowed)
+	expect(t, do(t, h, http.MethodPost, podsPath+"/s/portforward", nil), 400, metav1.StatusReasonBadRequest) // on no node
 	expect(t, do(t, h, http.MethodGet, podsPath+"/s/log", nil), 400, metav1.StatusReasonBadRequest)
 }
 

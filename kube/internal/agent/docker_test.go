@@ -86,6 +86,25 @@ func (d *dockerAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		execStart(w, r)
 		return
 	}
+	if key == "POST /containers/c1/attach" && r.Header.Get("Upgrade") == "tcp" {
+		// the sax engine passes a request body on to the container's
+		// stdin: an attach must send none
+		if r.ContentLength > 0 || r.Header.Get("Content-Type") != "" {
+			http.Error(w, "attach with a body", http.StatusBadRequest)
+			return
+		}
+		conn, brw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = brw.WriteString("HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+		_ = brw.Flush()
+		in, _ := io.ReadAll(brw)
+		_, _ = brw.Write(frame(1, "got "+string(in)))
+		_ = brw.Flush()
+		return
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.reqs = append(d.reqs, key+"?"+r.URL.RawQuery)
@@ -212,13 +231,14 @@ func TestDockerEngine(t *testing.T) {
 		t.Errorf("has %v %v", have, err)
 	}
 	id, err := e.Create(ctx, "k8s_x", ContainerSpec{Image: "app", Env: []string{"A=1"}, NetworkMode: "container:s",
-		Ports: []HostPort{{ContainerPort: 80, HostPort: 8080, Protocol: "TCP"}}, Memory: 64 << 20})
+		Ports: []HostPort{{ContainerPort: 80, HostPort: 8080, Protocol: "TCP"}}, Memory: 64 << 20, Stdin: true, StdinOnce: true})
 	if err != nil || id != "c1" {
 		t.Fatalf("create %q %v", id, err)
 	}
 	body := d.body["POST /containers/create"]
 	hc := body["HostConfig"].(map[string]any)
-	if hc["NetworkMode"] != "container:s" || hc["PortBindings"].(map[string]any)["80/tcp"] == nil || body["Image"] != "app" {
+	if hc["NetworkMode"] != "container:s" || hc["PortBindings"].(map[string]any)["80/tcp"] == nil || body["Image"] != "app" ||
+		body["OpenStdin"] != true || body["StdinOnce"] != true {
 		t.Errorf("create body %v", body)
 	}
 	var apiErr *apiError
@@ -386,5 +406,14 @@ func TestDemux(t *testing.T) {
 	}
 	if err := demux(bytes.NewReader(frame(1, "abc")[:9]), &out, nil); err == nil {
 		t.Error("a short frame passed")
+	}
+}
+
+func TestDockerAttach(t *testing.T) {
+	_, e := serveDocker(t)
+	var out bytes.Buffer
+	err := e.Attach(context.Background(), "c1", ExecRequest{Stdin: strings.NewReader("hello"), Stdout: &out, Stderr: io.Discard})
+	if err != nil || out.String() != "got hello" {
+		t.Fatalf("attach: %q %v", out.String(), err)
 	}
 }

@@ -70,7 +70,7 @@ func (r *resource) subresources() []string {
 		subs = append(subs, "scale")
 	}
 	if r.binding {
-		subs = append(subs, "binding", "eviction", "exec", "log")
+		subs = append(subs, "attach", "binding", "eviction", "exec", "log", "portforward")
 	}
 	return subs
 }

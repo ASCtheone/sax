@@ -98,6 +98,10 @@ func (a *Agent) streamHandler() http.Handler {
 	mux.HandleFunc("GET /containerLogs/{ns}/{pod}/{container}", a.serveLogs)
 	mux.HandleFunc("GET /exec/{ns}/{pod}/{container}", a.serveExec)
 	mux.HandleFunc("POST /exec/{ns}/{pod}/{container}", a.serveExec)
+	mux.HandleFunc("GET /attach/{ns}/{pod}/{container}", a.serveAttach)
+	mux.HandleFunc("POST /attach/{ns}/{pod}/{container}", a.serveAttach)
+	mux.HandleFunc("GET /portForward/{ns}/{pod}", a.servePortForward)
+	mux.HandleFunc("POST /portForward/{ns}/{pod}", a.servePortForward)
 	return mux
 }
 
@@ -250,7 +254,10 @@ func (a *Agent) serveExec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if wsstream.IsWebSocketRequest(r) {
-		a.execWebSocket(w, r, opts, executor{a.engine, st.ID}, cmd)
+		x := executor{a.engine, st.ID}
+		a.execWebSocket(w, r, opts, func(ctx context.Context, in io.Reader, out, errOut io.WriteCloser, tty bool, resize <-chan remotecommand.TerminalSize) error {
+			return x.ExecInContainer(ctx, "", "", "", cmd, in, out, errOut, tty, resize, 0)
+		})
 		return
 	}
 	remotecommand.ServeExec(w, r, executor{a.engine, st.ID}, pod, st.Labels[PodUIDLabel], container, cmd, opts,

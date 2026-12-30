@@ -335,3 +335,32 @@ func (f *fakeEngine) EnsureNetwork(_ context.Context, n NetworkSpec) error {
 	f.networks[n.Name] = n
 	return nil
 }
+
+// Attach says it is attached, then echoes stdin's lines to stdout.
+func (f *fakeEngine) Attach(_ context.Context, id string, x ExecRequest) error {
+	f.mu.Lock()
+	c, ok := f.containers[id]
+	running := ok && c.state.Running
+	f.mu.Unlock()
+	if !running {
+		return fmt.Errorf("container %s isn't running", id)
+	}
+	if x.Resize != nil {
+		go func() {
+			for range x.Resize {
+			}
+		}()
+	}
+	if x.Stdout != nil {
+		fmt.Fprintf(x.Stdout, "attached tty=%v\n", x.Tty)
+	}
+	if x.Stdin != nil {
+		sc := bufio.NewScanner(x.Stdin)
+		for sc.Scan() {
+			if x.Stdout != nil {
+				fmt.Fprintln(x.Stdout, "echo "+sc.Text())
+			}
+		}
+	}
+	return nil
+}

@@ -187,6 +187,10 @@ func (s *Server) serveResource(w http.ResponseWriter, r *http.Request) {
 		s.podLog(w, r, t)
 	case t.sub == "exec":
 		s.podExec(w, r, t)
+	case t.sub == "attach":
+		s.podAttach(w, r, t)
+	case t.sub == "portforward":
+		s.podPortForward(w, r, t)
 	case t.sub != "" && r.Method == http.MethodGet:
 		s.get(w, r, t)
 	case t.sub != "" && r.Method != http.MethodPut && r.Method != http.MethodPatch:

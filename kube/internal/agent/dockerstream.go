@@ -94,6 +94,26 @@ func (d *dockerEngine) ExecStream(ctx context.Context, id string, x ExecRequest)
 	if err != nil {
 		return -1, err
 	}
+	if err := d.pipe(ctx, conn, br, x, "/exec/"+ex.ID+"/resize"); err != nil {
+		return -1, err
+	}
+	return d.execExit(ctx, ex.ID)
+}
+
+// Attach takes over a connection to the container's own streams, as
+// docker attach does, and copies them until the container ends.
+func (d *dockerEngine) Attach(ctx context.Context, id string, x ExecRequest) error {
+	q := url.Values{"stream": {"1"}, "stdin": {boolStr(x.Stdin != nil)}, "stdout": {boolStr(x.Stdout != nil)}, "stderr": {boolStr(x.Stderr != nil)}}
+	conn, br, err := d.hijack(ctx, "/containers/"+id+"/attach?"+q.Encode(), nil)
+	if err != nil {
+		return err
+	}
+	return d.pipe(ctx, conn, br, x, "/containers/"+id+"/resize")
+}
+
+// pipe copies x's streams over a taken-over connection, and passes its
+// terminal's size changes to resize, until the output ends or ctx does.
+func (d *dockerEngine) pipe(ctx context.Context, conn net.Conn, br *bufio.Reader, x ExecRequest, resize string) error {
 	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
@@ -101,7 +121,7 @@ func (d *dockerEngine) ExecStream(ctx context.Context, id string, x ExecRequest)
 		go func() {
 			for sz := range x.Resize {
 				q := url.Values{"h": {strconv.Itoa(int(sz.Height))}, "w": {strconv.Itoa(int(sz.Width))}}
-				_ = d.call(ctx, http.MethodPost, "/exec/"+ex.ID+"/resize", q, nil, nil)
+				_ = d.call(ctx, http.MethodPost, resize, q, nil, nil)
 			}
 		}()
 	}
@@ -113,6 +133,7 @@ func (d *dockerEngine) ExecStream(ctx context.Context, id string, x ExecRequest)
 			}
 		}()
 	}
+	var err error
 	if x.Tty {
 		out := x.Stdout
 		if out == nil {
@@ -123,9 +144,9 @@ func (d *dockerEngine) ExecStream(ctx context.Context, id string, x ExecRequest)
 		err = demux(br, x.Stdout, x.Stderr)
 	}
 	if err != nil && ctx.Err() == nil && !isClosed(err) {
-		return -1, err
+		return err
 	}
-	return d.execExit(ctx, ex.ID)
+	return nil
 }
 
 func isClosed(err error) bool { return errorsIs(err, net.ErrClosed) }
@@ -154,9 +175,14 @@ func (d *dockerEngine) execExit(ctx context.Context, id string) (int, error) {
 // hijack posts body to path asking to take the connection over, and is
 // the connection, with what was read past the answer.
 func (d *dockerEngine) hijack(ctx context.Context, path string, body any) (net.Conn, *bufio.Reader, error) {
-	data, err := json.Marshal(body)
-	if err != nil {
-		return nil, nil, err
+	// no body at all without one: the engine passes whatever follows the
+	// request (a JSON null, say) on to the container's stdin
+	var data []byte
+	if body != nil {
+		var err error
+		if data, err = json.Marshal(body); err != nil {
+			return nil, nil, err
+		}
 	}
 	conn, err := d.dial(ctx)
 	if err != nil {
@@ -167,7 +193,9 @@ func (d *dockerEngine) hijack(ctx context.Context, path string, body any) (net.C
 		conn.Close()
 		return nil, nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	if data != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "tcp")
 	if err := req.Write(conn); err != nil {

@@ -25,15 +25,19 @@ import (
 
 // startStreaming runs an agent with its server on a loopback port, under
 // a cluster that clients reach over TCP.
-func startStreaming(t *testing.T, cas *x509.CertPool) (*env, *testcluster.Cluster, *Agent) {
+func startStreaming(t *testing.T, cas *x509.CertPool, edits ...func(*Options)) (*env, *testcluster.Cluster, *Agent) {
 	t.Helper()
 	c := testcluster.StartTCP(t)
 	e := &env{t: t, client: c.Client, engine: newFakeEngine()}
 	e.engine.images[PauseImage] = true
 	ctx, cancel := context.WithCancel(context.Background())
 	e.ctx = ctx
-	a, err := New(c.Client, e.engine, Options{NodeName: node, NodeIP: "127.0.0.1", Listen: "127.0.0.1:0", ClientCAs: cas,
-		SyncPeriod: 20 * time.Millisecond, BackoffBase: 50 * time.Millisecond, Logf: t.Logf})
+	o := Options{NodeName: node, NodeIP: "127.0.0.1", Listen: "127.0.0.1:0", ClientCAs: cas,
+		SyncPeriod: 20 * time.Millisecond, BackoffBase: 50 * time.Millisecond, Logf: t.Logf}
+	for _, edit := range edits {
+		edit(&o)
+	}
+	a, err := New(c.Client, e.engine, o)
 	if err != nil {
 		t.Fatal(err)
 	}

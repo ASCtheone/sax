@@ -91,6 +91,12 @@ func (s *Server) resourceList(w http.ResponseWriter, r *http.Request) {
 			if sub == "eviction" {
 				ar.Group, ar.Version, ar.Kind, ar.Verbs = policyv1.GroupName, "v1", "Eviction", metav1.Verbs{"create"}
 			}
+			if sub == "attach" {
+				ar.Kind, ar.Verbs = "PodAttachOptions", metav1.Verbs{"create", "get"}
+			}
+			if sub == "portforward" {
+				ar.Kind, ar.Verbs = "PodPortForwardOptions", metav1.Verbs{"create", "get"}
+			}
 			if sub == "exec" {
 				ar.Kind, ar.Verbs = "PodExecOptions", metav1.Verbs{"create", "get"}
 			}
