@@ -1,17 +1,11 @@
 package controller
 
 import (
-	"context"
-	"encoding/json"
-	"fmt"
 	"slices"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/runtime"
 	corev1helpers "k8s.io/component-helpers/scheduling/corev1"
 	"k8s.io/component-helpers/scheduling/corev1/nodeaffinity"
 	"k8s.io/klog/v2"
@@ -121,111 +115,4 @@ func placement(ds *appsv1.DaemonSet, node *corev1.Node) (run, stay bool) {
 		return false, false
 	}
 	return !untolerated(corev1.TaintEffectNoSchedule), true
-}
-
-// revisionData is a ControllerRevision's data for the template, as
-// Kubernetes writes it: the patch that rolls a DaemonSet back to it.
-func revisionData(t *corev1.PodTemplateSpec) (runtime.RawExtension, error) {
-	b, err := json.Marshal(t)
-	if err != nil {
-		return runtime.RawExtension{}, err
-	}
-	var tmpl map[string]any
-	if err := json.Unmarshal(b, &tmpl); err != nil {
-		return runtime.RawExtension{}, err
-	}
-	tmpl["$patch"] = "replace"
-	raw, err := json.Marshal(map[string]any{"spec": map[string]any{"template": tmpl}})
-	return runtime.RawExtension{Raw: raw}, err
-}
-
-// history makes sure the DaemonSet's template has a ControllerRevision,
-// the newest, and drops the oldest past its revisionHistoryLimit that no
-// pod still runs. It returns the template's hash.
-func (c *daemonSets) history(ctx context.Context, ds *appsv1.DaemonSet, pods []*corev1.Pod) (string, error) {
-	all, err := c.revisions.ControllerRevisions(ds.Namespace).List(labels.Everything())
-	if err != nil {
-		return "", err
-	}
-	var mine []*appsv1.ControllerRevision
-	for _, cr := range all {
-		if ref := metav1.GetControllerOfNoCopy(cr); ref != nil && ref.UID == ds.UID {
-			mine = append(mine, cr)
-		}
-	}
-	slices.SortFunc(mine, func(a, b *appsv1.ControllerRevision) int { return int(a.Revision - b.Revision) })
-	next := int64(1)
-	if len(mine) > 0 {
-		next = mine[len(mine)-1].Revision + 1
-	}
-	hash := templateHash(&ds.Spec.Template, ds.Status.CollisionCount)
-	data, err := revisionData(&ds.Spec.Template)
-	if err != nil {
-		return "", err
-	}
-	name := ds.Name + "-" + hash
-	cur := slices.IndexFunc(mine, func(cr *appsv1.ControllerRevision) bool { return cr.Name == name })
-	switch {
-	case cur < 0:
-		cr := &appsv1.ControllerRevision{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: ds.Namespace, Labels: map[string]string{dsHashLabel: hash},
-				OwnerReferences: []metav1.OwnerReference{ownerRef(ds, dsKind)}},
-			Data: data, Revision: next,
-		}
-		for k, v := range ds.Spec.Template.Labels {
-			cr.Labels[k] = v
-		}
-		_, err := c.client.AppsV1().ControllerRevisions(ds.Namespace).Create(ctx, cr, metav1.CreateOptions{})
-		if apierrors.IsAlreadyExists(err) { // another DaemonSet's, or a hash collision
-			return "", c.collided(ctx, ds)
-		} else if err != nil {
-			return "", fmt.Errorf("create revision %s: %w", name, err)
-		}
-	case string(mine[cur].Data.Raw) != string(data.Raw):
-		return "", c.collided(ctx, ds)
-	case cur != len(mine)-1: // rolled back to it: it is the newest again
-		upd := mine[cur].DeepCopy()
-		upd.Revision = next
-		if _, err := c.client.AppsV1().ControllerRevisions(ds.Namespace).Update(ctx, upd, metav1.UpdateOptions{}); err != nil {
-			return "", fmt.Errorf("renumber revision %s: %w", name, err)
-		}
-		mine = append(slices.Delete(mine, cur, cur+1), upd)
-	}
-	return hash, c.trimHistory(ctx, ds, mine, hash, pods)
-}
-
-func (c *daemonSets) collided(ctx context.Context, ds *appsv1.DaemonSet) error {
-	upd := ds.DeepCopy()
-	n := int32(1)
-	if upd.Status.CollisionCount != nil {
-		n = *upd.Status.CollisionCount + 1
-	}
-	upd.Status.CollisionCount = &n
-	if _, err := c.client.AppsV1().DaemonSets(ds.Namespace).UpdateStatus(ctx, upd, metav1.UpdateOptions{}); err != nil {
-		return err
-	}
-	return fmt.Errorf("daemonset %s: revision name collision, retrying with collision count %d", key(ds), n)
-}
-
-func (c *daemonSets) trimHistory(ctx context.Context, ds *appsv1.DaemonSet, revs []*appsv1.ControllerRevision, hash string, pods []*corev1.Pod) error {
-	limit := 10
-	if ds.Spec.RevisionHistoryLimit != nil {
-		limit = int(*ds.Spec.RevisionHistoryLimit)
-	}
-	live := map[string]bool{hash: true}
-	for _, p := range pods {
-		live[p.Labels[dsHashLabel]] = true
-	}
-	var old []*appsv1.ControllerRevision
-	for _, cr := range revs {
-		if !live[cr.Labels[dsHashLabel]] {
-			old = append(old, cr)
-		}
-	}
-	for _, cr := range old[:max(0, len(old)-limit)] {
-		if err := c.client.AppsV1().ControllerRevisions(ds.Namespace).Delete(ctx, cr.Name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-			return fmt.Errorf("delete revision %s: %w", cr.Name, err)
-		}
-	}
-	return nil
 }

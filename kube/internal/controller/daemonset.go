@@ -25,20 +25,20 @@ import (
 // kube-controller-manager's DaemonSet controller does, and roll template
 // changes out node by node.
 type daemonSets struct {
-	client    kubernetes.Interface
-	sets      appslisters.DaemonSetLister
-	pods      corelisters.PodLister
-	nodes     corelisters.NodeLister
-	revisions appslisters.ControllerRevisionLister
-	exp       *expectations
-	now       func() time.Time
-	logf      Logf
+	client  kubernetes.Interface
+	sets    appslisters.DaemonSetLister
+	pods    corelisters.PodLister
+	nodes   corelisters.NodeLister
+	history history
+	exp     *expectations
+	now     func() time.Time
+	logf    Logf
 	*loop
 }
 
 func newDaemonSets(client kubernetes.Interface, f informers.SharedInformerFactory, now func() time.Time, logf Logf) (*daemonSets, error) {
 	c := &daemonSets{client: client, sets: f.Apps().V1().DaemonSets().Lister(), pods: f.Core().V1().Pods().Lister(),
-		nodes: f.Core().V1().Nodes().Lister(), revisions: f.Apps().V1().ControllerRevisions().Lister(), exp: newExpectations(now), now: now, logf: logf}
+		nodes: f.Core().V1().Nodes().Lister(), history: history{client, f.Apps().V1().ControllerRevisions().Lister()}, exp: newExpectations(now), now: now, logf: logf}
 	c.loop = newLoop("daemonset", logf, c.sync)
 	if _, err := f.Apps().V1().DaemonSets().Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc:    c.add,
@@ -125,10 +125,21 @@ func (c *daemonSets) sync(ctx context.Context, k string) error {
 	if ds.DeletionTimestamp != nil {
 		return claimErr
 	}
-	hash, err := c.history(ctx, ds, mine)
+	live := map[string]bool{}
+	for _, p := range mine {
+		live[ds.Name+"-"+p.Labels[dsHashLabel]] = true
+	}
+	cur, _, err := c.history.sync(ctx, historyOwner{obj: ds, kind: dsKind, template: &ds.Spec.Template, collisions: ds.Status.CollisionCount,
+		limit: ds.Spec.RevisionHistoryLimit, collided: func(ctx context.Context, n int32) error {
+			upd := ds.DeepCopy()
+			upd.Status.CollisionCount = &n
+			_, err := c.client.AppsV1().DaemonSets(ns).UpdateStatus(ctx, upd, metav1.UpdateOptions{})
+			return err
+		}}, live)
 	if err != nil {
 		return err
 	}
+	hash := cur.Labels[revisionLabel]
 	byNode, orphans, err := c.group(ds, mine)
 	if err != nil {
 		return err
