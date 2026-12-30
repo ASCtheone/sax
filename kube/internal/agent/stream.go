@@ -57,6 +57,10 @@ func (a *Agent) listen(ctx context.Context) (int32, error) {
 // serverTLS is the server's TLS: a certificate of its own for the node's
 // name and address, and client certificates checked against ClientCAs.
 func (a *Agent) serverTLS() (*tls.Config, error) {
+	if a.opts.ServingCert != nil {
+		return a.withClientCAs(&tls.Config{Certificates: []tls.Certificate{*a.opts.ServingCert},
+			MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}}), nil
+	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err
@@ -76,12 +80,16 @@ func (a *Agent) serverTLS() (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	conf := &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}},
-		MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}}
+	return a.withClientCAs(&tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}},
+		MinVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}}), nil
+}
+
+// withClientCAs makes conf take only clients with ClientCAs' certificates.
+func (a *Agent) withClientCAs(conf *tls.Config) *tls.Config {
 	if a.opts.ClientCAs != nil {
 		conf.ClientCAs, conf.ClientAuth = a.opts.ClientCAs, tls.RequireAndVerifyClientCert
 	}
-	return conf, nil
+	return conf
 }
 
 func (a *Agent) streamHandler() http.Handler {

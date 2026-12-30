@@ -1,0 +1,114 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/asc/sax/kube/internal/agent"
+	"github.com/asc/sax/kube/internal/pki"
+)
+
+// The systemd units init and join install.
+const (
+	serverUnit = "sax-k-server"
+	agentUnit  = "sax-k-agent"
+)
+
+// Host is the machine init and join set up: where its configuration and
+// units go, and how it runs systemd.
+type Host struct {
+	// EtcDir keeps the units' arguments (/etc/sax/k); UnitDir the units
+	// (/etc/systemd/system).
+	EtcDir, UnitDir string
+	// Executable is this module's binary, which the units run.
+	Executable string
+	// Root is whether this runs as root.
+	Root func() bool
+	// Systemctl runs systemctl; UnitState is a unit's active state.
+	Systemctl func(ctx context.Context, args ...string) error
+	UnitState func(ctx context.Context, unit string) string
+	// NodeIP is the machine's address; Hostname its name.
+	NodeIP   func() string
+	Hostname func() (string, error)
+}
+
+// DefaultHost is this machine.
+func DefaultHost() *Host {
+	exe, _ := os.Executable()
+	return &Host{EtcDir: "/etc/sax/k", UnitDir: "/etc/systemd/system", Executable: exe,
+		Root: func() bool { return os.Geteuid() == 0 },
+		Systemctl: func(ctx context.Context, args ...string) error {
+			out, err := exec.CommandContext(ctx, "systemctl", args...).CombinedOutput()
+			if err != nil {
+				return fmt.Errorf("systemctl %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
+			}
+			return nil
+		},
+		UnitState: func(ctx context.Context, unit string) string {
+			out, _ := exec.CommandContext(ctx, "systemctl", "is-active", unit).Output()
+			return strings.TrimSpace(string(out))
+		},
+		NodeIP: agent.PrimaryIP, Hostname: os.Hostname}
+}
+
+func (h *Host) envFile(unit string) string {
+	return filepath.Join(h.EtcDir, strings.TrimPrefix(unit, "sax-k-")+".env")
+}
+
+func (h *Host) unitFile(unit string) string { return filepath.Join(h.UnitDir, unit+".service") }
+
+// installed is whether unit has been set up here.
+func (h *Host) installed(unit string) bool {
+	_, err := os.Stat(h.envFile(unit))
+	return err == nil
+}
+
+// install writes unit, running this binary's command with args, and
+// starts it at boot and now.
+func (h *Host) install(ctx context.Context, unit, command, description string, args []string) error {
+	for _, a := range args {
+		if a == "" || strings.ContainsAny(a, " \t\n\"'\\$") {
+			return fmt.Errorf("%s: argument %q: no spaces, quotes or $ in the units' arguments", unit, a)
+		}
+	}
+	if strings.ContainsAny(h.Executable, " \t\n\"'\\$") || !filepath.IsAbs(h.Executable) {
+		return fmt.Errorf("%s: this binary's path %q: must be absolute, with no spaces or quotes", unit, h.Executable)
+	}
+	variable := "SAX_K_" + strings.ToUpper(command) + "_ARGS"
+	if err := os.MkdirAll(h.EtcDir, 0o755); err != nil {
+		return err
+	}
+	if err := pki.WriteFile(h.envFile(unit), []byte(fmt.Sprintf("# %s's arguments, written by sax k init or join\n%s=%s\n",
+		unit, variable, strings.Join(args, " "))), 0o644); err != nil {
+		return err
+	}
+	text := fmt.Sprintf(`[Unit]
+Description=%s
+Documentation=https://github.com/ASCtheone/sax
+After=network-online.target sax-engine.service
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=%s
+ExecStart=%s k %s $%s
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+`, description, h.envFile(unit), h.Executable, command, variable)
+	if err := os.MkdirAll(h.UnitDir, 0o755); err != nil {
+		return err
+	}
+	if err := pki.WriteFile(h.unitFile(unit), []byte(text), 0o644); err != nil {
+		return err
+	}
+	if err := h.Systemctl(ctx, "daemon-reload"); err != nil {
+		return err
+	}
+	return h.Systemctl(ctx, "enable", "--now", unit+".service")
+}

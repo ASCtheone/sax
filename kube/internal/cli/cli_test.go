@@ -59,7 +59,7 @@ func TestVersionAndHelp(t *testing.T) {
 	}
 	e, out, _ = testEnv(t, "sxk")
 	if code := Run(context.Background(), []string{"help"}, e); code != 0 || !strings.Contains(out.String(), "usage: sxk version") ||
-		!strings.Contains(out.String(), "sxk kubeconfig > ~/.kube/sax-k") || !strings.Contains(out.String(), "sxk is short for sax k.") {
+		!strings.Contains(out.String(), "sudo sxk kubeconfig > ~/.kube/config") || !strings.Contains(out.String(), "sxk is short for sax k.") {
 		t.Fatalf("help: %d %q", code, out.String())
 	}
 	e, out, _ = testEnv(t, "")
@@ -85,6 +85,7 @@ func TestErrors(t *testing.T) {
 		{[]string{"server", "--cluster-cidr", "10.1.0.0/16", "--node-cidr-size", "12"}, 2, "doesn't fit cluster CIDR"},
 		{[]string{"server", "--service-cidr", "10.96.0.1/12"}, 2, "service CIDR"},
 		{[]string{"server", "--advertise-address", "fd00::1"}, 2, "--advertise-address"},
+		{[]string{"server", "--node-grace-period", "10ms"}, 2, "--node-grace-period"},
 		{[]string{"kubeconfig"}, 1, "no kubeconfig in"},
 		{[]string{"kubeconfig", "x"}, 2, `unexpected argument "x"`},
 	}

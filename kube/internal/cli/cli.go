@@ -22,10 +22,24 @@ import (
 const ProgEnv = "SAX_PROG"
 
 const usage = `usage: sax k version                 this module's version
+       sax k init [--node-name NAME] [--node-ip IP] [--port 6443]
+                  [--token-ttl 24h] [--server-args "..."]
+                                     make this machine a cluster's control plane
+                                     and first node (Linux, as root): installs and
+                                     starts the sax-k-server and sax-k-agent units,
+                                     and prints the command that joins others
+       sax k join https://SERVER:6443 --token TOKEN --ca-cert-hash sha256:HASH
+                  [--node-name NAME] [--node-ip IP] [--agent-args "..."]
+                                     make this machine a node of that cluster
+       sax k token create [--ttl 24h] | list | delete ID
+                                     join tokens, on the control plane
+       sax k status [--kubeconfig FILE]
+                                     the cluster's server, nodes and pods
        sax k server [--listen ADDR] [--data-dir DIR] [--host NAME,...]
                     [--controllers=false] [--cluster-cidr CIDR]
                     [--node-cidr-size N] [--service-cidr CIDR]
-                    [--advertise-address IP]
+                    [--advertise-address IP] [--node-grace-period 40s]
+                    [--default-toleration-seconds 300]
                                      run the control plane (default 127.0.0.1:6443),
                                      its controllers unless told not to; each node
                                      gets a /N (24) of the pods' CIDR (10.244.0.0/16);
@@ -51,8 +65,9 @@ Pods, its scheduler binds pods to nodes, and each node's agent runs
 them on the sax engine: in containers, or in micro-VMs for pods with
 runtimeClassName: saxvm.
 
-  sax k server &
-  sax k kubeconfig > ~/.kube/sax-k && KUBECONFIG=~/.kube/sax-k kubectl get ns`
+  sudo sax k init                    # node 1
+  sudo sax k join https://…          # nodes 2 and 3: the command init printed
+  sudo sax k kubeconfig > ~/.kube/config && kubectl get nodes`
 
 // defaultListen is where the server listens without --listen.
 const defaultListen = "127.0.0.1:6443"
@@ -75,6 +90,8 @@ type Env struct {
 	Listen func(addr string) (net.Listener, error)
 	// Ready, if set, is called once the server serves, with its URL.
 	Ready func(url string)
+	// Host is the machine init and join set up.
+	Host *Host
 }
 
 // DefaultDataDir is where the server keeps its store and certificates:
@@ -122,6 +139,14 @@ func Run(ctx context.Context, args []string, e Env) int {
 		return e.fail("kubeconfig", kubeconfig(args[1:], e))
 	case "agent":
 		return e.fail("agent", agentCmd(ctx, args[1:], e))
+	case "token":
+		return e.fail("token", tokenCmd(args[1:], e))
+	case "status":
+		return e.fail("status", statusCmd(ctx, args[1:], e))
+	case "init":
+		return e.fail("init", initCmd(ctx, args[1:], e))
+	case "join":
+		return e.fail("join", joinCmd(ctx, args[1:], e))
 	}
 	fmt.Fprintf(e.ErrOut, "%s: unknown command %q\n%s\n", e.prog(), args[0], e.say(usage))
 	return 2

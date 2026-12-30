@@ -36,6 +36,9 @@ type Options struct {
 	// DefaultNodeCIDRSize.
 	ClusterCIDR  string
 	NodeCIDRSize int
+	// NodeGracePeriod is how long a node may be silent before it is
+	// NotReady; zero is DefaultNodeGracePeriod.
+	NodeGracePeriod time.Duration
 }
 
 func (o *Options) defaults() {
@@ -47,6 +50,9 @@ func (o *Options) defaults() {
 	}
 	if o.LeaseDuration == 0 {
 		o.LeaseDuration, o.RenewDeadline, o.RetryPeriod = 15*time.Second, 10*time.Second, 2*time.Second
+	}
+	if o.NodeGracePeriod == 0 {
+		o.NodeGracePeriod = DefaultNodeGracePeriod
 	}
 	if o.ClusterCIDR == "" {
 		o.ClusterCIDR = DefaultClusterCIDR
@@ -127,6 +133,7 @@ func runControllers(ctx context.Context, client kubernetes.Interface, o Options)
 	if err != nil {
 		return err
 	}
+	lifecycle := newNodeLifecycle(client, f, o)
 	f.Start(ctx.Done())
 	defer f.Shutdown()
 	for typ, ok := range f.WaitForCacheSync(ctx.Done()) {
@@ -135,7 +142,11 @@ func runControllers(ctx context.Context, client kubernetes.Interface, o Options)
 		}
 	}
 	loops := []*loop{rs.loop, d.loop, g.loop, sch.loop, ipam.loop, eps.loop}
-	done := make(chan struct{}, len(loops))
+	done := make(chan struct{}, len(loops)+1)
+	go func() {
+		lifecycle.run(ctx, min(5*time.Second, o.NodeGracePeriod/4))
+		done <- struct{}{}
+	}()
 	for _, l := range loops {
 		n := o.Workers
 		if l == sch.loop || l == ipam.loop {
@@ -146,7 +157,7 @@ func runControllers(ctx context.Context, client kubernetes.Interface, o Options)
 			done <- struct{}{}
 		}()
 	}
-	for range loops {
+	for range len(loops) + 1 {
 		<-done
 	}
 	return nil

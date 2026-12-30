@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 
 	"github.com/asc/sax/kube/internal/agent"
 	"github.com/asc/sax/kube/internal/hostnet"
@@ -39,7 +41,17 @@ users:
   user: {token: test}
 `
 
+// stubNodeCert gives the agent no certificate of the CA's, or err.
+func stubNodeCert(t *testing.T, err error) {
+	old := getNodeCert
+	t.Cleanup(func() { getNodeCert = old })
+	getNodeCert = func(context.Context, *rest.Config, *x509.CertPool, string, string, string, time.Time) (*tls.Certificate, error) {
+		return nil, err
+	}
+}
+
 func TestAgentCommand(t *testing.T) {
+	stubNodeCert(t, nil)
 	kc := writeKubeconfig(t, "certificate-authority-data: "+base64.StdEncoding.EncodeToString(testCA(t)))
 	var got agent.Options
 	old := runAgent
@@ -119,6 +131,7 @@ func TestAgentCAs(t *testing.T) {
 		got = o.ClientCAs
 		return nil
 	}
+	stubNodeCert(t, nil)
 	caFile := filepath.Join(t.TempDir(), "ca.crt")
 	if err := os.WriteFile(caFile, testCA(t), 0o600); err != nil {
 		t.Fatal(err)
@@ -160,3 +173,12 @@ type fakeNet struct{}
 func (fakeNet) Up(context.Context) (agent.Tunnel, error)     { return agent.Tunnel{}, nil }
 func (fakeNet) Sync(context.Context, agent.NetPlan) error    { return nil }
 func (fakeNet) Services(context.Context, proxy.Tables) error { return nil }
+
+func TestAgentNodeCertFails(t *testing.T) {
+	stubNodeCert(t, errors.New("no certificate for you"))
+	e, _, errOut := testEnv(t, "")
+	kc := writeKubeconfig(t, "certificate-authority-data: "+base64.StdEncoding.EncodeToString(testCA(t)))
+	if code := Run(context.Background(), []string{"agent", "--kubeconfig", kc, "--pod-network=false"}, e); code != 1 || !strings.Contains(errOut.String(), "no certificate for you") {
+		t.Fatalf("%d %q", code, errOut.String())
+	}
+}

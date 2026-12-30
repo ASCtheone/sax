@@ -91,3 +91,24 @@ func TestPodAdmission(t *testing.T) {
 		t.Fatalf("plain %v", dig(m, "spec"))
 	}
 }
+
+func TestDefaultTolerations(t *testing.T) {
+	s, h := testServer(t)
+	m := expect(t, do(t, h, http.MethodPost, podsPath, withRuntime("p", nil)), 201, "")
+	tols := dig(m, "spec", "tolerations").([]any)
+	if len(tols) != 2 || tols[0].(map[string]any)["key"] != "node.kubernetes.io/not-ready" ||
+		tols[1].(map[string]any)["tolerationSeconds"] != float64(300) || tols[1].(map[string]any)["effect"] != "NoExecute" {
+		t.Fatalf("tolerations %v", tols)
+	}
+	s.SetTolerationSeconds(30)
+	m = expect(t, do(t, h, http.MethodPost, podsPath, withRuntime("own", func(spec map[string]any) {
+		spec["tolerations"] = []any{map[string]any{"operator": "Exists"}}
+	})), 201, "")
+	if tols := dig(m, "spec", "tolerations").([]any); len(tols) != 1 {
+		t.Fatalf("own tolerations %v", tols)
+	}
+	m = expect(t, do(t, h, http.MethodPost, podsPath, withRuntime("short", nil)), 201, "")
+	if tols := dig(m, "spec", "tolerations").([]any); tols[0].(map[string]any)["tolerationSeconds"] != float64(30) {
+		t.Fatalf("short %v", tols)
+	}
+}
