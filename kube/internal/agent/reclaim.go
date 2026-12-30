@@ -77,21 +77,7 @@ func (a *Agent) mayReclaim(pv *corev1.PersistentVolume) bool {
 	if !path.IsAbs(p) || path.Clean(p) != p || !strings.HasPrefix(path.Base(p), pv.Name+"_") {
 		return false
 	}
-	if a.pods == nil {
-		return false
-	}
-	pods, _ := a.pods.List(labelsEverything())
-	for _, pod := range pods {
-		if pod.Namespace != pv.Spec.ClaimRef.Namespace || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
-			continue
-		}
-		for _, v := range pod.Spec.Volumes {
-			if c := v.PersistentVolumeClaim; c != nil && c.ClaimName == pv.Spec.ClaimRef.Name {
-				return false
-			}
-		}
-	}
-	return true
+	return a.pods != nil && a.volumeUser(pv) == ""
 }
 
 // onlyOn is whether pv's node affinity is node's hostname alone.
