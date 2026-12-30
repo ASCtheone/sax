@@ -47,6 +47,7 @@ func agentCmd(ctx context.Context, args []string, e Env) error {
 	labelList := fs.String("labels", "", "")
 	pause := fs.String("pause-image", agent.PauseImage, "")
 	listen := fs.String("listen", defaultAgentListen, "")
+	maxVMs := fs.Int64("max-micro-vms", 0, "")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -77,7 +78,7 @@ func agentCmd(ctx context.Context, args []string, e Env) error {
 	logf := func(f string, a ...any) { fmt.Fprintf(e.ErrOut, "sax k agent: "+f+"\n", a...) }
 	logf("node %s, engine %s, API server %s", *nodeName, sock, conf.Host)
 	return runAgent(ctx, client, agent.NewDockerEngine(sock, *pause), agent.Options{
-		NodeName: *nodeName, NodeIP: *nodeIP, PauseImage: *pause, Listen: *listen, ClientCAs: cas, Labels: labels, Logf: logf,
+		NodeName: *nodeName, NodeIP: *nodeIP, PauseImage: *pause, Listen: *listen, ClientCAs: cas, MaxMicroVMs: *maxVMs, Labels: labels, Logf: logf,
 		Version: fmt.Sprintf("v%s.%s.0-sax.%s", apiserver.KubernetesMajor, apiserver.KubernetesMinor, strings.TrimPrefix(e.Build.Version, "v")),
 	})
 }

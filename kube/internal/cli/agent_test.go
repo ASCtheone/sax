@@ -47,11 +47,11 @@ func TestAgentCommand(t *testing.T) {
 	}
 	e, _, errOut := testEnv(t, "")
 	args := []string{"agent", "--kubeconfig", kc, "--node-name", "n1", "--node-ip", "192.0.2.5", "--labels", "zone=a, tier=web",
-		"--engine", "unix:///tmp/e.sock", "--pause-image", "mirror.example.com/pause:3.10"}
+		"--engine", "unix:///tmp/e.sock", "--pause-image", "mirror.example.com/pause:3.10", "--max-micro-vms", "4"}
 	if code := Run(context.Background(), args, e); code != 0 {
 		t.Fatalf("%d %s", code, errOut.String())
 	}
-	if got.NodeName != "n1" || got.NodeIP != "192.0.2.5" || got.Labels["zone"] != "a" || got.Labels["tier"] != "web" || got.PauseImage != "mirror.example.com/pause:3.10" ||
+	if got.NodeName != "n1" || got.NodeIP != "192.0.2.5" || got.Labels["zone"] != "a" || got.Labels["tier"] != "web" || got.PauseImage != "mirror.example.com/pause:3.10" || got.MaxMicroVMs != 4 ||
 		!strings.HasPrefix(got.Version, "v1.") || !strings.Contains(got.Version, "-sax.") {
 		t.Errorf("options %+v", got)
 	}

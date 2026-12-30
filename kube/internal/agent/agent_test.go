@@ -26,8 +26,17 @@ type env struct {
 
 func start(t *testing.T) *env {
 	t.Helper()
-	e := &env{t: t, client: testcluster.Start(t), engine: newFakeEngine()}
+	return startWith(t, nil)
+}
+
+// startWith runs an agent after setup has set the engine (and cluster) up.
+func startWith(t *testing.T, setup func(*env)) *env {
+	t.Helper()
+	e := &env{t: t, client: testcluster.Start(t), engine: newFakeEngine(), ctx: context.Background()}
 	e.engine.images[PauseImage] = true
+	if setup != nil {
+		setup(e)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	e.ctx = ctx
 	done := make(chan error, 1)

@@ -126,6 +126,11 @@ func (s *Server) doCreate(r *http.Request, t target) (runtime.Object, []string, 
 		m, _ = meta.Accessor(obj)
 	}
 	t.res.prepare(obj, nil)
+	if t.res.admit != nil {
+		if err := t.res.admit(s, obj); err != nil {
+			return nil, nil, err
+		}
+	}
 	if err := validate(t.res, obj, nil); err != nil {
 		return nil, nil, err
 	}

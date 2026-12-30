@@ -80,7 +80,7 @@ func (w *worker) status(p *corev1.Pod) corev1.PodStatus {
 	}
 	start := metav1.NewTime(w.started.Truncate(time.Second))
 	st.StartTime = &start
-	if ip := w.podIP(); ip != "" && w.sandbox.state.Running {
+	if ip := w.podIP(); ip != "" {
 		st.PodIP, st.PodIPs = ip, []corev1.PodIP{{IP: ip}}
 	} else if w.terminal(p) {
 		st.PodIP, st.PodIPs = p.Status.PodIP, p.Status.PodIPs
@@ -100,7 +100,7 @@ func (w *worker) status(p *corev1.Pod) corev1.PodStatus {
 	if st.Phase == corev1.PodSucceeded || st.Phase == corev1.PodFailed {
 		allReady = false
 	}
-	sandboxUp := w.sandbox != nil && w.sandbox.state.Running
+	sandboxUp := w.sandbox != nil && w.sandbox.state.Running || w.vm
 	conds := []struct {
 		t  corev1.PodConditionType
 		ok bool

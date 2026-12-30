@@ -22,6 +22,7 @@ func pods() *resource {
 		newObj:    func() runtime.Object { return &corev1.Pod{} },
 		validName: apivalidation.NameIsDNSSubdomain,
 		status:    true, hasSpec: true, binding: true,
+		admit: func(s *Server, obj runtime.Object) error { return s.admitPod(obj) },
 		prepare: func(obj, old runtime.Object) {
 			p := obj.(*corev1.Pod)
 			defaultPodSpec(&p.Spec)

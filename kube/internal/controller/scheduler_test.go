@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	nodev1 "k8s.io/api/node/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -115,9 +116,26 @@ func TestSchedulerFilters(t *testing.T) {
 	c.node("plain", nil, "")
 	c.node("vm", map[string]string{RuntimeLabelPrefix + "saxvm": "true", "disk": "ssd"}, "")
 	c.node("tainted", nil, "", corev1.Taint{Key: "gpu", Value: "yes", Effect: corev1.TaintEffectNoSchedule})
+	// room for one micro-VM on vm
+	vm, err := c.client.CoreV1().Nodes().Get(c.ctx, "vm", metav1.GetOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm.Status.Capacity = corev1.ResourceList{"k.sax.dev/micro-vm": resource.MustParse("1")}
+	if _, err := c.client.CoreV1().Nodes().UpdateStatus(c.ctx, vm, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.client.NodeV1().RuntimeClasses().Create(c.ctx, &nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: "kata"}, Handler: "kata"}, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	c.run("one")
 	saxvm := "saxvm"
 	c.create(podWith("micro", func(p *corev1.Pod) { p.Spec.RuntimeClassName = &saxvm }))
+	c.eventually("the micro-VM placed", func() (bool, string) {
+		where, why := c.placement("micro")
+		return where["micro"] == "vm", fmt.Sprint(where, why)
+	})
+	c.create(podWith("micro2", func(p *corev1.Pod) { p.Spec.RuntimeClassName = &saxvm }))
 	c.create(podWith("ssd", func(p *corev1.Pod) { p.Spec.NodeSelector = map[string]string{"disk": "ssd"} }))
 	c.create(podWith("gpu", func(p *corev1.Pod) {
 		p.Spec.Tolerations = []corev1.Toleration{{Key: "gpu", Operator: corev1.TolerationOpEqual, Value: "yes", Effect: corev1.TaintEffectNoSchedule}}
@@ -135,11 +153,12 @@ func TestSchedulerFilters(t *testing.T) {
 		p.Spec.NodeSelector = map[string]string{"disk": "ssd"}
 	}))
 	c.eventually("placed", func() (bool, string) {
-		where, why := c.placement("micro", "ssd", "gpu", "nowhere", "port1", "port2")
+		where, why := c.placement("micro", "micro2", "ssd", "gpu", "nowhere", "port1", "port2")
 		ports := where["port1"] + "," + where["port2"]
 		ok := where["micro"] == "vm" && where["ssd"] == "vm" && where["gpu"] == "tainted" && where["nowhere"] == "" &&
 			strings.Contains(why["nowhere"], "1 node(s) had untolerated taint {gpu: yes}") &&
 			strings.Contains(why["nowhere"], "2 node(s) didn't offer runtime class kata") &&
+			where["micro2"] == "" && strings.Contains(why["micro2"], "Insufficient k.sax.dev/micro-vm") &&
 			(ports == "vm," || ports == ",vm")
 		return ok, fmt.Sprint(where, why)
 	})
@@ -172,13 +191,23 @@ func TestRequestsAndScores(t *testing.T) {
 			Limits: corev1.ResourceList{corev1.ResourceCPU: q("300m"), corev1.ResourceMemory: q("64Mi")}}})
 		p.Spec.Containers[0].Resources = cpu("200m")
 		p.Spec.InitContainers = []corev1.Container{{Resources: cpu("900m")}}
-		p.Spec.Overhead = corev1.ResourceList{corev1.ResourceCPU: q("50m"), corev1.ResourceMemory: q("1Mi")}
+		p.Spec.Overhead = corev1.ResourceList{corev1.ResourceCPU: q("50m"), corev1.ResourceMemory: q("1Mi"), "example.com/vm": q("1")}
+		p.Spec.Containers[0].Resources.Limits = corev1.ResourceList{"example.com/gpu": q("2")}
+		p.Spec.InitContainers[0].Resources.Requests = corev1.ResourceList{"example.com/gpu": q("3"), corev1.ResourceCPU: q("900m"),
+			corev1.ResourceEphemeralStorage: q("1Gi"), "hugepages-2Mi": q("2Mi")}
 	})
-	if r := podRequests(p); r.cpu != 950 || r.memory != 65<<20 {
+	if r := podRequests(p); r.cpu != 950 || r.memory != 65<<20 || r.other["example.com/gpu"] != 3 || r.other["example.com/vm"] != 1 || len(r.other) != 2 {
 		t.Fatalf("requests %+v", r)
 	}
+	gpus := &corev1.Node{Status: corev1.NodeStatus{Allocatable: corev1.ResourceList{"example.com/gpu": q("4"), "example.com/vm": q("1")}}}
+	if why := fits(p, gpus, nil); why != "" {
+		t.Fatalf("fits %q", why)
+	}
+	if why := fits(p, gpus, []*corev1.Pod{p}); why != "Insufficient example.com/gpu, Insufficient example.com/vm" {
+		t.Fatalf("fits twice %q", why)
+	}
 	n := &corev1.Node{Status: corev1.NodeStatus{Capacity: corev1.ResourceList{corev1.ResourcePods: q("1"), corev1.ResourceMemory: q("64Mi")}}}
-	if why := fits(p, n, []*corev1.Pod{podWith("x", nil)}); why != "Too many pods, Insufficient memory" {
+	if why := fits(p, n, []*corev1.Pod{podWith("x", nil)}); why != "Too many pods, Insufficient memory, Insufficient example.com/gpu, Insufficient example.com/vm" {
 		t.Fatalf("fits %q", why)
 	}
 	if c, m, pods := allocatable(&corev1.Node{}); c != 0 || m != 0 || pods != defaultMaxPods {

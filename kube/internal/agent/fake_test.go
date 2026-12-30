@@ -24,6 +24,7 @@ type fakeEngine struct {
 	nextID     int
 	pulls      []string
 	down       bool
+	vm         bool // it has a micro-VM runtime
 }
 
 type fakeContainer struct {
@@ -48,7 +49,7 @@ func (f *fakeEngine) Info(context.Context) (EngineInfo, error) {
 	if f.down {
 		return EngineInfo{}, fmt.Errorf("connection refused")
 	}
-	return EngineInfo{Version: "1.0", OS: "linux", OSImage: "Fake OS", Kernel: "6.1", Arch: "x86_64", CPUs: 4, Memory: 8 << 30}, nil
+	return EngineInfo{Version: "1.0", OS: "linux", OSImage: "Fake OS", Kernel: "6.1", Arch: "x86_64", CPUs: 4, Memory: 8 << 30, VM: f.vm}, nil
 }
 
 func (f *fakeEngine) Pull(_ context.Context, image string) error {
@@ -75,6 +76,9 @@ func (f *fakeEngine) Create(_ context.Context, name string, s ContainerSpec) (st
 		if c.name == name {
 			return "", fmt.Errorf("conflict: the name %s is in use", name)
 		}
+	}
+	if s.Isolation == "vm" && (!f.vm || s.NetworkMode != "" || s.IpcMode != "") {
+		return "", fmt.Errorf("isolation vm: refused (vm runtime %v, network %q, ipc %q)", f.vm, s.NetworkMode, s.IpcMode)
 	}
 	f.nextID++
 	id := fmt.Sprintf("c%03d", f.nextID)
