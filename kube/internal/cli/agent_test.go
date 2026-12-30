@@ -95,7 +95,7 @@ func TestAgentCommand(t *testing.T) {
 	if code := Run(context.Background(), []string{"agent", "--kubeconfig", kc, "--pod-network=false"}, e); code != 0 || got.PodNetwork != nil {
 		t.Errorf("no pod network: %d %v", code, got.PodNetwork)
 	}
-	if !strings.Contains(errOut.String(), "engine /tmp/e.sock, API server https://k.example.com:6443") {
+	if !strings.Contains(errOut.String(), "engine /tmp/e.sock, API servers k.example.com:6443") {
 		t.Errorf("log %q", errOut.String())
 	}
 }

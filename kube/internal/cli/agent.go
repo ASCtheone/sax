@@ -19,6 +19,7 @@ import (
 	"github.com/asc/sax/kube/internal/agent"
 	"github.com/asc/sax/kube/internal/apiserver"
 	"github.com/asc/sax/kube/internal/clusterdns"
+	"github.com/asc/sax/kube/internal/failover"
 	"github.com/asc/sax/kube/internal/hostnet"
 )
 
@@ -86,6 +87,13 @@ func agentCmd(ctx context.Context, args []string, e Env) error {
 	if err != nil {
 		return fmt.Errorf("kubeconfig %s: %w", *kubeconfigPath, err)
 	}
+	seed, err := failover.HostPort(conf.Host)
+	if err != nil {
+		return fmt.Errorf("kubeconfig %s: %w", *kubeconfigPath, err)
+	}
+	// on to another control-plane server when this one fails
+	servers := failover.New(filepath.Join(*dir, failover.File), seed)
+	failover.Configure(conf, servers)
 	client, err := kubernetes.NewForConfig(conf)
 	if err != nil {
 		return err
@@ -103,7 +111,9 @@ func agentCmd(ctx context.Context, args []string, e Env) error {
 	if err != nil {
 		return err
 	}
-	logf("node %s (%s), engine %s, API server %s", *nodeName, *nodeIP, sock, conf.Host)
+	logf("node %s (%s), engine %s, API servers %s", *nodeName, *nodeIP, sock, strings.Join(servers.Servers(), ", "))
+	go failover.Follow(ctx, client, servers, logf)
+	go failover.Probe(ctx, servers, failover.ReadyCheck(conf), logf)
 	var hn agent.HostNetwork
 	if *podNetwork {
 		if hn, err = newHostNet(hostnet.Config{DataDir: *dir, Port: *tunnelPort, WireGuard: *wireguard, Logf: logf}); err != nil {

@@ -19,6 +19,11 @@ import (
 // RaftPath is where a server takes Raft messages from its peers.
 const RaftPath = "/sax/v1/raft"
 
+// ClusterHeader names the cluster a Raft message is for: a server takes
+// none from another cluster's (one restored from a backup starts a new
+// cluster, which its old peers are not in).
+const ClusterHeader = "X-Sax-Cluster"
+
 const (
 	peerQueue     = 4096
 	batchMax      = 64
@@ -44,9 +49,10 @@ type HTTP struct {
 	client *http.Client
 	logf   func(string, ...any)
 
-	mu    sync.Mutex
-	recv  Receiver
-	peers map[uint64]*peer
+	mu      sync.Mutex
+	recv    Receiver
+	peers   map[uint64]*peer
+	cluster string
 }
 
 type peer struct {
@@ -62,6 +68,20 @@ func NewHTTP(self uint64, client *http.Client, logf func(string, ...any)) *HTTP 
 		logf = func(string, ...any) {}
 	}
 	return &HTTP{self: self, client: client, logf: logf, peers: map[uint64]*peer{}}
+}
+
+// SetCluster names the cluster: messages carry it, and messages that do
+// not are refused.
+func (h *HTTP) SetCluster(id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.cluster = id
+}
+
+func (h *HTTP) clusterID() string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.cluster
 }
 
 // SetReceiver is where messages go; until set, incoming ones are refused.
@@ -174,6 +194,9 @@ func (h *HTTP) post(p *peer, msgs []*pb.Message, timeout time.Duration) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/x-sax-raft")
+	if c := h.clusterID(); c != "" {
+		req.Header.Set(ClusterHeader, c)
+	}
 	resp, err := h.client.Do(req)
 	if err == nil {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
@@ -236,6 +259,10 @@ func decode(r io.Reader) ([]*pb.Message, error) {
 func (h *HTTP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "POST only", http.StatusMethodNotAllowed)
+		return
+	}
+	if c := h.clusterID(); c != "" && r.Header.Get(ClusterHeader) != c {
+		http.Error(w, "a server of another cluster", http.StatusForbidden)
 		return
 	}
 	recv := h.receiver()

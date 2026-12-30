@@ -81,7 +81,7 @@ func initCmd(ctx context.Context, args []string, e Env) error {
 	if *port < 1 || *port > 65535 {
 		return usageError{fmt.Errorf("--port %d isn't a port", *port)}
 	}
-	if err := e.startControlPlane(ctx, node, *port, *extra); err != nil {
+	if err := e.startControlPlane(ctx, node, *port, *extra, ""); err != nil {
 		return err
 	}
 	url := "https://" + net.JoinHostPort(*node.ip, strconv.Itoa(*port))
@@ -100,7 +100,7 @@ other nodes: sudo %s
 
 // startControlPlane installs and starts this machine's server, waits for
 // it, then installs its agent, a node of the cluster.
-func (e Env) startControlPlane(ctx context.Context, node nodeFlags, port int, extra string) error {
+func (e Env) startControlPlane(ctx context.Context, node nodeFlags, port int, extra, agentExtra string) error {
 	serverArgs := append([]string{"--listen", net.JoinHostPort("0.0.0.0", strconv.Itoa(port)),
 		"--host", *node.ip + "," + *node.name, "--advertise-address", *node.ip, "--data-dir", e.DataDir}, strings.Fields(extra)...)
 	if err := e.Host.install(ctx, serverUnit, "server", serverDescription, serverArgs); err != nil {
@@ -111,13 +111,13 @@ func (e Env) startControlPlane(ctx context.Context, node nodeFlags, port int, ex
 	if err := waitServer(ctx, kc, readyTimeout); err != nil {
 		return err
 	}
-	return e.Host.install(ctx, agentUnit, "agent", agentDescription, []string{"--node-name", *node.name, "--node-ip", *node.ip,
-		"--data-dir", e.DataDir, "--kubeconfig", kc})
+	return e.Host.install(ctx, agentUnit, "agent", agentDescription, append([]string{"--node-name", *node.name, "--node-ip", *node.ip,
+		"--data-dir", e.DataDir, "--kubeconfig", kc}, strings.Fields(agentExtra)...))
 }
 
 // joinControlPlane joins this machine's server to the control plane at
 // server, then starts it and its agent.
-func (e Env) joinControlPlane(ctx context.Context, c join.Client, node nodeFlags, port int, extra string) error {
+func (e Env) joinControlPlane(ctx context.Context, c join.Client, node nodeFlags, port int, extra, agentExtra string) error {
 	if _, err := os.Stat(filepath.Join(e.DataDir, raftDir, "raft.db")); err == nil {
 		return fmt.Errorf("%s already holds a control-plane server's data", e.DataDir)
 	}
@@ -136,11 +136,11 @@ func (e Env) joinControlPlane(ctx context.Context, c join.Client, node nodeFlags
 	if err := writeRaftID(e.DataDir, id); err != nil {
 		return err
 	}
-	if err := writeJoin(e.DataDir, res.Members); err != nil {
+	if err := writeJoin(e.DataDir, res.Cluster, res.Members); err != nil {
 		return err
 	}
 	fmt.Fprintf(e.ErrOut, "%s: added to the control plane (%d servers); starting this one before the others miss it…\n", e.prog(), len(res.Members))
-	if err := e.startControlPlane(ctx, node, port, extra); err != nil {
+	if err := e.startControlPlane(ctx, node, port, extra, agentExtra); err != nil {
 		return err
 	}
 	fmt.Fprintf(e.Out, "joined %s as control-plane server %s (and node): kubectl get nodes shows it once its agent registers it\n", c.Server, *node.name)
@@ -233,7 +233,7 @@ func joinCmd(ctx context.Context, args []string, e Env) error {
 		return usageError{fmt.Errorf("--port %d isn't a port", *port)}
 	}
 	if *controlPlane {
-		return e.joinControlPlane(ctx, join.Client{Server: server, Token: *token, CAHash: *hash}, node, *port, *serverArgs)
+		return e.joinControlPlane(ctx, join.Client{Server: server, Token: *token, CAHash: *hash}, node, *port, *serverArgs, *extra)
 	}
 	creds, err := join.Client{Server: server, Token: *token, CAHash: *hash}.Sign(ctx, *node.name, []net.IP{net.ParseIP(*node.ip)}, nil)
 	if err != nil {

@@ -2,9 +2,10 @@
 # The 3-node demo of docs/plan/sax-k.md (milestone 1's "done when"), on
 # three machines that boot with systemd in privileged containers, each
 # with sax's packages installed on its own containerd: sax k init on
-# node-1, sax k join on node-2 and node-3 (node-3 with wireguard-go), then
-# workloads, Services, DNS, logs, exec, scaling, a rolling update, node
-# ports, and losing node-2.
+# node-1, sax k join --control-plane on node-2 and node-3 (node-3 with
+# wireguard-go): three servers on Raft. Then workloads, Services, DNS,
+# logs, exec, scaling, a rolling update, node ports, losing node-1's
+# server, losing node-2, and a backup restored.
 #   kube/test/cluster-e2e.sh DIST
 # DIST has the amd64 sax, sax-cm and sax-k .debs (and sax-vm's, for VM=1:
 # saxvm pods too; needs /dev/kvm). Needs docker and kubectl on the host,
@@ -97,24 +98,30 @@ for n in $nodes; do
 done
 say "3 machines with sax installed"
 
-# 1. init on node-1: short grace periods, for step 13
-on 1 "sax k init --node-ip $(ip_of 1) --server-args '--node-grace-period=20s --default-toleration-seconds=20'" >"$work/init" ||
+# 1. init on node-1: short grace periods, for steps 13 and 14 (every
+# server gets them: any may run the controllers)
+grace='--node-grace-period=20s --default-toleration-seconds=20'
+on 1 "sax k init --node-ip $(ip_of 1) --server-args '$grace'" >"$work/init" ||
 	dump "sax k init"
 cat "$work/init" | sed -E 's/--token [a-z0-9.]+/--token <token>/'
-join=$(sed -n 's/^.*sudo \(sax k join .*\)$/\1/p' "$work/init")
-[ -n "$join" ] || dump "init printed no join command"
+grep -q 'sudo sax k join ' "$work/init" || dump "init printed no join command"
 on 1 'systemctl is-active sax-k-server sax-k-agent' >/dev/null || dump "init's units"
+join=$(on 1 'sax k token create --control-plane') || dump "a control-plane token"
+case "$join" in *" --control-plane") ;; *) dump "token create --control-plane printed $join" ;; esac
 
-# 2. join node-2, and node-3 on wireguard-go
-on 2 "$join --node-ip $(ip_of 2)" || dump "join node-2"
-on 3 "$join --node-ip $(ip_of 3) --agent-args --wireguard=userspace" || dump "join node-3"
+# 2. node-2 and node-3 join the control plane (node-3 on wireguard-go):
+# three servers, each a node too
+on 2 "$join --node-ip $(ip_of 2) --server-args '$grace'" || dump "join node-2"
+on 3 "$join --node-ip $(ip_of 3) --server-args '$grace' --agent-args --wireguard=userspace" || dump "join node-3"
 on 1 'sax k kubeconfig' >"$kc"
 until_ok 120 "3 Ready nodes" "[ \$(kubectl --kubeconfig $kc get nodes --no-headers | grep -c ' Ready ') = 3 ]"
 on 1 'sax k status'
+on 1 'sax k members' | tee "$work/members"
+[ "$(grep -c ' https://' "$work/members")" = 3 ] && [ "$(grep -c ' leader ' "$work/members")" = 1 ] || dump "3 servers, one leading"
 # (the tunnel comes up once node-3 has its pods' CIDR, which may be after
 # it is Ready)
 until_ok 60 "node-3 on wireguard-go" "docker exec $(node 3) sh -c 'journalctl -u sax-k-agent --no-pager | grep -q \"using wireguard-go\"'"
-say "3 nodes Ready (node-3 on wireguard-go)"
+say "3 servers on Raft, 3 nodes Ready (node-3 on wireguard-go)"
 
 # 3. the workload, applied with sax k
 cat >"$work/web.yaml" <<'EOF'
@@ -353,8 +360,24 @@ k delete ingress web >/dev/null
 k delete secret app-tls >/dev/null
 say "an ingress on every node, over HTTP and HTTPS"
 
-# 13. lose node-2: NotReady, its pods back on node-1 and node-3, the
-# service still answering
+# 13. lose node-1's server: the other two carry on; every agent (node-1's
+# talked to it) goes on through them and stays Ready past the grace
+# period; kubectl on node-1 too; the kubernetes service drops it
+on 1 'systemctl stop sax-k-server' || dump "stop node-1's server"
+kc2="$work/kubeconfig-2"
+on 2 'sax k kubeconfig' >"$kc2"
+until_ok 60 "node-2's server ready" "kubectl --kubeconfig $kc2 get --raw /readyz"
+sleep 30 # past the 20s grace period
+[ "$(kubectl --kubeconfig "$kc2" get nodes --no-headers | grep -c ' Ready ')" = 3 ] || dump "nodes not Ready without node-1's server"
+on 1 'sax k get nodes' >/dev/null || dump "sax k on node-1 without its server"
+until_ok 60 "the kubernetes service without node-1" "[ \"\$(kubectl --kubeconfig $kc2 get endpointslice kubernetes -o jsonpath='{.endpoints[*].addresses[0]}' | wc -w)\" = 2 ]"
+kubectl --kubeconfig "$kc2" scale deploy web --replicas=6 >/dev/null || dump "a write without node-1's server"
+on 1 'systemctl start sax-k-server' || dump "start node-1's server"
+until_ok 60 "node-1's server back" "kubectl --kubeconfig $kc get --raw /readyz"
+say "node-1's server lost: the cluster, its agents and kubectl carried on"
+
+# 14. lose node-2 (a server too): NotReady, its pods back on node-1 and
+# node-3, the service still answering
 docker stop "$(node 2)" >/dev/null
 until_ok 90 "node-2 NotReady" "kubectl --kubeconfig $kc get node node-2 --no-headers | grep -q NotReady"
 # (pods there stay Terminating: nothing is left to finish them)
@@ -362,11 +385,11 @@ until_ok 180 "node-2's pods replaced" "! kubectl --kubeconfig $kc get pods -l va
 k exec client -- sh -c 'for i in $(seq 20); do wget -q -T 2 -O /dev/null http://web/ || exit 1; done' || dump "the service without node-2"
 say "node-2 lost: its pods moved, the service kept answering"
 
-# 14. sax k get and delete do what kubectl does
+# 15. sax k get and delete do what kubectl does
 [ "$(sk get deploy web -o jsonpath='{.spec.replicas}')" = 6 ] || dump "sax k get"
 sk delete -f /root/web.yaml >/dev/null || dump "sax k delete"
 until_ok 120 "web's pods gone" "[ -z \"\$(kubectl --kubeconfig $kc get pods -l app=web -o name --field-selector spec.nodeName!=node-2)\" ]"
-# 15. a Job runs to completion, a CronJob starts one on its schedule
+# 16. a Job runs to completion, a CronJob starts one on its schedule
 cat <<'YAML' | k apply -f - >/dev/null
 apiVersion: batch/v1
 kind: Job
@@ -390,8 +413,10 @@ k delete cronjob tick >/dev/null
 until_ok 60 "tick's jobs collected" "! kubectl --kubeconfig $kc get jobs --no-headers | grep -q '^tick-'"
 say "jobs and cronjobs run"
 
-# 16. back the store up while it runs, change something, restore it: the
-# change is gone, what came before is there, and the agents carry on
+# 17. back the store up while it runs, change something, restore it: the
+# change is gone, what came before is there, and the agents carry on.
+# node-1 is then a control plane of one; node-3's server, left without a
+# quorum, is not ready, and node-3's agent goes on through node-1's
 on 1 "sax k backup /root/store.bak" >/dev/null || dump "sax k backup"
 k create configmap after-backup --from-literal=a=1 >/dev/null
 on 1 "systemctl stop sax-k-server && sax k restore /root/store.bak && systemctl start sax-k-server" >/dev/null || dump "sax k restore"
@@ -400,6 +425,9 @@ until_ok 60 "the server back after the restore" "kubectl --kubeconfig $kc get --
 k get job count >/dev/null || dump "what came before the backup"
 k run after-restore --image=mirror.gcr.io/library/busybox:1.36 --restart=Never --overrides='{"spec":{"nodeName":"node-1"}}' -- true >/dev/null
 until_ok 120 "a pod runs after the restore" "[ \"\$(kubectl --kubeconfig $kc get pod after-restore -o jsonpath='{.status.phase}')\" = Succeeded ]"
+[ "$(on 1 'sax k members' | grep -c ' https://')" = 1 ] || dump "a control plane of one after the restore"
+sleep 30 # past the 20s grace period
+until_ok 60 "node-3 Ready after the restore" "kubectl --kubeconfig $kc get node node-3 --no-headers | grep -q ' Ready '"
 say "the store backed up and restored"
 
 say "ok: the 3-node demo passes"

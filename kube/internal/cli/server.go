@@ -21,6 +21,7 @@ import (
 
 	"github.com/asc/sax/kube/internal/apiserver"
 	"github.com/asc/sax/kube/internal/controller"
+	"github.com/asc/sax/kube/internal/failover"
 	"github.com/asc/sax/kube/internal/join"
 	"github.com/asc/sax/kube/internal/pki"
 	"github.com/asc/sax/kube/internal/replica"
@@ -98,6 +99,10 @@ func server(ctx context.Context, args []string, e Env) error {
 	}
 	defer rep.Close()
 	defer raftTransport.Close()
+	cluster, err := clusterID(*dir)
+	if err != nil {
+		return err
+	}
 	// serve the peers (Raft, joins) at once: the store waits for them;
 	// the API once the store answers
 	l, err := e.Listen(*listen)
@@ -108,8 +113,10 @@ func server(ctx context.Context, args []string, e Env) error {
 	mux := http.NewServeMux()
 	mux.Handle(join.SignPath, join.Handler(join.NewTokens(*dir), certs, logf))
 	mux.Handle(join.CAPath, join.Handler(join.NewTokens(*dir), certs, logf))
-	mux.Handle(join.ControlPlanePath, join.ControlPlaneHandler(join.NewTokens(*dir), controlPlane{PKI: certs, rep: rep}, logf))
+	mux.Handle(join.ControlPlanePath, join.ControlPlaneHandler(join.NewTokens(*dir), controlPlane{PKI: certs, rep: rep, cluster: cluster}, logf))
 	mux.Handle(replica.RaftPath, peersOnly(raftTransport))
+	mux.Handle(MembersPath, peersOnly(membersHandler(rep)))
+	mux.Handle(MembersPath+"/", peersOnly(membersHandler(rep)))
 	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h := api.Load(); h != nil {
 			(*h).ServeHTTP(w, r)
@@ -149,6 +156,10 @@ func server(ctx context.Context, args []string, e Env) error {
 	return <-served
 }
 
+// readyTimeoutStore bounds /readyz's read of the store: longer, and the
+// server has lost its quorum.
+const readyTimeoutStore = 2 * time.Second
+
 // apiConfig is what the API server starts with.
 type apiConfig struct {
 	rep         *replica.Replica
@@ -171,6 +182,7 @@ func (e Env) startAPI(ctx context.Context, c apiConfig) (*apiserver.Server, erro
 	}
 	srv := apiserver.New(c.rep, e.Build)
 	srv.SetLeader(c.rep.IsLeader)
+	srv.SetReadyCheck(func() error { return c.rep.Ready(readyTimeoutStore) })
 	if err := srv.SetServiceCIDR(c.serviceCIDR); err != nil {
 		return nil, usageError{err}
 	}
@@ -180,9 +192,11 @@ func (e Env) startAPI(ctx context.Context, c apiConfig) (*apiserver.Server, erro
 			return nil, err
 		}
 	}
-	if c.advertised {
-		go serveAPIService(ctx, srv, c.rep, c.advertise, c.logf)
+	advertise := c.advertise
+	if !c.advertised {
+		advertise = netip.AddrPort{}
 	}
+	go serveAPIService(ctx, srv, c.rep, advertise, failover.New(filepath.Join(c.dir, failover.File), ""), c.logf)
 	kc, err := c.certs.Kubeconfig(c.url)
 	if err != nil {
 		return nil, err

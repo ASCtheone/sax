@@ -40,6 +40,11 @@ const (
 	renewBefore  = 30 * 24 * time.Hour
 )
 
+// APIServerNames are names every API server's certificate holds, as
+// Kubernetes' do: the kubernetes service's. A client that fails over
+// between servers checks for one of them.
+var APIServerNames = []string{"kubernetes", "kubernetes.default", "kubernetes.default.svc", "kubernetes.default.svc.cluster.local"}
+
 // AdminGroup is the admin certificate's group: Kubernetes' superusers.
 const AdminGroup = "system:masters"
 
@@ -65,7 +70,7 @@ func (p *PKI) Ensure(hosts []string) error {
 	if err != nil {
 		return err
 	}
-	hosts = append(slices.Clone(hosts), "localhost", "127.0.0.1", "::1")
+	hosts = append(append(slices.Clone(hosts), "localhost", "127.0.0.1", "::1"), APIServerNames...)
 	slices.Sort(hosts)
 	hosts = slices.Compact(hosts)
 	server := &x509.Certificate{Subject: pkix.Name{CommonName: "sax-k-server"},

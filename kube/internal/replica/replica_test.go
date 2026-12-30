@@ -146,6 +146,12 @@ func TestNoQuorum(t *testing.T) {
 	if _, err := servers[0].r.List("/", store.ListOptions{}); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("list without quorum: %v", err)
 	}
+	if err := servers[0].r.Ready(100 * time.Millisecond); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("ready without quorum: %v", err)
+	}
+	if err := servers[1].r.Ready(time.Second); err == nil {
+		t.Fatal("a cut-off server is ready")
+	}
 }
 
 func TestRestart(t *testing.T) {
@@ -227,6 +233,9 @@ func TestSingleServer(t *testing.T) {
 	}
 	if kv, err := servers[0].r.Get("/a"); err != nil || string(kv.Value) != "1" {
 		t.Fatalf("get = %+v %v", kv, err)
+	}
+	if err := servers[0].r.Ready(time.Second); err != nil {
+		t.Fatalf("ready: %v", err)
 	}
 	if !servers[0].r.IsLeader() || servers[0].r.ID() != 1 {
 		t.Fatal("a single server leads itself")
