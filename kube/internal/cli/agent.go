@@ -2,6 +2,8 @@ package cli
 
 import (
 	"context"
+	"crypto/x509"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -10,6 +12,7 @@ import (
 	"strings"
 
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	"k8s.io/klog/v2"
 
@@ -19,6 +22,10 @@ import (
 
 // defaultEngine is the sax engine's socket on Linux.
 const defaultEngine = "/run/sax/engine.sock"
+
+// defaultAgentListen is where the agent serves logs and exec, kubelet's
+// port.
+const defaultAgentListen = ":10250"
 
 // runAgent runs an agent; tests replace it.
 var runAgent = func(ctx context.Context, client kubernetes.Interface, engine agent.Engine, o agent.Options) error {
@@ -39,6 +46,7 @@ func agentCmd(ctx context.Context, args []string, e Env) error {
 	engineSock := fs.String("engine", "", "")
 	labelList := fs.String("labels", "", "")
 	pause := fs.String("pause-image", agent.PauseImage, "")
+	listen := fs.String("listen", defaultAgentListen, "")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -61,13 +69,39 @@ func agentCmd(ctx context.Context, args []string, e Env) error {
 	if err != nil {
 		return err
 	}
+	cas, err := clusterCAs(conf)
+	if err != nil {
+		return err
+	}
 	klog.SetSlogLogger(slog.New(slog.NewTextHandler(e.ErrOut, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	logf := func(f string, a ...any) { fmt.Fprintf(e.ErrOut, "sax k agent: "+f+"\n", a...) }
 	logf("node %s, engine %s, API server %s", *nodeName, sock, conf.Host)
 	return runAgent(ctx, client, agent.NewDockerEngine(sock, *pause), agent.Options{
-		NodeName: *nodeName, NodeIP: *nodeIP, PauseImage: *pause, Labels: labels, Logf: logf,
+		NodeName: *nodeName, NodeIP: *nodeIP, PauseImage: *pause, Listen: *listen, ClientCAs: cas, Labels: labels, Logf: logf,
 		Version: fmt.Sprintf("v%s.%s.0-sax.%s", apiserver.KubernetesMajor, apiserver.KubernetesMinor, strings.TrimPrefix(e.Build.Version, "v")),
 	})
+}
+
+// clusterCAs are the cluster's CA certificates, from the kubeconfig: the
+// agent's server takes clients (the API server) with certificates they
+// signed. Without any, it takes none.
+func clusterCAs(conf *rest.Config) (*x509.CertPool, error) {
+	pem := conf.TLSClientConfig.CAData
+	if len(pem) == 0 && conf.TLSClientConfig.CAFile != "" {
+		b, err := os.ReadFile(conf.TLSClientConfig.CAFile)
+		if err != nil {
+			return nil, err
+		}
+		pem = b
+	}
+	if len(pem) == 0 {
+		return nil, errors.New("the kubeconfig has no certificate authority: the agent couldn't check who asks for logs and exec")
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pem) {
+		return nil, errors.New("the kubeconfig's certificate authority has no certificate")
+	}
+	return pool, nil
 }
 
 // engineSocket is the engine's socket: --engine's, else DOCKER_HOST's (a

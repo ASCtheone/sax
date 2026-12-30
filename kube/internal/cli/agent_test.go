@@ -2,10 +2,20 @@ package cli
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/pem"
+	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"k8s.io/client-go/kubernetes"
 
@@ -16,7 +26,7 @@ const testKubeconfig = `apiVersion: v1
 kind: Config
 clusters:
 - name: c
-  cluster: {server: "https://k.example.com:6443"}
+  cluster: {server: "https://k.example.com:6443", %s}
 contexts:
 - name: c
   context: {cluster: c, user: u}
@@ -27,10 +37,7 @@ users:
 `
 
 func TestAgentCommand(t *testing.T) {
-	kc := filepath.Join(t.TempDir(), "kc")
-	if err := os.WriteFile(kc, []byte(testKubeconfig), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	kc := writeKubeconfig(t, "certificate-authority-data: "+base64.StdEncoding.EncodeToString(testCA(t)))
 	var got agent.Options
 	old := runAgent
 	t.Cleanup(func() { runAgent = old })
@@ -50,6 +57,61 @@ func TestAgentCommand(t *testing.T) {
 	}
 	if !strings.Contains(errOut.String(), "engine /tmp/e.sock, API server https://k.example.com:6443") {
 		t.Errorf("log %q", errOut.String())
+	}
+}
+
+// testCA is a self-signed certificate, as PEM.
+func testCA(t *testing.T) []byte {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test-ca"}, IsCA: true,
+		NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour), BasicConstraintsValid: true}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+}
+
+func writeKubeconfig(t *testing.T, ca string) string {
+	kc := filepath.Join(t.TempDir(), "kc")
+	if err := os.WriteFile(kc, []byte(fmt.Sprintf(testKubeconfig, ca)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return kc
+}
+
+func TestAgentCAs(t *testing.T) {
+	old := runAgent
+	t.Cleanup(func() { runAgent = old })
+	var got *x509.CertPool
+	runAgent = func(_ context.Context, _ kubernetes.Interface, _ agent.Engine, o agent.Options) error {
+		got = o.ClientCAs
+		return nil
+	}
+	caFile := filepath.Join(t.TempDir(), "ca.crt")
+	if err := os.WriteFile(caFile, testCA(t), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bad := filepath.Join(t.TempDir(), "bad.crt")
+	if err := os.WriteFile(bad, []byte("not a certificate"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		ca, want string
+	}{
+		{"certificate-authority: " + caFile, ""},
+		{"insecure-skip-tls-verify: true", "has no certificate authority"},
+		{"certificate-authority: " + bad, "unable to load root certificates"},
+	} {
+		e, _, errOut := testEnv(t, "")
+		got = nil
+		code := Run(context.Background(), []string{"agent", "--kubeconfig", writeKubeconfig(t, c.ca)}, e)
+		if c.want == "" && (code != 0 || got == nil) || c.want != "" && !strings.Contains(errOut.String(), c.want) {
+			t.Errorf("%s: %d %q", c.ca, code, errOut.String())
+		}
 	}
 }
 

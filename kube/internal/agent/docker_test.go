@@ -1,7 +1,9 @@
 package agent
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"io"
@@ -42,11 +44,48 @@ func serveDocker(t *testing.T) (*dockerAPI, Engine) {
 	return d, NewDockerEngine(sock, "")
 }
 
+// frame is a multiplexed stream's frame.
+func frame(stream byte, s string) []byte {
+	h := []byte{stream, 0, 0, 0, 0, 0, 0, 0}
+	binary.BigEndian.PutUint32(h[4:], uint32(len(s)))
+	return append(h, s...)
+}
+
+// execStart takes the connection over and runs a pretend command: it
+// says hi, then echoes stdin (until it is closed) on stderr.
+func execStart(w http.ResponseWriter, r *http.Request) {
+	var body struct{ Tty bool }
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	conn, brw, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	_, _ = brw.WriteString("HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.multiplexed-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+	if body.Tty {
+		_, _ = brw.WriteString("tty hi\n")
+	} else {
+		_, _ = brw.Write(frame(1, "hi\n"))
+	}
+	_ = brw.Flush()
+	in, _ := io.ReadAll(brw)
+	if body.Tty {
+		_, _ = brw.WriteString("got " + string(in))
+	} else {
+		_, _ = brw.Write(frame(2, "got "+string(in)))
+	}
+	_ = brw.Flush()
+}
+
 func (d *dockerAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
 	path := strings.TrimPrefix(r.URL.Path, "/"+apiVersion)
 	key := r.Method + " " + path
+	if key == "POST /exec/e1/start" && r.Header.Get("Upgrade") == "tcp" {
+		execStart(w, r)
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.reqs = append(d.reqs, key+"?"+r.URL.RawQuery)
 	b, _ := io.ReadAll(r.Body)
 	if r.Header.Get("Content-Type") == "application/json" {
@@ -91,9 +130,24 @@ func (d *dockerAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case key == "POST /containers/c1/exec":
 		w.WriteHeader(201)
 		reply(map[string]string{"Id": "e1"})
+	case key == "POST /containers/paused/exec":
+		w.WriteHeader(201)
+		reply(map[string]string{"Id": "bad"})
 	case key == "GET /exec/e1/json":
 		d.exec--
 		reply(map[string]any{"Running": d.exec > 0, "ExitCode": 3})
+	case key == "GET /containers/c1/logs":
+		w.Header().Set("Content-Type", multiplexed)
+		_, _ = w.Write(frame(1, "out\n"))
+		_, _ = w.Write(frame(2, "err\n"))
+	case key == "GET /containers/raw/logs":
+		w.Header().Set("Content-Type", "application/vnd.docker.raw-stream")
+		_, _ = io.WriteString(w, "tty line\n")
+	case key == "POST /exec/e1/resize":
+		w.WriteHeader(201)
+	case key == "POST /exec/bad/start":
+		w.WriteHeader(409)
+		reply(map[string]string{"message": "container is paused"})
 	case key == "GET /volumes":
 		reply(map[string]any{"Volumes": []map[string]string{{"Name": "v1"}, {"Name": "v2"}}})
 	case key == "PUT /sax/volumes/old/import":
@@ -213,5 +267,65 @@ func TestEngineDown(t *testing.T) {
 	e := NewDockerEngine(filepath.Join(os.TempDir(), "sax-no-such.sock"), "")
 	if _, err := e.Info(context.Background()); err == nil {
 		t.Error("no error from a missing socket")
+	}
+}
+
+func TestDockerStreams(t *testing.T) {
+	d, e := serveDocker(t)
+	ctx := context.Background()
+	read := func(id string, o LogOptions) string {
+		rc, err := e.Logs(ctx, id, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rc.Close()
+		b, _ := io.ReadAll(rc)
+		return string(b)
+	}
+	if got := read("c1", LogOptions{Follow: true, Timestamps: true, Tail: 5, Since: time.Unix(100, 0)}); got != "out\nerr\n" {
+		t.Errorf("logs %q", got)
+	}
+	if got := read("raw", LogOptions{Tail: -1}); got != "tty line\n" {
+		t.Errorf("raw logs %q", got)
+	}
+	if !strings.Contains(strings.Join(d.reqs, "\n"), "GET /containers/c1/logs?follow=1&since=100&stderr=1&stdout=1&tail=5&timestamps=1") {
+		t.Errorf("requests %v", d.reqs)
+	}
+	if _, err := e.Logs(ctx, "gone", LogOptions{}); err == nil {
+		t.Error("logs of a missing container")
+	}
+	var out, errOut bytes.Buffer
+	d.exec = 1
+	sizes := make(chan TermSize, 1)
+	sizes <- TermSize{Width: 80, Height: 24}
+	close(sizes)
+	code, err := e.ExecStream(ctx, "c1", ExecRequest{Cmd: []string{"cat"}, Stdin: strings.NewReader("abc"), Stdout: &out, Stderr: &errOut, Resize: sizes})
+	if err != nil || code != 3 || out.String() != "hi\n" || errOut.String() != "got abc" {
+		t.Errorf("exec %d %v %q %q", code, err, out.String(), errOut.String())
+	}
+	if body := d.body["POST /containers/c1/exec"]; body["AttachStdin"] != true || body["Tty"] != false {
+		t.Errorf("exec create %v", body)
+	}
+	out.Reset()
+	d.exec = 1
+	if _, err := e.ExecStream(ctx, "c1", ExecRequest{Cmd: []string{"sh"}, Tty: true, Stdin: strings.NewReader("x"), Stdout: &out}); err != nil || out.String() != "tty hi\ngot x" {
+		t.Errorf("tty exec %v %q", err, out.String())
+	}
+	if _, err := e.ExecStream(ctx, "paused", ExecRequest{Cmd: []string{"sh"}}); err == nil || !strings.Contains(err.Error(), "paused") {
+		t.Errorf("exec start refused: %v", err)
+	}
+	if _, err := e.ExecStream(ctx, "gone", ExecRequest{Cmd: []string{"sh"}}); err == nil {
+		t.Error("exec in a missing container")
+	}
+}
+
+func TestDemux(t *testing.T) {
+	var out bytes.Buffer
+	data := append(frame(1, "a"), frame(2, "b")...)
+	if err := demux(bytes.NewReader(data), &out, nil); err != nil || out.String() != "a" {
+		t.Errorf("%q %v", out.String(), err)
+	}
+	if err := demux(bytes.NewReader(frame(1, "abc")[:9]), &out, nil); err == nil {
+		t.Error("a short frame passed")
 	}
 }

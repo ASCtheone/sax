@@ -66,7 +66,7 @@ func (r *resource) subresources() []string {
 		subs = append(subs, "scale")
 	}
 	if r.binding {
-		subs = append(subs, "binding")
+		subs = append(subs, "binding", "exec", "log")
 	}
 	return subs
 }

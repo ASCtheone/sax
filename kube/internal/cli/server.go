@@ -67,6 +67,13 @@ func server(ctx context.Context, args []string, e Env) error {
 	if err := pki.WriteFile(filepath.Join(*dir, kubeconfigFile), kc, 0o600); err != nil {
 		return err
 	}
+	nodeTLS, err := certs.AdminTLS()
+	if err != nil {
+		return err
+	}
+	// agents' certificates are their own, not the CA's, for now
+	nodeTLS.RootCAs, nodeTLS.InsecureSkipVerify = nil, true
+	srv.SetNodeTLS(nodeTLS)
 	l, err := e.Listen(*listen)
 	if err != nil {
 		return err

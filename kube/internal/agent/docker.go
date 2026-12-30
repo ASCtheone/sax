@@ -26,6 +26,7 @@ const ManagedLabel = "k.sax.dev/managed"
 // dockerEngine is the sax engine through its Docker API on a unix socket.
 type dockerEngine struct {
 	http *http.Client
+	dial func(ctx context.Context) (net.Conn, error)
 	// helperImage is for containers that never run (default PauseImage)
 	helperImage string
 }
@@ -37,11 +38,12 @@ func NewDockerEngine(path, helperImage string) Engine {
 	if helperImage == "" {
 		helperImage = PauseImage
 	}
-	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+	dial := func(ctx context.Context) (net.Conn, error) {
 		var d net.Dialer
 		return d.DialContext(ctx, "unix", path)
-	}}
-	return &dockerEngine{http: &http.Client{Transport: tr}, helperImage: helperImage}
+	}
+	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) { return dial(ctx) }}
+	return &dockerEngine{http: &http.Client{Transport: tr}, dial: dial, helperImage: helperImage}
 }
 
 // apiError is the engine's {"message": ...} error.
@@ -352,3 +354,7 @@ func (d *dockerEngine) RemovePodVolumes(ctx context.Context, uid string) error {
 }
 
 func isNotFound(err error) bool { return errors.Is(err, ErrNotFound) }
+
+func errorsIs(err, target error) bool { return errors.Is(err, target) }
+
+func bytesReader(b []byte) io.Reader { return bytes.NewReader(b) }

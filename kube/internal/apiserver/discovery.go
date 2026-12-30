@@ -87,6 +87,12 @@ func (s *Server) resourceList(w http.ResponseWriter, r *http.Request) {
 			if sub == "binding" {
 				ar.Kind, ar.Verbs = "Binding", metav1.Verbs{"create"}
 			}
+			if sub == "exec" {
+				ar.Kind, ar.Verbs = "PodExecOptions", metav1.Verbs{"create", "get"}
+			}
+			if sub == "log" {
+				ar.Kind, ar.Verbs = "Pod", metav1.Verbs{"get"}
+			}
 			if sub == "scale" {
 				ar.Group, ar.Version, ar.Kind = autoscalingv1.GroupName, "v1", "Scale"
 			}

@@ -6,6 +6,7 @@ package apiserver
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -58,6 +59,7 @@ type Server struct {
 	// groupVersions is the API groups' versions after core/v1, in order.
 	groupVersions []schema.GroupVersion
 	namespaces    *resource
+	nodeTLS       *tls.Config
 }
 
 // New is a server on st.
@@ -174,6 +176,10 @@ func (s *Server) serveResource(w http.ResponseWriter, r *http.Request) {
 		s.bind(w, r, t)
 	case t.sub == "binding":
 		writeStatus(w, apierrors.NewMethodNotSupported(t.res.groupResource(), strings.ToLower(r.Method)))
+	case t.sub == "log":
+		s.podLog(w, r, t)
+	case t.sub == "exec":
+		s.podExec(w, r, t)
 	case t.sub != "" && r.Method == http.MethodGet:
 		s.get(w, r, t)
 	case t.sub != "" && r.Method != http.MethodPut && r.Method != http.MethodPatch:

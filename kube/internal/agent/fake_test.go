@@ -2,6 +2,7 @@ package agent
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"context"
 	"fmt"
@@ -29,6 +30,7 @@ type fakeContainer struct {
 	name  string
 	spec  ContainerSpec
 	state ContainerState
+	logs  []string
 }
 
 type fakeVolume struct {
@@ -89,6 +91,7 @@ func (f *fakeEngine) Start(_ context.Context, id string) error {
 	}
 	now := time.Now()
 	c.state.Created, c.state.Running, c.state.StartedAt = false, true, now
+	c.logs = append(c.logs, "started "+c.spec.Image, "attempt "+c.state.Labels[restartLabel])
 	switch {
 	case c.spec.NetworkMode == "":
 		c.state.IP = fmt.Sprintf("10.88.0.%d", f.nextID)
@@ -248,4 +251,62 @@ func (f *fakeEngine) count() (containers, volumes int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return len(f.containers), len(f.volumes)
+}
+
+func (f *fakeEngine) Logs(_ context.Context, id string, o LogOptions) (io.ReadCloser, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.containers[id]
+	if !ok {
+		return nil, fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	lines := c.logs
+	if o.Tail >= 0 && o.Tail < len(lines) {
+		lines = lines[len(lines)-o.Tail:]
+	}
+	var b strings.Builder
+	for _, l := range lines {
+		if o.Timestamps {
+			b.WriteString("2026-01-01T00:00:00Z ")
+		}
+		b.WriteString(l + "\n")
+	}
+	return io.NopCloser(strings.NewReader(b.String())), nil
+}
+
+// ExecStream echoes stdin's lines to stdout, after the command, and says
+// "oops" on stderr; its exit code is setExec's.
+func (f *fakeEngine) ExecStream(_ context.Context, id string, x ExecRequest) (int, error) {
+	f.mu.Lock()
+	c, ok := f.containers[id]
+	running := ok && c.state.Running
+	code := 0
+	if ok {
+		code = f.execCode[c.state.Labels[containerLabel]]
+	}
+	f.mu.Unlock()
+	if !running {
+		return -1, fmt.Errorf("container %s isn't running", id)
+	}
+	if x.Resize != nil {
+		go func() {
+			for range x.Resize {
+			}
+		}()
+	}
+	if x.Stdout != nil {
+		fmt.Fprintf(x.Stdout, "ran %s tty=%v\n", strings.Join(x.Cmd, " "), x.Tty)
+	}
+	if x.Stdin != nil {
+		sc := bufio.NewScanner(x.Stdin)
+		for sc.Scan() {
+			if x.Stdout != nil {
+				fmt.Fprintln(x.Stdout, "echo "+sc.Text())
+			}
+		}
+	}
+	if x.Stderr != nil {
+		fmt.Fprintln(x.Stderr, "oops")
+	}
+	return code, nil
 }

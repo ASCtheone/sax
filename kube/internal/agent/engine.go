@@ -7,6 +7,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"io"
 	"time"
 )
 
@@ -30,6 +31,11 @@ type Engine interface {
 	List(ctx context.Context) ([]ContainerState, error)
 	// Exec runs cmd in a running container, and is its exit code.
 	Exec(ctx context.Context, id string, cmd []string) (int, error)
+	// Logs is a container's output, stdout and stderr together.
+	Logs(ctx context.Context, id string, o LogOptions) (io.ReadCloser, error)
+	// ExecStream runs a command in a running container attached to the
+	// given streams (nil: not attached), and is its exit code.
+	ExecStream(ctx context.Context, id string, x ExecRequest) (int, error)
 	// CreateVolume, FillVolume (replacing its files with a tar's) and
 	// RemoveVolume manage the pods' volumes.
 	CreateVolume(ctx context.Context, name string, labels map[string]string) error
@@ -90,3 +96,23 @@ type ContainerState struct {
 	FinishedAt        time.Time
 	IP                string
 }
+
+// LogOptions are which of a container's output Logs gives.
+type LogOptions struct {
+	Follow, Timestamps bool
+	Tail               int // the last lines; < 0: all
+	Since              time.Time
+}
+
+// ExecRequest is a command to run attached.
+type ExecRequest struct {
+	Cmd            []string
+	Tty            bool
+	Stdin          io.Reader
+	Stdout, Stderr io.Writer
+	// Resize carries the terminal's size changes.
+	Resize <-chan TermSize
+}
+
+// TermSize is a terminal's size.
+type TermSize struct{ Width, Height uint16 }
