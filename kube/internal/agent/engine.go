@@ -43,6 +43,9 @@ type Engine interface {
 	RemoveVolume(ctx context.Context, name string) error
 	// RemovePodVolumes removes the volumes labeled with a pod's UID.
 	RemovePodVolumes(ctx context.Context, uid string) error
+	// EnsureNetwork makes the bridge network n unless it is there; one by
+	// its name with another subnet is replaced, if no container is on it.
+	EnsureNetwork(ctx context.Context, n NetworkSpec) error
 }
 
 // ErrNotFound is a container, image or volume the engine doesn't have.

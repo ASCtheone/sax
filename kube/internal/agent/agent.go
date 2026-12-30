@@ -33,6 +33,14 @@ type Options struct {
 	// certificates are checked against.
 	Listen    string
 	ClientCAs *x509.CertPool
+	// PodNetwork is the node's side of the pod network; nil: pods use
+	// the engine's default network, and reach no other node's.
+	PodNetwork HostNetwork
+	// TunnelMTU is the pods' network's MTU; zero is DefaultTunnelMTU.
+	TunnelMTU int
+	// NetResync is how often the pod network's routes are set again;
+	// zero is 30s.
+	NetResync time.Duration
 	// MaxMicroVMs is how many micro-VMs the node runs at once, when its
 	// engine has a VM runtime; 0: one per 256 MiB of its memory, at most
 	// maxPods.
@@ -53,6 +61,12 @@ type Options struct {
 }
 
 func (o *Options) defaults() {
+	if o.TunnelMTU == 0 {
+		o.TunnelMTU = DefaultTunnelMTU
+	}
+	if o.NetResync == 0 {
+		o.NetResync = netResync
+	}
 	if o.Logf == nil {
 		o.Logf = func(string, ...any) {}
 	}
@@ -83,8 +97,9 @@ type Agent struct {
 	engine Engine
 	objs   Objects
 	nodeIP string
-	port   int32 // the agent's server's
-	vm     bool  // the engine has a micro-VM runtime
+	port   int32  // the agent's server's
+	vm     bool   // the engine has a micro-VM runtime
+	podNet string // the engine network pods join, once it is up
 	pods   corelisters.PodLister
 
 	mu      sync.Mutex
@@ -129,6 +144,14 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	a.logf("node %s registered (%d CPUs, %d MiB, engine %s)", a.opts.NodeName, info.CPUs, info.Memory>>20, info.Version)
 	go a.heartbeat(ctx, info)
+	if a.opts.PodNetwork != nil {
+		if err := a.startPodNetwork(ctx); err != nil {
+			if ctx.Err() != nil {
+				return nil // stopped while starting
+			}
+			return err
+		}
+	}
 	f := informers.NewSharedInformerFactoryWithOptions(a.client, 0, informers.WithTweakListOptions(func(o *metav1.ListOptions) {
 		o.FieldSelector = fields.OneTermEqualSelector("spec.nodeName", a.opts.NodeName).String()
 	}))

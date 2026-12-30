@@ -173,6 +173,9 @@ func (m *Manager) create(req network.CreateRequest) (Network, error) {
 	if err := checkCreds(req.Options); err != nil {
 		return Network{}, err
 	}
+	if err := checkBridgeOptions(req.Options); err != nil {
+		return Network{}, err
+	}
 	subnet, gw, rng, user, err := ipamConfig(req.IPAM)
 	if err != nil {
 		return Network{}, err

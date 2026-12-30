@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,9 +39,11 @@ func nodes() *resource {
 		// the agent creates its node with its status
 		status: true, statusOnCreate: true,
 		prepare: func(runtime.Object, runtime.Object) {},
-		validate: func(obj, _ runtime.Object) field.ErrorList {
+		validate: func(obj, old runtime.Object) field.ErrorList {
 			var errs field.ErrorList
-			for i, t := range obj.(*corev1.Node).Spec.Taints {
+			n := obj.(*corev1.Node)
+			errs = append(errs, validatePodCIDRs(n, old)...)
+			for i, t := range n.Spec.Taints {
 				p := field.NewPath("spec", "taints").Index(i)
 				if t.Key == "" {
 					errs = append(errs, field.Required(p.Child("key"), ""))
@@ -64,6 +67,30 @@ func nodes() *resource {
 			return []any{nodeStatus(n), nodeRoles(n), n.Status.NodeInfo.KubeletVersion}
 		},
 	}
+}
+
+// validatePodCIDRs checks a node's pod CIDRs: networks, podCIDR the
+// first of podCIDRs, and fixed once set.
+func validatePodCIDRs(n *corev1.Node, old runtime.Object) field.ErrorList {
+	spec := field.NewPath("spec")
+	var errs field.ErrorList
+	for i, c := range n.Spec.PodCIDRs {
+		if _, err := netip.ParsePrefix(c); err != nil {
+			errs = append(errs, field.Invalid(spec.Child("podCIDRs").Index(i), c, "must be a CIDR"))
+		}
+	}
+	if n.Spec.PodCIDR != "" {
+		if _, err := netip.ParsePrefix(n.Spec.PodCIDR); err != nil {
+			errs = append(errs, field.Invalid(spec.Child("podCIDR"), n.Spec.PodCIDR, "must be a CIDR"))
+		}
+		if len(n.Spec.PodCIDRs) > 0 && n.Spec.PodCIDRs[0] != n.Spec.PodCIDR {
+			errs = append(errs, field.Invalid(spec.Child("podCIDRs").Index(0), n.Spec.PodCIDRs[0], "must match spec.podCIDR"))
+		}
+	}
+	if o, ok := old.(*corev1.Node); ok && o.Spec.PodCIDR != "" && o.Spec.PodCIDR != n.Spec.PodCIDR {
+		errs = append(errs, field.Forbidden(spec.Child("podCIDR"), "node updates may not change podCIDR except from \"\" to valid"))
+	}
+	return errs
 }
 
 func nodeStatus(n *corev1.Node) string {

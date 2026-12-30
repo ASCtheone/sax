@@ -221,6 +221,26 @@ func TestConfList(t *testing.T) {
 	}
 }
 
+func TestBridgeOptions(t *testing.T) {
+	m, _ := newTestNets(t)
+	for _, opts := range []map[string]string{{OptMasquerade: "maybe"}, {OptMTU: "9"}, {OptMTU: "big"}} {
+		if _, err := m.Create(network.CreateRequest{Name: "bad", Options: opts}); errs.Status(err) != 400 {
+			t.Errorf("create with %v = %v, want 400", opts, err)
+		}
+	}
+	n, err := m.Create(network.CreateRequest{Name: "routed", Options: map[string]string{OptMasquerade: "false", OptMTU: "1420"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(confList(n, "/run/ipam", false))
+	if !strings.Contains(s, `"ipMasq":false`) || !strings.Contains(s, `"mtu":1420`) || !strings.Contains(s, `"dst":"0.0.0.0/0"`) {
+		t.Errorf("routed conflist: %s", s)
+	}
+	if n.Options[OptMasquerade] = "true"; !n.Masquerade() || n.MTU() != 1420 {
+		t.Error("masquerade on")
+	}
+}
+
 func TestParseResult(t *testing.T) {
 	_, ipn, _ := net.ParseCIDR("10.9.0.7/24")
 	ipn.IP = net.ParseIP("10.9.0.7")

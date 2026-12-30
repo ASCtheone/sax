@@ -31,8 +31,13 @@ func server(ctx context.Context, args []string, e Env) error {
 	dir := fs.String("data-dir", e.DataDir, "")
 	hostList := fs.String("host", "", "")
 	controllers := fs.Bool("controllers", true, "")
+	clusterCIDR := fs.String("cluster-cidr", controller.DefaultClusterCIDR, "")
+	nodeCIDRSize := fs.Int("node-cidr-size", controller.DefaultNodeCIDRSize, "")
 	if err := parse(fs, args); err != nil {
 		return err
+	}
+	if err := controller.CheckClusterCIDR(*clusterCIDR, *nodeCIDRSize); err != nil {
+		return usageError{err}
 	}
 	host, port, err := net.SplitHostPort(*listen)
 	if err != nil {
@@ -81,7 +86,7 @@ func server(ctx context.Context, args []string, e Env) error {
 	logf := func(f string, a ...any) { fmt.Fprintf(e.ErrOut, "sax k server: "+f+"\n", a...) }
 	go srv.Compact(ctx, compactEvery, logf)
 	if *controllers {
-		stop, err := startControllers(ctx, srv, logf, e.ErrOut)
+		stop, err := startControllers(ctx, srv, controller.Options{Logf: logf, ClusterCIDR: *clusterCIDR, NodeCIDRSize: *nodeCIDRSize}, e.ErrOut)
 		if err != nil {
 			return err
 		}
@@ -97,7 +102,7 @@ func server(ctx context.Context, args []string, e Env) error {
 
 // startControllers runs the controllers in this process, connected to
 // srv in memory; stop stops them and that connection.
-func startControllers(ctx context.Context, srv *apiserver.Server, logf controller.Logf, errOut io.Writer) (stop func(), err error) {
+func startControllers(ctx context.Context, srv *apiserver.Server, o controller.Options, errOut io.Writer) (stop func(), err error) {
 	// client-go logs through klog: its warnings and errors, to our log
 	klog.SetSlogLogger(slog.New(slog.NewTextHandler(errOut, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	// the connection outlives the controllers, which release their lease
@@ -116,9 +121,8 @@ func startControllers(ctx context.Context, srv *apiserver.Server, logf controlle
 	}
 	host, _ := os.Hostname()
 	ran := make(chan error, 1)
-	go func() {
-		ran <- controller.Run(ctx, client, controller.Options{Identity: host + "_" + rand.String(8), Logf: logf})
-	}()
+	o.Identity = host + "_" + rand.String(8)
+	go func() { ran <- controller.Run(ctx, client, o) }()
 	return func() {
 		cancel()
 		<-ran

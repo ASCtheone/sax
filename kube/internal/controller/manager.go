@@ -31,6 +31,11 @@ type Options struct {
 	LeaseDuration, RenewDeadline, RetryPeriod time.Duration
 	// Workers is each controller's workers; zero is 5.
 	Workers int
+	// ClusterCIDR is the pods' addresses, NodeCIDRSize the prefix of
+	// each node's share of it; zero: DefaultClusterCIDR and
+	// DefaultNodeCIDRSize.
+	ClusterCIDR  string
+	NodeCIDRSize int
 }
 
 func (o *Options) defaults() {
@@ -43,6 +48,12 @@ func (o *Options) defaults() {
 	if o.LeaseDuration == 0 {
 		o.LeaseDuration, o.RenewDeadline, o.RetryPeriod = 15*time.Second, 10*time.Second, 2*time.Second
 	}
+	if o.ClusterCIDR == "" {
+		o.ClusterCIDR = DefaultClusterCIDR
+	}
+	if o.NodeCIDRSize == 0 {
+		o.NodeCIDRSize = DefaultNodeCIDRSize
+	}
 	if o.Workers == 0 {
 		o.Workers = 5
 	}
@@ -52,6 +63,9 @@ func (o *Options) defaults() {
 // standing for election again if it loses the lease.
 func Run(ctx context.Context, client kubernetes.Interface, o Options) error {
 	o.defaults()
+	if _, err := parseClusterCIDR(o.ClusterCIDR, o.NodeCIDRSize); err != nil {
+		return err
+	}
 	if o.Identity == "" {
 		return errors.New("controllers: an identity is required")
 	}
@@ -101,6 +115,14 @@ func runControllers(ctx context.Context, client kubernetes.Interface, o Options)
 	if err != nil {
 		return err
 	}
+	cluster, err := parseClusterCIDR(o.ClusterCIDR, o.NodeCIDRSize)
+	if err != nil {
+		return err
+	}
+	ipam, err := newNodeIPAM(client, f, cluster, o.NodeCIDRSize, o.Logf)
+	if err != nil {
+		return err
+	}
 	f.Start(ctx.Done())
 	defer f.Shutdown()
 	for typ, ok := range f.WaitForCacheSync(ctx.Done()) {
@@ -108,12 +130,12 @@ func runControllers(ctx context.Context, client kubernetes.Interface, o Options)
 			return fmt.Errorf("the %v cache didn't sync", typ)
 		}
 	}
-	loops := []*loop{rs.loop, d.loop, g.loop, sch.loop}
+	loops := []*loop{rs.loop, d.loop, g.loop, sch.loop, ipam.loop}
 	done := make(chan struct{}, len(loops))
 	for _, l := range loops {
 		n := o.Workers
-		if l == sch.loop {
-			n = 1 // one pod at a time: each placement counts in the next
+		if l == sch.loop || l == ipam.loop {
+			n = 1 // one at a time: each placement or CIDR counts in the next
 		}
 		go func() {
 			l.run(ctx, n)
