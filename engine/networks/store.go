@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -50,6 +51,40 @@ type Network struct {
 // Predefined reports whether n is one of bridge, host and none.
 func (n Network) Predefined() bool {
 	return n.Name == DefaultBridge || n.Name == HostNetwork || n.Name == NoneNetwork
+}
+
+// The bridge options sax honours, as Docker names them.
+const (
+	OptMasquerade = "com.docker.network.bridge.enable_ip_masquerade"
+	OptMTU        = "com.docker.network.driver.mtu"
+)
+
+// Masquerade reports whether n's traffic leaving the host is masqueraded:
+// unless it is internal, or the masquerade option is false (whoever made
+// it routes its subnet).
+func (n Network) Masquerade() bool {
+	return !n.Internal && n.Options[OptMasquerade] != "false"
+}
+
+// MTU is n's interfaces' MTU; 0: the default.
+func (n Network) MTU() int {
+	mtu, _ := strconv.Atoi(n.Options[OptMTU])
+	return mtu
+}
+
+// checkBridgeOptions checks the bridge options sax honours.
+func checkBridgeOptions(opts map[string]string) error {
+	if v, ok := opts[OptMasquerade]; ok {
+		if _, err := strconv.ParseBool(v); err != nil {
+			return errs.Invalid(fmt.Sprintf("%s: %q isn't a boolean", OptMasquerade, v))
+		}
+	}
+	if v, ok := opts[OptMTU]; ok {
+		if mtu, err := strconv.Atoi(v); err != nil || mtu < 68 || mtu > 65535 {
+			return errs.Invalid(fmt.Sprintf("%s: %q isn't an MTU (68 to 65535)", OptMTU, v))
+		}
+	}
+	return nil
 }
 
 // Managed reports whether containers join n through CNI.

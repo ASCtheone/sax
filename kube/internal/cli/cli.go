@@ -23,15 +23,20 @@ const ProgEnv = "SAX_PROG"
 
 const usage = `usage: sax k version                 this module's version
        sax k server [--listen ADDR] [--data-dir DIR] [--host NAME,...]
-                    [--controllers=false]
+                    [--controllers=false] [--cluster-cidr CIDR]
+                    [--node-cidr-size N]
                                      run the control plane (default 127.0.0.1:6443),
-                                     its controllers unless told not to
+                                     its controllers unless told not to; each node
+                                     gets a /N (24) of the pods' CIDR (10.244.0.0/16)
        sax k kubeconfig [--data-dir DIR] the admin's kubeconfig, for kubectl
        sax k agent [--kubeconfig FILE] [--node-name NAME] [--node-ip IP]
                    [--engine SOCKET] [--labels K=V,...] [--pause-image IMAGE]
                    [--listen ADDR] [--max-micro-vms N]
+                   [--pod-network=false] [--tunnel-port PORT]
                                      run the node agent: register this machine as
-                                     a node and run its pods on the sax engine
+                                     a node and run its pods on the sax engine,
+                                     networked with the other nodes' through
+                                     WireGuard (UDP 51820; Linux, as root)
                                      (default /run/sax/engine.sock, or DOCKER_HOST)
 
 sax k runs clusters of containers and micro-VMs, with a Kubernetes-

@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/asc/sax/kube/internal/agent"
+	"github.com/asc/sax/kube/internal/hostnet"
 )
 
 const testKubeconfig = `apiVersion: v1
@@ -45,15 +47,40 @@ func TestAgentCommand(t *testing.T) {
 		got = o
 		return nil
 	}
+	oldNet := newHostNet
+	t.Cleanup(func() { newHostNet = oldNet })
+	var netCfg hostnet.Config
+	newHostNet = func(c hostnet.Config) (agent.HostNetwork, error) {
+		netCfg = c
+		return fakeNet{}, nil
+	}
 	e, _, errOut := testEnv(t, "")
 	args := []string{"agent", "--kubeconfig", kc, "--node-name", "n1", "--node-ip", "192.0.2.5", "--labels", "zone=a, tier=web",
-		"--engine", "unix:///tmp/e.sock", "--pause-image", "mirror.example.com/pause:3.10", "--max-micro-vms", "4"}
+		"--engine", "unix:///tmp/e.sock", "--pause-image", "mirror.example.com/pause:3.10", "--max-micro-vms", "4",
+		"--pod-network", "--tunnel-port", "51999"}
 	if code := Run(context.Background(), args, e); code != 0 {
 		t.Fatalf("%d %s", code, errOut.String())
 	}
 	if got.NodeName != "n1" || got.NodeIP != "192.0.2.5" || got.Labels["zone"] != "a" || got.Labels["tier"] != "web" || got.PauseImage != "mirror.example.com/pause:3.10" || got.MaxMicroVMs != 4 ||
 		!strings.HasPrefix(got.Version, "v1.") || !strings.Contains(got.Version, "-sax.") {
 		t.Errorf("options %+v", got)
+	}
+	if got.PodNetwork == nil || netCfg.Port != 51999 || netCfg.DataDir == "" {
+		t.Errorf("pod network %+v %+v", got.PodNetwork, netCfg)
+	}
+	for _, bad := range [][]string{{"--tunnel-port", "0"}, {"--pod-network", "--tunnel-port", "70000"}} {
+		if code := Run(context.Background(), append([]string{"agent", "--kubeconfig", kc}, bad...), e); code != 2 {
+			t.Errorf("%v: %d", bad, code)
+		}
+	}
+	newHostNet = func(hostnet.Config) (agent.HostNetwork, error) { return nil, errors.New("no network here") }
+	if code := Run(context.Background(), []string{"agent", "--kubeconfig", kc, "--pod-network"}, e); code != 1 ||
+		!strings.Contains(errOut.String(), "no network here") {
+		t.Errorf("a pod network that fails: %d", code)
+	}
+	got = agent.Options{}
+	if code := Run(context.Background(), []string{"agent", "--kubeconfig", kc, "--pod-network=false"}, e); code != 0 || got.PodNetwork != nil {
+		t.Errorf("no pod network: %d %v", code, got.PodNetwork)
 	}
 	if !strings.Contains(errOut.String(), "engine /tmp/e.sock, API server https://k.example.com:6443") {
 		t.Errorf("log %q", errOut.String())
@@ -126,3 +153,8 @@ func TestEngineSocket(t *testing.T) {
 		}
 	}
 }
+
+type fakeNet struct{}
+
+func (fakeNet) Up(context.Context) (agent.Tunnel, error)  { return agent.Tunnel{}, nil }
+func (fakeNet) Sync(context.Context, agent.NetPlan) error { return nil }

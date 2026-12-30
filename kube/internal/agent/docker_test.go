@@ -9,8 +9,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -159,6 +161,25 @@ func (d *dockerAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case key == "PUT /sax/volumes/v1/import":
 		d.tar = b
 		reply(map[string]int{"Entries": 1})
+	case key == "GET /networks/none":
+		w.WriteHeader(404)
+		reply(map[string]string{"message": "network none not found"})
+	case strings.HasPrefix(key, "GET /networks/"):
+		name := strings.TrimPrefix(key, "GET /networks/")
+		subnet, containers := "10.244.1.0/24", map[string]any{}
+		if name != "same" {
+			subnet = "10.244.9.0/24"
+		}
+		if name == "busy" {
+			containers["c1"] = map[string]any{}
+		}
+		reply(map[string]any{"ID": "n-" + name, "IPAM": map[string]any{"Config": []map[string]string{{"Subnet": subnet}}},
+			"Containers": containers, "Options": map[string]string{optBridgeName: "saxk0", optMasquerade: "false", optMTU: "1420"}})
+	case key == "DELETE /networks/n-other":
+		w.WriteHeader(204)
+	case key == "POST /networks/create":
+		w.WriteHeader(201)
+		reply(map[string]string{"Id": "n1"})
 	case key == "DELETE /volumes/v2":
 		w.WriteHeader(404)
 		reply(map[string]string{"message": "no such volume"})
@@ -250,6 +271,44 @@ func TestDockerEngine(t *testing.T) {
 		if !strings.Contains(joined, want) {
 			t.Errorf("no request with %s in\n%s", want, joined)
 		}
+	}
+}
+
+func TestDockerNetworks(t *testing.T) {
+	d, e := serveDocker(t)
+	ctx := context.Background()
+	spec := func(name string) NetworkSpec {
+		return NetworkSpec{Name: name, Bridge: "saxk0", Subnet: netip.MustParsePrefix("10.244.1.0/24"),
+			Gateway: netip.MustParseAddr("10.244.1.1"), MTU: 1420, Labels: map[string]string{ManagedLabel: "true"}}
+	}
+	for _, name := range []string{"same", "none", "other"} {
+		if err := e.EnsureNetwork(ctx, spec(name)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if err := e.EnsureNetwork(ctx, spec("busy")); err == nil || !strings.Contains(err.Error(), "1 containers") {
+		t.Fatalf("busy: %v", err)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	creates := 0
+	for _, r := range d.reqs {
+		if strings.HasPrefix(r, "POST /networks/create") {
+			creates++
+		}
+	}
+	if creates != 2 || !slices.Contains(d.reqs, "DELETE /networks/n-other?") {
+		t.Fatalf("requests %v", d.reqs)
+	}
+	body := d.body["POST /networks/create"]
+	opts := body["Options"].(map[string]any)
+	cfg := body["IPAM"].(map[string]any)["Config"].([]any)[0].(map[string]any)
+	if opts[optMasquerade] != "false" || opts[optMTU] != "1420" || opts[optBridgeName] != "saxk0" ||
+		cfg["Subnet"] != "10.244.1.0/24" || cfg["Gateway"] != "10.244.1.1" {
+		t.Fatalf("create %v", body)
+	}
+	if n := spec("x"); matches(dockerNetwork{}, n) {
+		t.Error("an empty network matched")
 	}
 }
 

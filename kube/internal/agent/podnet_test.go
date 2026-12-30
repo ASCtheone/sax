@@ -1,0 +1,157 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/netip"
+	"strings"
+	"sync"
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+
+	"github.com/asc/sax/kube/internal/testcluster"
+)
+
+// fakeHostNet records the plans it is given.
+type fakeHostNet struct {
+	mu    sync.Mutex
+	plans []NetPlan
+	upErr error
+}
+
+func (f *fakeHostNet) Up(context.Context) (Tunnel, error) {
+	return Tunnel{PublicKey: "a2V5", Port: 51820}, f.upErr
+}
+
+func (f *fakeHostNet) Sync(_ context.Context, p NetPlan) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.plans = append(f.plans, p)
+	return nil
+}
+
+func (f *fakeHostNet) last() (NetPlan, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.plans) == 0 {
+		return NetPlan{}, false
+	}
+	return f.plans[len(f.plans)-1], true
+}
+
+func setPodCIDR(e *env, name, cidr string) {
+	e.t.Helper()
+	patch := fmt.Sprintf(`{"spec":{"podCIDR":%q,"podCIDRs":[%q]}}`, cidr, cidr)
+	if _, err := e.client.CoreV1().Nodes().Patch(e.ctx, name, types.MergePatchType, []byte(patch), metav1.PatchOptions{}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func TestPodNetwork(t *testing.T) {
+	hn := &fakeHostNet{}
+	e := startWith(t, func(e *env) { e.podNet = hn })
+	e.eventually("the tunnel is published", func() error {
+		n, err := e.client.CoreV1().Nodes().Get(e.ctx, node, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		if n.Annotations[AnnotationTunnelKey] != "a2V5" || n.Annotations[AnnotationTunnelPort] != "51820" {
+			return fmt.Errorf("annotations %v", n.Annotations)
+		}
+		return nil
+	})
+	setPodCIDR(e, node, "10.244.3.0/24")
+	// a peer with a tunnel, and one without
+	for _, peer := range []corev1.Node{
+		{ObjectMeta: metav1.ObjectMeta{Name: "peer", Annotations: map[string]string{AnnotationTunnelKey: "cGVlcg==", AnnotationTunnelPort: "51821"}},
+			Spec:   corev1.NodeSpec{PodCIDR: "10.244.4.0/24"},
+			Status: corev1.NodeStatus{Addresses: []corev1.NodeAddress{{Type: corev1.NodeInternalIP, Address: "192.0.2.11"}}}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "quiet"}, Spec: corev1.NodeSpec{PodCIDR: "10.244.5.0/24"}},
+	} {
+		if _, err := e.client.CoreV1().Nodes().Create(e.ctx, &peer, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e.eventually("the peer's route", func() error {
+		p, ok := hn.last()
+		if !ok || len(p.Peers) != 1 || len(p.PodNets) != 3 {
+			return fmt.Errorf("plan %+v", p)
+		}
+		return nil
+	})
+	p, _ := hn.last()
+	want := Peer{Node: "peer", PublicKey: "cGVlcg==", Endpoint: netip.MustParseAddrPort("192.0.2.11:51821"), PodCIDR: netip.MustParsePrefix("10.244.4.0/24")}
+	if p.Peers[0] != want || p.PodCIDR.String() != "10.244.3.0/24" || p.Bridge != PodBridge {
+		t.Fatalf("plan %+v", p)
+	}
+	e.engine.mu.Lock()
+	n := e.engine.networks[PodNetworkName]
+	e.engine.mu.Unlock()
+	if n.Subnet.String() != "10.244.3.0/24" || n.Gateway.String() != "10.244.3.1" || n.Bridge != PodBridge || n.MTU != DefaultTunnelMTU {
+		t.Fatalf("network %+v", n)
+	}
+	e.create(simple("web", "app"))
+	got := e.waitPod("web", "running", phase(corev1.PodRunning))
+	if ip, err := netip.ParseAddr(got.Status.PodIP); err != nil || !netip.MustParsePrefix("10.244.3.0/24").Contains(ip) {
+		t.Fatalf("pod IP %q", got.Status.PodIP)
+	}
+	for _, s := range e.engine.running(sandboxName) {
+		if s.NetworkMode != PodNetworkName {
+			t.Errorf("sandbox on %q", s.NetworkMode)
+		}
+	}
+}
+
+func TestPodNetworkDown(t *testing.T) {
+	hn := &fakeHostNet{upErr: errors.New("no tunnel")}
+	a, err := New(testcluster.Start(t), newFakeEngine(), Options{NodeName: node, Listen: "", PodNetwork: hn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Run(context.Background()); err == nil || !strings.Contains(err.Error(), "no tunnel") {
+		t.Fatalf("Run: %v", err)
+	}
+}
+
+func TestNetChanged(t *testing.T) {
+	n := &corev1.Node{Spec: corev1.NodeSpec{PodCIDR: "10.244.0.0/24"}}
+	beat := n.DeepCopy()
+	beat.Status.Conditions = []corev1.NodeCondition{{Type: corev1.NodeReady}}
+	keyed := n.DeepCopy()
+	keyed.Annotations = map[string]string{AnnotationTunnelKey: "k"}
+	moved := n.DeepCopy()
+	moved.Status.Addresses = []corev1.NodeAddress{{Type: corev1.NodeInternalIP, Address: "192.0.2.9"}}
+	if netChanged(n, beat) || !netChanged(n, keyed) || !netChanged(n, moved) {
+		t.Error("netChanged")
+	}
+}
+
+func TestNetPlan(t *testing.T) {
+	addr := func(typ corev1.NodeAddressType, ip string) []corev1.NodeAddress {
+		return []corev1.NodeAddress{{Type: typ, Address: ip}}
+	}
+	tun := map[string]string{AnnotationTunnelKey: "k", AnnotationTunnelPort: "51820"}
+	nodes := []corev1.Node{
+		{ObjectMeta: metav1.ObjectMeta{Name: "self", Annotations: tun}, Spec: corev1.NodeSpec{PodCIDR: "10.244.0.0/24"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "z", Annotations: tun}, Spec: corev1.NodeSpec{PodCIDR: "10.244.2.0/24"},
+			Status: corev1.NodeStatus{Addresses: addr(corev1.NodeExternalIP, "198.51.100.2")}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "a", Annotations: tun}, Spec: corev1.NodeSpec{PodCIDR: "10.244.1.0/24"},
+			Status: corev1.NodeStatus{Addresses: append(addr(corev1.NodeHostName, "a"), addr(corev1.NodeInternalIP, "192.0.2.1")...)}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "badport", Annotations: map[string]string{AnnotationTunnelKey: "k", AnnotationTunnelPort: "99999"}},
+			Spec: corev1.NodeSpec{PodCIDR: "10.244.3.0/24"}, Status: corev1.NodeStatus{Addresses: addr(corev1.NodeInternalIP, "192.0.2.3")}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "noaddr", Annotations: tun}, Spec: corev1.NodeSpec{PodCIDR: "10.244.4.0/24"}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "nocidr", Annotations: tun}, Status: corev1.NodeStatus{Addresses: addr(corev1.NodeInternalIP, "192.0.2.5")}},
+	}
+	p := netPlan("self", netip.MustParsePrefix("10.244.0.0/24"), nodes)
+	if len(p.Peers) != 2 || p.Peers[0].Node != "a" || p.Peers[0].Endpoint.String() != "192.0.2.1:51820" ||
+		p.Peers[1].Node != "z" || p.Peers[1].Endpoint.String() != "198.51.100.2:51820" {
+		t.Fatalf("peers %+v", p.Peers)
+	}
+	if len(p.PodNets) != 5 || p.PodNets[0].String() != "10.244.0.0/24" || p.PodNets[4].String() != "10.244.4.0/24" {
+		t.Fatalf("pod nets %v", p.PodNets)
+	}
+}

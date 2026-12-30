@@ -54,10 +54,14 @@ func confList(n Network, ipamDir string, static bool) []byte {
 	if !n.Internal {
 		ipam["routes"] = []any{map[string]any{"dst": "0.0.0.0/0"}}
 	}
-	plugins := []any{map[string]any{
-		"type": "bridge", "bridge": n.Bridge, "isGateway": true, "ipMasq": !n.Internal,
+	bridge := map[string]any{
+		"type": "bridge", "bridge": n.Bridge, "isGateway": true, "ipMasq": n.Masquerade(),
 		"hairpinMode": true, "ipam": ipam, "capabilities": map[string]bool{"ips": true},
-	}}
+	}
+	if mtu := n.MTU(); mtu > 0 {
+		bridge["mtu"] = mtu
+	}
+	plugins := []any{bridge}
 	if !n.Internal {
 		plugins = append(plugins, map[string]any{"type": "firewall", "backend": "iptables"})
 	}

@@ -193,7 +193,9 @@ func (w *worker) ensureSandbox(ctx context.Context, p *corev1.Pod) error {
 		w.waitAll(p, "ContainerCreating", "pull the sandbox image: "+err.Error())
 		return nil
 	}
-	id, err := w.a.engine.Create(ctx, containerName(p, sandboxName, attempt), sandboxSpec(p, w.a.opts.PauseImage, attempt))
+	sb := sandboxSpec(p, w.a.opts.PauseImage, attempt)
+	sb.NetworkMode = w.a.podNet
+	id, err := w.a.engine.Create(ctx, containerName(p, sandboxName, attempt), sb)
 	if err == nil {
 		err = w.a.engine.Start(ctx, id)
 	}
@@ -302,6 +304,9 @@ func (w *worker) start(ctx context.Context, p *corev1.Pod, c *corev1.Container, 
 		sandboxID = w.sandbox.id
 	}
 	spec, err := containerSpec(ctx, w.a.objs, p, c, sandboxID, w.podIP(), attempt, init)
+	if w.vm {
+		spec.NetworkMode = w.a.podNet // its own VM, on the pods' network
+	}
 	if err != nil {
 		w.waiting[c.Name] = corev1.ContainerStateWaiting{Reason: "CreateContainerConfigError", Message: err.Error()}
 		return nil

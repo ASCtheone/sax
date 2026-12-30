@@ -82,6 +82,7 @@ func TestErrors(t *testing.T) {
 		{[]string{"server", "--nope"}, 2, "sxk server: flag provided but not defined"},
 		{[]string{"server", "extra"}, 2, `unexpected argument "extra"`},
 		{[]string{"server", "--listen", "nohost"}, 2, `--listen "nohost"`},
+		{[]string{"server", "--cluster-cidr", "10.1.0.0/16", "--node-cidr-size", "12"}, 2, "doesn't fit cluster CIDR"},
 		{[]string{"kubeconfig"}, 1, "no kubeconfig in"},
 		{[]string{"kubeconfig", "x"}, 2, `unexpected argument "x"`},
 	}

@@ -25,6 +25,7 @@ type fakeEngine struct {
 	pulls      []string
 	down       bool
 	vm         bool // it has a micro-VM runtime
+	networks   map[string]NetworkSpec
 }
 
 type fakeContainer struct {
@@ -77,7 +78,7 @@ func (f *fakeEngine) Create(_ context.Context, name string, s ContainerSpec) (st
 			return "", fmt.Errorf("conflict: the name %s is in use", name)
 		}
 	}
-	if s.Isolation == "vm" && (!f.vm || s.NetworkMode != "" || s.IpcMode != "") {
+	if s.Isolation == "vm" && (!f.vm || strings.HasPrefix(s.NetworkMode, "container:") || s.IpcMode != "") {
 		return "", fmt.Errorf("isolation vm: refused (vm runtime %v, network %q, ipc %q)", f.vm, s.NetworkMode, s.IpcMode)
 	}
 	f.nextID++
@@ -103,6 +104,16 @@ func (f *fakeEngine) Start(_ context.Context, id string) error {
 		if s := f.containers[strings.TrimPrefix(c.spec.NetworkMode, "container:")]; s != nil {
 			c.state.IP = s.state.IP
 		}
+	default: // a network of its own: the next address in its subnet
+		n, ok := f.networks[c.spec.NetworkMode]
+		if !ok {
+			return fmt.Errorf("%w: network %s", ErrNotFound, c.spec.NetworkMode)
+		}
+		a := n.Gateway
+		for range f.nextID {
+			a = a.Next()
+		}
+		c.state.IP = a.String()
 	}
 	switch c.spec.Image {
 	case "ok":
@@ -313,4 +324,14 @@ func (f *fakeEngine) ExecStream(_ context.Context, id string, x ExecRequest) (in
 		fmt.Fprintln(x.Stderr, "oops")
 	}
 	return code, nil
+}
+
+func (f *fakeEngine) EnsureNetwork(_ context.Context, n NetworkSpec) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.networks == nil {
+		f.networks = map[string]NetworkSpec{}
+	}
+	f.networks[n.Name] = n
+	return nil
 }

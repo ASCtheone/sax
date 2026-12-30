@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"k8s.io/client-go/kubernetes"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/asc/sax/kube/internal/agent"
 	"github.com/asc/sax/kube/internal/apiserver"
+	"github.com/asc/sax/kube/internal/hostnet"
 )
 
 // defaultEngine is the sax engine's socket on Linux.
@@ -26,6 +28,9 @@ const defaultEngine = "/run/sax/engine.sock"
 // defaultAgentListen is where the agent serves logs and exec, kubelet's
 // port.
 const defaultAgentListen = ":10250"
+
+// newHostNet is the node's pod network; tests replace it.
+var newHostNet = hostnet.New
 
 // runAgent runs an agent; tests replace it.
 var runAgent = func(ctx context.Context, client kubernetes.Interface, engine agent.Engine, o agent.Options) error {
@@ -48,8 +53,13 @@ func agentCmd(ctx context.Context, args []string, e Env) error {
 	pause := fs.String("pause-image", agent.PauseImage, "")
 	listen := fs.String("listen", defaultAgentListen, "")
 	maxVMs := fs.Int64("max-micro-vms", 0, "")
+	podNetwork := fs.Bool("pod-network", runtime.GOOS == "linux", "")
+	tunnelPort := fs.Int("tunnel-port", agent.DefaultTunnelPort, "")
 	if err := parse(fs, args); err != nil {
 		return err
+	}
+	if *tunnelPort < 1 || *tunnelPort > 65535 {
+		return usageError{fmt.Errorf("--tunnel-port %d isn't a port", *tunnelPort)}
 	}
 	if *kubeconfigPath == "" {
 		*kubeconfigPath = filepath.Join(*dir, kubeconfigFile)
@@ -77,9 +87,16 @@ func agentCmd(ctx context.Context, args []string, e Env) error {
 	klog.SetSlogLogger(slog.New(slog.NewTextHandler(e.ErrOut, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	logf := func(f string, a ...any) { fmt.Fprintf(e.ErrOut, "sax k agent: "+f+"\n", a...) }
 	logf("node %s, engine %s, API server %s", *nodeName, sock, conf.Host)
+	var hn agent.HostNetwork
+	if *podNetwork {
+		if hn, err = newHostNet(hostnet.Config{DataDir: *dir, Port: *tunnelPort, Logf: logf}); err != nil {
+			return err
+		}
+	}
 	return runAgent(ctx, client, agent.NewDockerEngine(sock, *pause), agent.Options{
 		NodeName: *nodeName, NodeIP: *nodeIP, PauseImage: *pause, Listen: *listen, ClientCAs: cas, MaxMicroVMs: *maxVMs, Labels: labels, Logf: logf,
-		Version: fmt.Sprintf("v%s.%s.0-sax.%s", apiserver.KubernetesMajor, apiserver.KubernetesMinor, strings.TrimPrefix(e.Build.Version, "v")),
+		PodNetwork: hn,
+		Version:    fmt.Sprintf("v%s.%s.0-sax.%s", apiserver.KubernetesMajor, apiserver.KubernetesMinor, strings.TrimPrefix(e.Build.Version, "v")),
 	})
 }
 

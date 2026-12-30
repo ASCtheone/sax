@@ -138,6 +138,7 @@ check 'successfully rolled out' kubectl -n demo rollout status deploy/keep --tim
 check 'deployment.apps "keep" deleted' kubectl -n demo delete deploy keep --cascade=orphan
 sleep 1
 check 'keep-' kubectl -n demo get rs -l app=keep
+eventually '10.244.0.0/24' kubectl get node node-1 -o 'jsonpath={.spec.podCIDR}'
 check 'node/node-1 cordoned' kubectl cordon node-1
 check 'Ready,SchedulingDisabled' kubectl get nodes
 check 'pod/box created' kubectl -n demo run box --image=busybox -- sleep 3600
