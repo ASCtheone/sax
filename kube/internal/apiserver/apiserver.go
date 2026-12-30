@@ -170,6 +170,10 @@ func (s *Server) serveResource(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case t.sub == "scale":
 		s.serveScale(w, r, t)
+	case t.sub == "binding" && r.Method == http.MethodPost:
+		s.bind(w, r, t)
+	case t.sub == "binding":
+		writeStatus(w, apierrors.NewMethodNotSupported(t.res.groupResource(), strings.ToLower(r.Method)))
 	case t.sub != "" && r.Method == http.MethodGet:
 		s.get(w, r, t)
 	case t.sub != "" && r.Method != http.MethodPut && r.Method != http.MethodPatch:

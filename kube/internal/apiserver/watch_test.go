@@ -22,7 +22,12 @@ type watcher struct {
 
 func startWatch(t *testing.T, srv *httptest.Server, query string, hdr ...string) *watcher {
 	t.Helper()
-	req, _ := http.NewRequest(http.MethodGet, srv.URL+cms+"?watch=true&"+query, nil)
+	return startWatchAt(t, srv, cms, query, hdr...)
+}
+
+func startWatchAt(t *testing.T, srv *httptest.Server, path, query string, hdr ...string) *watcher {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, srv.URL+path+"?watch=true&"+query, nil)
 	for i := 0; i+1 < len(hdr); i += 2 {
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
@@ -196,7 +201,8 @@ func TestDiscovery(t *testing.T) {
 		return strings.Join(got, ";")
 	}
 	if got := resources("/api/v1"); got != "namespaces Namespace false [ns] <nil>;namespaces/status Namespace false <nil> <nil>;"+
-		"configmaps ConfigMap true [cm] <nil>;pods Pod true [po] [all];pods/status Pod true <nil> <nil>" {
+		"configmaps ConfigMap true [cm] <nil>;pods Pod true [po] [all];pods/status Pod true <nil> <nil>;pods/binding Binding true <nil> <nil>;"+
+		"nodes Node false [no] <nil>;nodes/status Node false <nil> <nil>" {
 		t.Fatalf("/api/v1 %v", got)
 	}
 	if got := resources("/apis/apps/v1"); got != "deployments Deployment true [deploy] [all];deployments/status Deployment true <nil> <nil>;deployments/scale Scale true <nil> <nil>;"+

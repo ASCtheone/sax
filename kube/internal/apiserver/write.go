@@ -119,7 +119,7 @@ func (s *Server) doCreate(r *http.Request, t target) (runtime.Object, []string, 
 		m.SetGeneration(1)
 	}
 	m.SetManagedFields(nil)
-	if t.res.status {
+	if t.res.status && !t.res.statusOnCreate {
 		if obj, err = clearStatus(t.res, obj); err != nil {
 			return nil, nil, apierrors.NewInternalError(err)
 		}

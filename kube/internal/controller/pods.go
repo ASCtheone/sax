@@ -126,14 +126,14 @@ func claim[T metav1.Object](ctx context.Context, owner metav1.Object, gvk schema
 	return mine, nil
 }
 
-// patchOwners sets obj's owner references, if its UID and resource version
-// are still what the cache says.
+// patchOwners sets obj's owner references, if it is still the object the
+// cache has (its UID): as Kubernetes does, not its resourceVersion, so a
+// status write by another controller doesn't hold an adoption up.
 func patchOwners(ctx context.Context, obj metav1.Object, patch patcher, refs []metav1.OwnerReference) error {
 	if refs == nil {
 		refs = []metav1.OwnerReference{}
 	}
-	data, err := json.Marshal(map[string]any{"metadata": map[string]any{
-		"ownerReferences": refs, "uid": obj.GetUID(), "resourceVersion": obj.GetResourceVersion()}})
+	data, err := json.Marshal(map[string]any{"metadata": map[string]any{"ownerReferences": refs, "uid": obj.GetUID()}})
 	if err != nil {
 		return err
 	}
