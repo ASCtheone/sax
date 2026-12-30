@@ -30,6 +30,12 @@ func (a *Agent) startServices(ctx context.Context) error {
 		}
 	}
 	f.Start(ctx.Done())
+	if err := a.startDNS(ctx, svcs.Lister(), slices.Lister()); err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		a.logf("%v: pods get the node's resolvers", err)
+	}
 	go func() {
 		defer f.Shutdown()
 		if !cache.WaitForCacheSync(ctx.Done(), svcs.Informer().HasSynced, slices.Informer().HasSynced) {

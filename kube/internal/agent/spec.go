@@ -35,6 +35,9 @@ type Objects interface {
 	Secret(ctx context.Context, ns, name string) (*corev1.Secret, error)
 	// RuntimeHandler is a RuntimeClass's handler.
 	RuntimeHandler(ctx context.Context, class string) (string, error)
+	// Services are the services a pod in ns sees: its namespace's and
+	// the default one's.
+	Services(ctx context.Context, ns string) ([]corev1.Service, error)
 }
 
 // containerName is the engine's name for a pod's container: Kubernetes'
@@ -192,6 +195,14 @@ func environment(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.Con
 			order = append(order, k)
 		}
 		vars[k] = v
+	}
+	svcs, err := objs.Services(ctx, p.Namespace)
+	if err != nil {
+		return nil, fmt.Errorf("services: %w", err)
+	}
+	for _, e := range serviceEnv(p, svcs) {
+		k, v, _ := strings.Cut(e, "=")
+		set(k, v)
 	}
 	for _, from := range c.EnvFrom {
 		data, err := envFromSource(ctx, objs, p.Namespace, from)

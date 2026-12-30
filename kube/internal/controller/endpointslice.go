@@ -162,6 +162,10 @@ func desiredSlices(svc *corev1.Service, pods []*corev1.Pod) []*discoveryv1.Endpo
 		if !ok {
 			continue
 		}
+		if p.Spec.Hostname != "" && p.Spec.Subdomain == svc.Name { // <hostname>.<svc>.<ns>.svc
+			hostname := p.Spec.Hostname
+			ep.Hostname = &hostname
+		}
 		ports := slicePorts(svc, p)
 		sig := portsSignature(ports)
 		es := groups[sig]

@@ -1,0 +1,81 @@
+package agent
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"net/netip"
+)
+
+func TestResolvConf(t *testing.T) {
+	host := filepath.Join(t.TempDir(), "resolv.conf")
+	if err := os.WriteFile(host, []byte("nameserver 192.0.2.53\nsearch corp.example.com. .\noptions edns0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a := &Agent{opts: Options{ClusterDomain: "cluster.local", ResolvConf: host}, dnsAddr: netip.MustParseAddrPort("10.244.0.0:53")}
+	two := "2"
+	for name, c := range map[string]struct {
+		spec corev1.PodSpec
+		want string
+	}{
+		"cluster first": {corev1.PodSpec{}, "nameserver 10.244.0.0\nsearch ns.svc.cluster.local svc.cluster.local cluster.local corp.example.com\noptions ndots:5\n"},
+		"host network":  {corev1.PodSpec{HostNetwork: true}, ""},
+		"default":       {corev1.PodSpec{DNSPolicy: corev1.DNSDefault}, ""},
+		"host network, cluster first": {corev1.PodSpec{HostNetwork: true, DNSPolicy: corev1.DNSClusterFirstWithHostNet},
+			"nameserver 10.244.0.0\nsearch ns.svc.cluster.local svc.cluster.local cluster.local corp.example.com\noptions ndots:5\n"},
+		"default with config": {corev1.PodSpec{DNSPolicy: corev1.DNSDefault, DNSConfig: &corev1.PodDNSConfig{Searches: []string{"x.example"}}},
+			"nameserver 192.0.2.53\nsearch corp.example.com x.example\n"},
+		"none": {corev1.PodSpec{DNSPolicy: corev1.DNSNone, DNSConfig: &corev1.PodDNSConfig{
+			Nameservers: []string{"198.51.100.1", "198.51.100.2", "198.51.100.3", "198.51.100.4"},
+			Options:     []corev1.PodDNSConfigOption{{Name: "ndots", Value: &two}, {Name: "rotate"}}}},
+			"nameserver 198.51.100.1\nnameserver 198.51.100.2\nnameserver 198.51.100.3\nsearch corp.example.com\noptions ndots:2 rotate\n"},
+		"cluster first, options": {corev1.PodSpec{DNSConfig: &corev1.PodDNSConfig{Options: []corev1.PodDNSConfigOption{{Name: "ndots", Value: &two}}}},
+			"nameserver 10.244.0.0\nsearch ns.svc.cluster.local svc.cluster.local cluster.local corp.example.com\noptions ndots:2\n"},
+	} {
+		p := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ns"}, Spec: c.spec}
+		if got := a.resolvConf(p); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+	// no DNS server: the engine's
+	if got := (&Agent{opts: Options{ClusterDomain: "cluster.local", ResolvConf: host}}).resolvConf(&corev1.Pod{}); got != "" {
+		t.Errorf("without DNS: %q", got)
+	}
+	if !mountsResolvConf(&corev1.Container{VolumeMounts: []corev1.VolumeMount{{MountPath: "/etc//resolv.conf"}}}) {
+		t.Error("mountsResolvConf")
+	}
+}
+
+func TestServiceEnv(t *testing.T) {
+	svc := func(ns, name, ip string, ports ...corev1.ServicePort) corev1.Service {
+		return corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name}, Spec: corev1.ServiceSpec{ClusterIP: ip, Ports: ports}}
+	}
+	svcs := []corev1.Service{
+		svc("default", "kubernetes", "10.96.0.1", corev1.ServicePort{Name: "https", Port: 443, Protocol: corev1.ProtocolTCP}),
+		svc("app", "my-web", "10.96.0.5", corev1.ServicePort{Name: "http", Port: 80, Protocol: corev1.ProtocolTCP},
+			corev1.ServicePort{Name: "dns-udp", Port: 53, Protocol: corev1.ProtocolUDP}),
+		svc("app", "headless", "None", corev1.ServicePort{Port: 80}),
+		svc("default", "other", "10.96.0.6", corev1.ServicePort{Port: 80}),
+	}
+	p := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "app"}}
+	got := strings.Join(serviceEnv(p, svcs), " ")
+	for _, want := range []string{"KUBERNETES_SERVICE_HOST=10.96.0.1", "KUBERNETES_SERVICE_PORT=443", "KUBERNETES_SERVICE_PORT_HTTPS=443",
+		"KUBERNETES_PORT=tcp://10.96.0.1:443", "MY_WEB_SERVICE_HOST=10.96.0.5", "MY_WEB_SERVICE_PORT_DNS_UDP=53",
+		"MY_WEB_PORT_53_UDP=udp://10.96.0.5:53", "MY_WEB_PORT_80_TCP_PROTO=tcp", "MY_WEB_PORT_80_TCP_PORT=80", "MY_WEB_PORT_80_TCP_ADDR=10.96.0.5"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("lacks %s: %s", want, got)
+		}
+	}
+	if strings.Contains(got, "HEADLESS") || strings.Contains(got, "OTHER") {
+		t.Errorf("headless or another namespace's: %s", got)
+	}
+	off := false
+	p.Spec.EnableServiceLinks = &off
+	if got := strings.Join(serviceEnv(p, svcs), " "); strings.Contains(got, "MY_WEB") || !strings.Contains(got, "KUBERNETES_SERVICE_HOST") {
+		t.Errorf("links off: %s", got)
+	}
+}

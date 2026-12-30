@@ -83,6 +83,8 @@ func TestErrors(t *testing.T) {
 		{[]string{"server", "extra"}, 2, `unexpected argument "extra"`},
 		{[]string{"server", "--listen", "nohost"}, 2, `--listen "nohost"`},
 		{[]string{"server", "--cluster-cidr", "10.1.0.0/16", "--node-cidr-size", "12"}, 2, "doesn't fit cluster CIDR"},
+		{[]string{"server", "--service-cidr", "10.96.0.1/12"}, 2, "service CIDR"},
+		{[]string{"server", "--advertise-address", "fd00::1"}, 2, "--advertise-address"},
 		{[]string{"kubeconfig"}, 1, "no kubeconfig in"},
 		{[]string{"kubeconfig", "x"}, 2, `unexpected argument "x"`},
 	}
@@ -176,5 +178,26 @@ func TestHostsAndDataDir(t *testing.T) {
 	}
 	if DefaultDataDir(0, "/home/u") != "/var/lib/sax/k" || DefaultDataDir(501, "/home/u") != "/home/u/.sax/k" {
 		t.Error("DefaultDataDir")
+	}
+}
+
+func TestAdvertiseAddr(t *testing.T) {
+	for _, c := range []struct {
+		flag  string
+		hosts []string
+		want  string
+	}{
+		{"", []string{"localhost", "127.0.0.1", "k.example.com", "192.0.2.5"}, "192.0.2.5:6443"},
+		{"198.51.100.7", []string{"192.0.2.5"}, "198.51.100.7:6443"},
+		{"", []string{"localhost", "0.0.0.0"}, ""},
+		{"bogus", nil, ""},
+	} {
+		got, ok := advertiseAddr(c.flag, c.hosts, "6443")
+		if ok != (c.want != "") || ok && got.String() != c.want {
+			t.Errorf("%q %v: %v %v", c.flag, c.hosts, got, ok)
+		}
+	}
+	if _, ok := advertiseAddr("", []string{"192.0.2.5"}, "http"); ok {
+		t.Error("a port that isn't one")
 	}
 }

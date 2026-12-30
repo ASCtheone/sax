@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -122,6 +123,24 @@ func TestPodNetwork(t *testing.T) {
 		if s.NetworkMode != PodNetworkName {
 			t.Errorf("sandbox on %q", s.NetworkMode)
 		}
+	}
+	// the pod's resolv.conf: the cluster DNS, then the node's search
+	app := e.engine.running("c0")
+	if len(app) == 0 {
+		t.Fatal("no app container")
+	}
+	var conf string
+	for _, b := range app[0].Binds {
+		if strings.HasSuffix(b, ":/etc/resolv.conf:ro") {
+			data, err := os.ReadFile(strings.TrimSuffix(b, ":/etc/resolv.conf:ro"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			conf = string(data)
+		}
+	}
+	if conf != "nameserver 127.0.0.1\nsearch default.svc.cluster.local svc.cluster.local cluster.local corp.example.com\noptions ndots:5\n" {
+		t.Errorf("resolv.conf %q", conf)
 	}
 	// services: their rules, with the node's pod CIDR
 	svc, err := e.client.CoreV1().Services("default").Create(e.ctx, &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "web"},
