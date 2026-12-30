@@ -134,6 +134,10 @@ func runControllers(ctx context.Context, client kubernetes.Interface, o Options)
 		return err
 	}
 	lifecycle := newNodeLifecycle(client, f, o)
+	pdb, err := newDisruption(client, f, o.Now, o.Logf)
+	if err != nil {
+		return err
+	}
 	sts, err := newStatefulSets(client, f, o.Now, o.Logf)
 	if err != nil {
 		return err
@@ -157,7 +161,7 @@ func runControllers(ctx context.Context, client kubernetes.Interface, o Options)
 			return fmt.Errorf("the %v cache didn't sync", typ)
 		}
 	}
-	loops := []*loop{rs.loop, d.loop, g.loop, sch.loop, ipam.loop, eps.loop, jobCtl.loop, cron.loop, ds.loop, sts.loop}
+	loops := []*loop{rs.loop, d.loop, g.loop, sch.loop, ipam.loop, eps.loop, jobCtl.loop, cron.loop, ds.loop, sts.loop, pdb.loop}
 	done := make(chan struct{}, len(loops)+1)
 	go func() {
 		lifecycle.run(ctx, min(5*time.Second, o.NodeGracePeriod/4))

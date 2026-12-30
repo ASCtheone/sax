@@ -179,7 +179,9 @@ func (s *Server) serveResource(w http.ResponseWriter, r *http.Request) {
 		s.serveScale(w, r, t)
 	case t.sub == "binding" && r.Method == http.MethodPost:
 		s.bind(w, r, t)
-	case t.sub == "binding":
+	case t.sub == "eviction" && r.Method == http.MethodPost:
+		s.evict(w, r, t)
+	case t.sub == "binding" || t.sub == "eviction":
 		writeStatus(w, apierrors.NewMethodNotSupported(t.res.groupResource(), strings.ToLower(r.Method)))
 	case t.sub == "log":
 		s.podLog(w, r, t)
