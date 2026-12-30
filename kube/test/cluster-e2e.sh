@@ -118,7 +118,9 @@ until_ok 120 "3 Ready nodes" "[ \$(kubectl --kubeconfig $kc get nodes --no-heade
 on 1 'sax k status'
 on 1 'sax k members' | tee "$work/members"
 [ "$(grep -c ' https://' "$work/members")" = 3 ] && [ "$(grep -c ' leader ' "$work/members")" = 1 ] || dump "3 servers, one leading"
-on 3 'journalctl -u sax-k-agent --no-pager | grep -q "using wireguard-go"' || dump "node-3 isn't on wireguard-go"
+# (the tunnel comes up once node-3 has its pods' CIDR, which may be after
+# it is Ready)
+until_ok 60 "node-3 on wireguard-go" "docker exec $(node 3) sh -c 'journalctl -u sax-k-agent --no-pager | grep -q \"using wireguard-go\"'"
 say "3 servers on Raft, 3 nodes Ready (node-3 on wireguard-go)"
 
 # 3. the workload, applied with sax k
