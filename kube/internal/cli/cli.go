@@ -49,6 +49,12 @@ const usage = `usage: sax k version                 this module's version
                                      certificates from the ACME directory (Let's
                                      Encrypt's)
        sax k kubeconfig [--data-dir DIR] the admin's kubeconfig, for kubectl
+       sax k backup FILE [--kubeconfig FILE]
+                                     write a consistent copy of the running
+                                     server's store to FILE (the admin only)
+       sax k restore FILE [--data-dir DIR]
+                                     replace the store with a backup, the server
+                                     stopped; the replaced one is kept beside it
        sax k agent [--kubeconfig FILE] [--node-name NAME] [--node-ip IP]
                    [--engine SOCKET] [--labels K=V,...] [--pause-image IMAGE]
                    [--listen ADDR] [--max-micro-vms N]
@@ -154,6 +160,10 @@ func Run(ctx context.Context, args []string, e Env) int {
 		return e.fail("init", initCmd(ctx, args[1:], e))
 	case "join":
 		return e.fail("join", joinCmd(ctx, args[1:], e))
+	case "backup":
+		return e.fail("backup", backupCmd(ctx, args[1:], e))
+	case "restore":
+		return e.fail("restore", restoreCmd(args[1:], e))
 	}
 	if args[0] == "kubectl" {
 		return runKubectl(ctx, args[1:], e)

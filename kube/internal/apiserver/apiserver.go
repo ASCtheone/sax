@@ -103,6 +103,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /openapi/v3", s.openAPIPaths)
 	mux.HandleFunc("GET /openapi/v3/api/v1", s.openAPI)
 	mux.HandleFunc("GET /openapi/v3/apis/{group}/{version}", s.openAPI)
+	mux.HandleFunc("GET "+BackupPath, s.backup)
 	mux.HandleFunc("/api/v1/", s.serveResource)
 	mux.HandleFunc("/apis/", s.serveResource)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
