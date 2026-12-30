@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"go.etcd.io/raft/v3"
 	pb "go.etcd.io/raft/v3/raftpb"
 )
 
@@ -52,4 +53,22 @@ func (r *Replica) changeMembers(ctx context.Context, cc *pb.ConfChange, done fun
 			return r.unavailable(ctx, ctx.Err())
 		}
 	}
+}
+
+// Reachable is the servers the leader has heard from within an election
+// timeout, this one included; on a server that does not lead, every
+// member (it cannot tell).
+func (r *Replica) Reachable() []Member {
+	members := r.Members()
+	st := r.node.Status()
+	if st.RaftState != raft.StateLeader {
+		return members
+	}
+	out := members[:0]
+	for _, m := range members {
+		if m.ID == r.cfg.ID || st.Progress[m.ID].RecentActive {
+			out = append(out, m)
+		}
+	}
+	return out
 }

@@ -111,7 +111,9 @@ on 3 "$join --node-ip $(ip_of 3) --agent-args --wireguard=userspace" || dump "jo
 on 1 'sax k kubeconfig' >"$kc"
 until_ok 120 "3 Ready nodes" "[ \$(kubectl --kubeconfig $kc get nodes --no-headers | grep -c ' Ready ') = 3 ]"
 on 1 'sax k status'
-on 3 'journalctl -u sax-k-agent --no-pager | grep -q "using wireguard-go"' || dump "node-3 isn't on wireguard-go"
+# (the tunnel comes up once node-3 has its pods' CIDR, which may be after
+# it is Ready)
+until_ok 60 "node-3 on wireguard-go" "docker exec $(node 3) sh -c 'journalctl -u sax-k-agent --no-pager | grep -q \"using wireguard-go\"'"
 say "3 nodes Ready (node-3 on wireguard-go)"
 
 # 3. the workload, applied with sax k

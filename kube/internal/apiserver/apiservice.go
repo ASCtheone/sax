@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
@@ -20,12 +21,23 @@ import (
 const APIServiceManager = "apiserver.k.sax.dev"
 
 // EnsureAPIService keeps the kubernetes service in default: the API
-// server, at the first cluster IP, port 443, for pods; its endpoint is
-// advertise.
-func (s *Server) EnsureAPIService(advertise netip.AddrPort) error {
+// server, at the first cluster IP, port 443, for pods; its endpoints are
+// advertise and, with several control-plane servers, the others' (on
+// advertise's port).
+func (s *Server) EnsureAPIService(advertise netip.AddrPort, others ...netip.Addr) error {
 	if !advertise.Addr().Is4() {
 		return fmt.Errorf("advertise address %s: must be IPv4", advertise)
 	}
+	addrs := []netip.Addr{advertise.Addr()}
+	for _, a := range others {
+		if !a.Is4() {
+			return fmt.Errorf("server address %s: must be IPv4", a)
+		}
+		if !slices.Contains(addrs, a) {
+			addrs = append(addrs, a)
+		}
+	}
+	slices.SortFunc(addrs, func(a, b netip.Addr) int { return a.Compare(b) })
 	res := s.byGV[servicesGV]["services"]
 	key := res.key(metav1.NamespaceDefault, "kubernetes")
 	_, err := s.st.Get(key)
@@ -50,19 +62,22 @@ func (s *Server) EnsureAPIService(advertise netip.AddrPort) error {
 	case err != nil:
 		return err
 	}
-	return s.ensureAPISlice(advertise)
+	return s.ensureAPISlice(addrs, advertise.Port())
 }
 
-// ensureAPISlice points the kubernetes service at advertise.
-func (s *Server) ensureAPISlice(advertise netip.AddrPort) error {
+// ensureAPISlice points the kubernetes service at addrs, on port.
+func (s *Server) ensureAPISlice(addrs []netip.Addr, p uint16) error {
 	res := s.byGV[discoveryv1.SchemeGroupVersion]["endpointslices"]
 	key := res.key(metav1.NamespaceDefault, "kubernetes")
-	name, port, proto, ready := "https", int32(advertise.Port()), corev1.ProtocolTCP, true
+	name, port, proto, ready := "https", int32(p), corev1.ProtocolTCP, true
 	es := &discoveryv1.EndpointSlice{ObjectMeta: metav1.ObjectMeta{Name: "kubernetes", Namespace: metav1.NamespaceDefault,
 		Labels: map[string]string{discoveryv1.LabelServiceName: "kubernetes", discoveryv1.LabelManagedBy: APIServiceManager}},
 		AddressType: discoveryv1.AddressTypeIPv4,
-		Endpoints:   []discoveryv1.Endpoint{{Addresses: []string{advertise.Addr().String()}, Conditions: discoveryv1.EndpointConditions{Ready: &ready}}},
 		Ports:       []discoveryv1.EndpointPort{{Name: &name, Port: &port, Protocol: &proto}}}
+	for _, a := range addrs {
+		es.Endpoints = append(es.Endpoints, discoveryv1.Endpoint{Addresses: []string{a.String()},
+			Conditions: discoveryv1.EndpointConditions{Ready: &ready}})
+	}
 	es.GetObjectKind().SetGroupVersionKind(res.gvk)
 	kv, err := s.st.Get(key)
 	if errors.Is(err, store.ErrNotFound) {

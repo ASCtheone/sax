@@ -102,6 +102,18 @@ func TestFailover(t *testing.T) {
 	if lead == old {
 		t.Fatal("the cut-off leader still leads")
 	}
+	eventually(t, func() error { // the old leader drops out of reach
+		if got := len(lead.r.Reachable()); got != 2 {
+			return fmt.Errorf("reachable: %d", got)
+		}
+		return nil
+	})
+	eventually(t, func() error { // once it steps down, it cannot tell
+		if got := len(old.r.Reachable()); got != 3 {
+			return fmt.Errorf("the cut-off server's reachable = %d, want every member", got)
+		}
+		return nil
+	})
 	if _, err := rest[0].r.Create("/b", nil); err != nil {
 		t.Fatal(err)
 	}

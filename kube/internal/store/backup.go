@@ -98,7 +98,13 @@ func bump(file string, rev int64) error {
 		return err
 	}
 	defer s.Close()
-	err = s.db.Update(func(tx *bolt.Tx) error { return putMetaInt(tx, revKey, rev) })
+	err = s.db.Update(func(tx *bolt.Tx) error {
+		// a new Raft log applies from its first entry
+		if err := tx.Bucket(metaBucket).Delete(appliedKey); err != nil {
+			return err
+		}
+		return putMetaInt(tx, revKey, rev)
+	})
 	if err != nil {
 		return err
 	}

@@ -187,16 +187,9 @@ type Client struct {
 
 // Sign gets a certificate for node with its addresses and names.
 func (c Client) Sign(ctx context.Context, node string, ips []net.IP, names []string) (Credentials, error) {
-	hc := c.HTTP
-	if hc == nil {
-		ca, err := c.fetchCA(ctx)
-		if err != nil {
-			return Credentials{}, err
-		}
-		pool := x509.NewCertPool()
-		pool.AppendCertsFromPEM(ca)
-		hc = &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}}
+	hc, err := c.client(ctx)
+	if err != nil {
+		return Credentials{}, err
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -238,6 +231,21 @@ func (c Client) Sign(ctx context.Context, node string, ips []net.IP, names []str
 		return Credentials{}, fmt.Errorf("join %s: the certificate: %w", c.Server, err)
 	}
 	return creds, nil
+}
+
+// client is HTTP, or one that trusts only the CA CAHash pins.
+func (c Client) client(ctx context.Context) (*http.Client, error) {
+	if c.HTTP != nil {
+		return c.HTTP, nil
+	}
+	ca, err := c.fetchCA(ctx)
+	if err != nil {
+		return nil, err
+	}
+	pool := x509.NewCertPool()
+	pool.AppendCertsFromPEM(ca)
+	return &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}}, nil
 }
 
 // fetchCA gets the server's CA, unauthenticated, and checks it is the one

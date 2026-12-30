@@ -51,6 +51,9 @@ type Record struct {
 	ID         string    `json:"id"`
 	SecretHash string    `json:"secretHash"`
 	Expires    time.Time `json:"expires"`
+	// ControlPlane tokens also join servers to the control plane, which
+	// gives them the CA's key.
+	ControlPlane bool `json:"controlPlane,omitempty"`
 }
 
 // Tokens is the token file at Path.
@@ -83,7 +86,12 @@ func randomString(n int) (string, error) {
 }
 
 // Create makes a token that lasts ttl, and drops expired ones.
-func (t *Tokens) Create(ttl time.Duration) (Token, error) {
+func (t *Tokens) Create(ttl time.Duration) (Token, error) { return t.create(ttl, false) }
+
+// CreateControlPlane makes a token that also joins control-plane servers.
+func (t *Tokens) CreateControlPlane(ttl time.Duration) (Token, error) { return t.create(ttl, true) }
+
+func (t *Tokens) create(ttl time.Duration, controlPlane bool) (Token, error) {
 	if ttl <= 0 {
 		return Token{}, fmt.Errorf("join token lifetime %s: must be more than 0", ttl)
 	}
@@ -101,7 +109,8 @@ func (t *Tokens) Create(ttl time.Duration) (Token, error) {
 	if err != nil {
 		return Token{}, err
 	}
-	recs = append(t.live(recs), Record{ID: id, SecretHash: hashSecret(secret), Expires: t.Now().Add(ttl).UTC().Truncate(time.Second)})
+	recs = append(t.live(recs), Record{ID: id, SecretHash: hashSecret(secret), Expires: t.Now().Add(ttl).UTC().Truncate(time.Second),
+		ControlPlane: controlPlane})
 	if err := t.save(recs); err != nil {
 		return Token{}, err
 	}
@@ -133,18 +142,31 @@ func (t *Tokens) Delete(id string) (bool, error) {
 
 // Valid is whether tok is a token that hasn't expired.
 func (t *Tokens) Valid(tok Token) bool {
+	_, ok := t.find(tok)
+	return ok
+}
+
+// ValidControlPlane is whether tok is a control-plane token that hasn't
+// expired.
+func (t *Tokens) ValidControlPlane(tok Token) bool {
+	r, ok := t.find(tok)
+	return ok && r.ControlPlane
+}
+
+func (t *Tokens) find(tok Token) (Record, bool) {
 	recs, err := t.List()
 	if err != nil {
-		return false
+		return Record{}, false
 	}
 	want := hashSecret(tok.Secret)
+	var found Record
 	ok := false
 	for _, r := range recs {
 		if r.ID == tok.ID && subtle.ConstantTimeCompare([]byte(r.SecretHash), []byte(want)) == 1 {
-			ok = true
+			found, ok = r, true
 		}
 	}
-	return ok
+	return found, ok
 }
 
 func (t *Tokens) live(recs []Record) []Record {

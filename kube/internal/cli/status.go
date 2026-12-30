@@ -24,13 +24,14 @@ import (
 
 func tokenCmd(args []string, e Env) error {
 	if len(args) == 0 {
-		return usageError{errors.New("token create [--ttl 24h] | list | delete ID")}
+		return usageError{errors.New("token create [--ttl 24h] [--control-plane] | list | delete ID")}
 	}
 	tokens := join.NewTokens(e.DataDir)
 	switch args[0] {
 	case "create":
 		fs := flag.NewFlagSet("token create", flag.ContinueOnError)
 		ttl := fs.Duration("ttl", join.DefaultTokenTTL, "")
+		controlPlane := fs.Bool("control-plane", false, "")
 		if err := parse(fs, args[1:]); err != nil {
 			return err
 		}
@@ -42,7 +43,7 @@ func tokenCmd(args []string, e Env) error {
 		if !ok || conf.Clusters[ctx.Cluster] == nil {
 			return errors.New("the admin kubeconfig has no cluster")
 		}
-		cmd, err := joinCommand(e, conf.Clusters[ctx.Cluster].Server, *ttl)
+		cmd, err := joinCommand(e, conf.Clusters[ctx.Cluster].Server, *ttl, *controlPlane)
 		if err != nil {
 			return err
 		}
@@ -57,9 +58,13 @@ func tokenCmd(args []string, e Env) error {
 			return err
 		}
 		tw := tabwriter.NewWriter(e.Out, 0, 8, 3, ' ', 0)
-		fmt.Fprintln(tw, "ID\tEXPIRES")
+		fmt.Fprintln(tw, "ID\tEXPIRES\tJOINS")
 		for _, r := range recs {
-			fmt.Fprintf(tw, "%s\t%s\n", r.ID, r.Expires.Local().Format(time.RFC3339))
+			kind := "nodes"
+			if r.ControlPlane {
+				kind = "nodes, control plane"
+			}
+			fmt.Fprintf(tw, "%s\t%s\t%s\n", r.ID, r.Expires.Local().Format(time.RFC3339), kind)
 		}
 		return tw.Flush()
 	case "delete":

@@ -55,9 +55,23 @@ func TestBackupRestore(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("server did not stop")
 	}
-	if code := Run(context.Background(), []string{"restore", file}, e); code != 0 || !strings.Contains(out.String(), "the one it replaced is") {
+	if code := Run(context.Background(), []string{"restore", file}, e); code != 0 || !strings.Contains(out.String(), "the one it replaced is") ||
+		!strings.Contains(out.String(), "a control plane of one") {
 		t.Fatalf("restore: %d %q %q", code, out.String(), errOut.String())
 	}
+	// the server starts again on the restored store, with a new Raft log
+	ctx, cancel = context.WithCancel(context.Background())
+	done = make(chan int, 1)
+	go func() { done <- Run(ctx, []string{"server", "--controllers=false"}, e) }()
+	select {
+	case <-ready:
+	case code := <-done:
+		t.Fatalf("server exited after the restore %d: %s", code, errOut.String())
+	case <-time.After(15 * time.Second):
+		t.Fatal("server not ready after the restore")
+	}
+	cancel()
+	<-done
 	if code := Run(context.Background(), []string{"restore", "/nonexistent"}, e); code != 1 {
 		t.Fatalf("restore of nothing: %d", code)
 	}

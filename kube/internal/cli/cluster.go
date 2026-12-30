@@ -81,22 +81,11 @@ func initCmd(ctx context.Context, args []string, e Env) error {
 	if *port < 1 || *port > 65535 {
 		return usageError{fmt.Errorf("--port %d isn't a port", *port)}
 	}
-	serverArgs := append([]string{"--listen", net.JoinHostPort("0.0.0.0", strconv.Itoa(*port)),
-		"--host", *node.ip + "," + *node.name, "--advertise-address", *node.ip, "--data-dir", e.DataDir}, strings.Fields(*extra)...)
-	if err := e.Host.install(ctx, serverUnit, "server", serverDescription, serverArgs); err != nil {
-		return err
-	}
-	kc := filepath.Join(e.DataDir, kubeconfigFile)
-	fmt.Fprintf(e.ErrOut, "%s: started the control plane; waiting for it…\n", e.prog())
-	if err := waitServer(ctx, kc, readyTimeout); err != nil {
-		return err
-	}
-	if err := e.Host.install(ctx, agentUnit, "agent", agentDescription, []string{"--node-name", *node.name, "--node-ip", *node.ip,
-		"--data-dir", e.DataDir, "--kubeconfig", kc}); err != nil {
+	if err := e.startControlPlane(ctx, node, *port, *extra); err != nil {
 		return err
 	}
 	url := "https://" + net.JoinHostPort(*node.ip, strconv.Itoa(*port))
-	cmd, err := joinCommand(e, url, *ttl)
+	cmd, err := joinCommand(e, url, *ttl, false)
 	if err != nil {
 		return err
 	}
@@ -109,9 +98,64 @@ other nodes: sudo %s
 	return nil
 }
 
-// joinCommand makes a token and is the command that joins with it.
-func joinCommand(e Env, url string, ttl time.Duration) (string, error) {
-	tok, err := join.NewTokens(e.DataDir).Create(ttl)
+// startControlPlane installs and starts this machine's server, waits for
+// it, then installs its agent, a node of the cluster.
+func (e Env) startControlPlane(ctx context.Context, node nodeFlags, port int, extra string) error {
+	serverArgs := append([]string{"--listen", net.JoinHostPort("0.0.0.0", strconv.Itoa(port)),
+		"--host", *node.ip + "," + *node.name, "--advertise-address", *node.ip, "--data-dir", e.DataDir}, strings.Fields(extra)...)
+	if err := e.Host.install(ctx, serverUnit, "server", serverDescription, serverArgs); err != nil {
+		return err
+	}
+	kc := filepath.Join(e.DataDir, kubeconfigFile)
+	fmt.Fprintf(e.ErrOut, "%s: started the control plane; waiting for it…\n", e.prog())
+	if err := waitServer(ctx, kc, readyTimeout); err != nil {
+		return err
+	}
+	return e.Host.install(ctx, agentUnit, "agent", agentDescription, []string{"--node-name", *node.name, "--node-ip", *node.ip,
+		"--data-dir", e.DataDir, "--kubeconfig", kc})
+}
+
+// joinControlPlane joins this machine's server to the control plane at
+// server, then starts it and its agent.
+func (e Env) joinControlPlane(ctx context.Context, c join.Client, node nodeFlags, port int, extra string) error {
+	if _, err := os.Stat(filepath.Join(e.DataDir, raftDir, "raft.db")); err == nil {
+		return fmt.Errorf("%s already holds a control-plane server's data", e.DataDir)
+	}
+	id, err := newRaftID()
+	if err != nil {
+		return err
+	}
+	url := "https://" + net.JoinHostPort(*node.ip, strconv.Itoa(port))
+	res, err := c.JoinControlPlane(ctx, id, url)
+	if err != nil {
+		return err
+	}
+	if err := pki.New(filepath.Join(e.DataDir, "pki")).InstallCA([]byte(res.CA), []byte(res.CAKey)); err != nil {
+		return err
+	}
+	if err := writeRaftID(e.DataDir, id); err != nil {
+		return err
+	}
+	if err := writeJoin(e.DataDir, res.Members); err != nil {
+		return err
+	}
+	fmt.Fprintf(e.ErrOut, "%s: added to the control plane (%d servers); starting this one before the others miss it…\n", e.prog(), len(res.Members))
+	if err := e.startControlPlane(ctx, node, port, extra); err != nil {
+		return err
+	}
+	fmt.Fprintf(e.Out, "joined %s as control-plane server %s (and node): kubectl get nodes shows it once its agent registers it\n", c.Server, *node.name)
+	return nil
+}
+
+// joinCommand makes a token and is the command that joins with it: a
+// node, or a control-plane server.
+func joinCommand(e Env, url string, ttl time.Duration, controlPlane bool) (string, error) {
+	tokens := join.NewTokens(e.DataDir)
+	create, flag := tokens.Create, ""
+	if controlPlane {
+		create, flag = tokens.CreateControlPlane, " --control-plane"
+	}
+	tok, err := create(ttl)
 	if err != nil {
 		return "", err
 	}
@@ -123,7 +167,7 @@ func joinCommand(e Env, url string, ttl time.Duration) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("%s join %s --token %s --ca-cert-hash %s", e.prog(), url, tok, hash), nil
+	return fmt.Sprintf("%s join %s --token %s --ca-cert-hash %s%s", e.prog(), url, tok, hash, flag), nil
 }
 
 // waitServer waits until the server kubeconfig names answers through it.
@@ -163,6 +207,9 @@ func joinCmd(ctx context.Context, args []string, e Env) error {
 	token := fs.String("token", "", "")
 	hash := fs.String("ca-cert-hash", "", "")
 	extra := fs.String("agent-args", "", "")
+	controlPlane := fs.Bool("control-plane", false, "")
+	port := fs.Int("port", 6443, "")
+	serverArgs := fs.String("server-args", "", "")
 	var server string
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		server, args = args[0], args[1:]
@@ -181,6 +228,12 @@ func joinCmd(ctx context.Context, args []string, e Env) error {
 	}
 	if err := node.check(e.Host); err != nil {
 		return err
+	}
+	if *port < 1 || *port > 65535 {
+		return usageError{fmt.Errorf("--port %d isn't a port", *port)}
+	}
+	if *controlPlane {
+		return e.joinControlPlane(ctx, join.Client{Server: server, Token: *token, CAHash: *hash}, node, *port, *serverArgs)
 	}
 	creds, err := join.Client{Server: server, Token: *token, CAHash: *hash}.Sign(ctx, *node.name, []net.IP{net.ParseIP(*node.ip)}, nil)
 	if err != nil {
