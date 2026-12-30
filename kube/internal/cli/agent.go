@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -29,6 +30,9 @@ const defaultEngine = "/run/sax/engine.sock"
 // defaultAgentListen is where the agent serves logs and exec, kubelet's
 // port.
 const defaultAgentListen = ":10250"
+
+// getNodeCert is the node's certificate; tests replace it.
+var getNodeCert = nodeCert
 
 // newHostNet is the node's pod network; tests replace it.
 var newHostNet = hostnet.New
@@ -88,7 +92,14 @@ func agentCmd(ctx context.Context, args []string, e Env) error {
 	}
 	klog.SetSlogLogger(slog.New(slog.NewTextHandler(e.ErrOut, &slog.HandlerOptions{Level: slog.LevelWarn})))
 	logf := func(f string, a ...any) { fmt.Fprintf(e.ErrOut, "sax k agent: "+f+"\n", a...) }
-	logf("node %s, engine %s, API server %s", *nodeName, sock, conf.Host)
+	if *nodeIP == "" {
+		*nodeIP = agent.PrimaryIP()
+	}
+	serving, err := getNodeCert(ctx, conf, cas, *dir, *nodeName, *nodeIP, time.Now())
+	if err != nil {
+		return err
+	}
+	logf("node %s (%s), engine %s, API server %s", *nodeName, *nodeIP, sock, conf.Host)
 	var hn agent.HostNetwork
 	if *podNetwork {
 		if hn, err = newHostNet(hostnet.Config{DataDir: *dir, Port: *tunnelPort, Logf: logf}); err != nil {
@@ -96,7 +107,7 @@ func agentCmd(ctx context.Context, args []string, e Env) error {
 		}
 	}
 	return runAgent(ctx, client, agent.NewDockerEngine(sock, *pause), agent.Options{
-		NodeName: *nodeName, NodeIP: *nodeIP, PauseImage: *pause, Listen: *listen, ClientCAs: cas, MaxMicroVMs: *maxVMs, Labels: labels, Logf: logf,
+		NodeName: *nodeName, NodeIP: *nodeIP, PauseImage: *pause, Listen: *listen, ClientCAs: cas, ServingCert: serving, MaxMicroVMs: *maxVMs, Labels: labels, Logf: logf,
 		PodNetwork: hn, DataDir: *dir, ClusterDomain: *clusterDomain,
 		Version: fmt.Sprintf("v%s.%s.0-sax.%s", apiserver.KubernetesMajor, apiserver.KubernetesMinor, strings.TrimPrefix(e.Build.Version, "v")),
 	})

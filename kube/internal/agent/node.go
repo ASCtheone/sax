@@ -237,6 +237,9 @@ func (a *Agent) heartbeat(ctx context.Context, info EngineInfo) {
 
 // primaryIP is this machine's address toward the outside: the source of
 // a route to a public address (nothing is sent).
+// PrimaryIP is the address of the machine's default route.
+func PrimaryIP() string { return primaryIP() }
+
 func primaryIP() string {
 	c, err := net.Dial("udp", "192.0.2.1:9") // TEST-NET-1: never answered
 	if err != nil {

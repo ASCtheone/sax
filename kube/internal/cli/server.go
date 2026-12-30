@@ -21,6 +21,7 @@ import (
 
 	"github.com/asc/sax/kube/internal/apiserver"
 	"github.com/asc/sax/kube/internal/controller"
+	"github.com/asc/sax/kube/internal/join"
 	"github.com/asc/sax/kube/internal/pki"
 	"github.com/asc/sax/kube/internal/store"
 )
@@ -93,12 +94,10 @@ func server(ctx context.Context, args []string, e Env) error {
 	if err := pki.WriteFile(filepath.Join(*dir, kubeconfigFile), kc, 0o600); err != nil {
 		return err
 	}
-	nodeTLS, err := certs.AdminTLS()
+	nodeTLS, err := certs.AdminTLS() // agents' certificates are the CA's: checked
 	if err != nil {
 		return err
 	}
-	// agents' certificates are their own, not the CA's, for now
-	nodeTLS.RootCAs, nodeTLS.InsecureSkipVerify = nil, true
 	srv.SetNodeTLS(nodeTLS)
 	l, err := e.Listen(*listen)
 	if err != nil {
@@ -119,7 +118,11 @@ func server(ctx context.Context, args []string, e Env) error {
 	if e.Ready != nil {
 		e.Ready("https://" + l.Addr().String())
 	}
-	return apiserver.Serve(ctx, l, &http.Server{Handler: apiserver.Authenticated(srv.Handler()), TLSConfig: tlsConf})
+	mux := http.NewServeMux()
+	mux.Handle(join.SignPath, join.Handler(join.NewTokens(*dir), certs, logf))
+	mux.Handle(join.CAPath, join.Handler(join.NewTokens(*dir), certs, logf))
+	mux.Handle("/", apiserver.Authenticated(srv.Handler()))
+	return apiserver.Serve(ctx, l, &http.Server{Handler: mux, TLSConfig: tlsConf})
 }
 
 // startControllers runs the controllers in this process, connected to

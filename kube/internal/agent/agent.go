@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -37,6 +38,9 @@ type Options struct {
 	// certificates are checked against.
 	Listen    string
 	ClientCAs *x509.CertPool
+	// ServingCert is the server's certificate, the cluster CA's for the
+	// node; nil: one of its own.
+	ServingCert *tls.Certificate
 	// DataDir keeps the agent's files: pods' resolv.conf.
 	DataDir string
 	// ClusterDomain is the cluster's DNS domain; "" is cluster.local.

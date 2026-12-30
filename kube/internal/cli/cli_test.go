@@ -59,7 +59,7 @@ func TestVersionAndHelp(t *testing.T) {
 	}
 	e, out, _ = testEnv(t, "sxk")
 	if code := Run(context.Background(), []string{"help"}, e); code != 0 || !strings.Contains(out.String(), "usage: sxk version") ||
-		!strings.Contains(out.String(), "sxk kubeconfig > ~/.kube/sax-k") || !strings.Contains(out.String(), "sxk is short for sax k.") {
+		!strings.Contains(out.String(), "sudo sxk kubeconfig > ~/.kube/config") || !strings.Contains(out.String(), "sxk is short for sax k.") {
 		t.Fatalf("help: %d %q", code, out.String())
 	}
 	e, out, _ = testEnv(t, "")

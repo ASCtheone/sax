@@ -214,6 +214,12 @@ func TestAgentServer(t *testing.T) {
 	if cert.Subject.CommonName != node || len(cert.IPAddresses) != 1 || cert.IPAddresses[0].String() != "127.0.0.1" {
 		t.Errorf("certificate %v %v", cert.Subject, cert.IPAddresses)
 	}
+	// the CA's certificate, when it has one
+	a.opts.ServingCert = &conf.Certificates[0]
+	if given, err := a.serverTLS(); err != nil || &given.Certificates[0] == a.opts.ServingCert || string(given.Certificates[0].Certificate[0]) != string(conf.Certificates[0].Certificate[0]) {
+		t.Errorf("serving certificate %v", err)
+	}
+	a.opts.ServingCert = nil
 	h := a.streamHandler()
 	for _, tc := range []struct {
 		method, path string
