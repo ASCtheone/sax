@@ -28,49 +28,60 @@ const defaultContainerAnnotation = "kubectl.kubernetes.io/default-container"
 // it connects with no certificate and doesn't check theirs.
 func (s *Server) SetNodeTLS(c *tls.Config) { s.nodeTLS = c }
 
-func (s *Server) nodeTransport() *http.Transport {
+func (s *Server) nodeTransport() *http.Transport { return s.nodeTransportFor(nil) }
+
+// behindNATAnnotation marks a node reached at its tunnel's address
+// (agent.AnnotationBehindNAT): its certificate names the node, not that
+// address.
+const behindNATAnnotation = "k.sax.dev/behind-nat"
+
+// nodeTransportFor is nodeTransport for node n's agent.
+func (s *Server) nodeTransportFor(n *corev1.Node) *http.Transport {
 	c := s.nodeTLS
 	if c == nil {
 		c = &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12} //nolint:gosec // no node certificates yet
 	}
 	c = c.Clone()
 	c.NextProtos = []string{"http/1.1"} // upgrades are HTTP/1.1's
+	if n != nil && n.Annotations[behindNATAnnotation] == "true" {
+		c.ServerName = n.Name
+	}
 	return &http.Transport{TLSClientConfig: c, DialContext: (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
 		TLSHandshakeTimeout: 10 * time.Second}
 }
 
 // podStream is where on the pod's node agent its container's stream
 // (containerLogs or exec) is.
-func (s *Server) podStream(t target, kind, container string) (*url.URL, error) {
+func (s *Server) podStream(t target, kind, container string) (*url.URL, *http.Transport, error) {
 	obj, err := s.loadObject(t.res, t.ns, t.name)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	p := obj.(*corev1.Pod)
 	if p.Spec.NodeName == "" {
-		return nil, apierrors.NewBadRequest(fmt.Sprintf("pod %s does not have a host assigned", p.Name))
+		return nil, nil, apierrors.NewBadRequest(fmt.Sprintf("pod %s does not have a host assigned", p.Name))
 	}
 	path := "/" + kind + "/" + p.Namespace + "/" + p.Name
 	if kind != "portForward" { // a pod's, not a container's
 		if container, err = podContainer(p, container); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		path += "/" + container
 	}
 	nobj, err := s.loadObject(s.byGV[corev1.SchemeGroupVersion]["nodes"], "", p.Spec.NodeName)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	n := nobj.(*corev1.Node)
 	addr := nodeAddress(n)
 	if addr == "" {
-		return nil, apierrors.NewServiceUnavailable(fmt.Sprintf("node %s has no address", n.Name))
+		return nil, nil, apierrors.NewServiceUnavailable(fmt.Sprintf("node %s has no address", n.Name))
 	}
 	port := int(n.Status.DaemonEndpoints.KubeletEndpoint.Port)
 	if port == 0 {
 		port = defaultAgentPort
 	}
-	return &url.URL{Scheme: "https", Host: net.JoinHostPort(addr, strconv.Itoa(port)), Path: path}, nil
+	return &url.URL{Scheme: "https", Host: net.JoinHostPort(addr, strconv.Itoa(port)), Path: path}, s.nodeTransportFor(n), nil
 }
 
 // loadObject is a stored object.
@@ -129,7 +140,7 @@ func (s *Server) podLog(w http.ResponseWriter, r *http.Request, t target) {
 		return
 	}
 	q := r.URL.Query()
-	loc, err := s.podStream(t, "containerLogs", q.Get("container"))
+	loc, rt, err := s.podStream(t, "containerLogs", q.Get("container"))
 	if err != nil {
 		writeStatus(w, err)
 		return
@@ -146,7 +157,7 @@ func (s *Server) podLog(w http.ResponseWriter, r *http.Request, t target) {
 		writeStatus(w, err)
 		return
 	}
-	resp, err := s.nodeTransport().RoundTrip(req)
+	resp, err := rt.RoundTrip(req)
 	if err != nil {
 		writeStatus(w, apierrors.NewServiceUnavailable(fmt.Sprintf("the node agent: %v", err)))
 		return
@@ -183,13 +194,13 @@ func (s *Server) podExec(w http.ResponseWriter, r *http.Request, t target) {
 		writeStatus(w, err)
 		return
 	}
-	loc, err := s.podStream(t, "exec", q.Get("container"))
+	loc, rt, err := s.podStream(t, "exec", q.Get("container"))
 	if err != nil {
 		writeStatus(w, err)
 		return
 	}
 	loc.RawQuery = agentQuery.Encode()
-	h := proxy.NewUpgradeAwareHandler(loc, s.nodeTransport(), false, true, errorResponder{})
+	h := proxy.NewUpgradeAwareHandler(loc, rt, false, true, errorResponder{})
 	h.ServeHTTP(w, r)
 }
 
@@ -206,13 +217,13 @@ func (s *Server) podAttach(w http.ResponseWriter, r *http.Request, t target) {
 		writeStatus(w, err)
 		return
 	}
-	loc, err := s.podStream(t, "attach", q.Get("container"))
+	loc, rt, err := s.podStream(t, "attach", q.Get("container"))
 	if err != nil {
 		writeStatus(w, err)
 		return
 	}
 	loc.RawQuery = agentQuery.Encode()
-	proxy.NewUpgradeAwareHandler(loc, s.nodeTransport(), false, true, errorResponder{}).ServeHTTP(w, r)
+	proxy.NewUpgradeAwareHandler(loc, rt, false, true, errorResponder{}).ServeHTTP(w, r)
 }
 
 // podPortForward proxies a port-forward (SPDY, or SPDY tunneled through a
@@ -222,13 +233,13 @@ func (s *Server) podPortForward(w http.ResponseWriter, r *http.Request, t target
 		writeStatus(w, apierrors.NewMethodNotSupported(t.res.groupResource(), strings.ToLower(r.Method)))
 		return
 	}
-	loc, err := s.podStream(t, "portForward", "")
+	loc, rt, err := s.podStream(t, "portForward", "")
 	if err != nil {
 		writeStatus(w, err)
 		return
 	}
 	loc.RawQuery = r.URL.RawQuery // ports, for the older WebSocket protocol
-	proxy.NewUpgradeAwareHandler(loc, s.nodeTransport(), false, true, errorResponder{}).ServeHTTP(w, r)
+	proxy.NewUpgradeAwareHandler(loc, rt, false, true, errorResponder{}).ServeHTTP(w, r)
 }
 
 // execQuery is a PodExecOptions query as the node agent takes it, with

@@ -213,4 +213,45 @@ func TestNetPlan(t *testing.T) {
 	if len(p.PodNets) != 5 || p.PodNets[0].String() != "10.244.0.0/24" || p.PodNets[4].String() != "10.244.4.0/24" {
 		t.Fatalf("pod nets %v", p.PodNets)
 	}
+	// a node behind NAT: a peer without an endpoint, address or not
+	nat := map[string]string{AnnotationTunnelKey: "k", AnnotationTunnelPort: "51820", AnnotationBehindNAT: "true"}
+	p = netPlan("self", netip.MustParsePrefix("10.244.0.0/24"), []corev1.Node{
+		{ObjectMeta: metav1.ObjectMeta{Name: "mac", Annotations: nat}, Spec: corev1.NodeSpec{PodCIDR: "10.244.6.0/24"},
+			Status: corev1.NodeStatus{Addresses: addr(corev1.NodeInternalIP, "10.244.6.0")}},
+		{ObjectMeta: metav1.ObjectMeta{Name: "mac2", Annotations: nat}, Spec: corev1.NodeSpec{PodCIDR: "10.244.7.0/24"}},
+	})
+	if len(p.Peers) != 2 || p.Peers[0].Endpoint.IsValid() || p.Peers[1].Endpoint.IsValid() || p.Peers[0].PodCIDR.String() != "10.244.6.0/24" {
+		t.Fatalf("NAT peers %+v", p.Peers)
+	}
+	if !netChanged(&corev1.Node{}, &corev1.Node{ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{AnnotationBehindNAT: "true"}}}) {
+		t.Error("behind NAT is a change")
+	}
+}
+
+func TestPodNetworkBehindNAT(t *testing.T) {
+	hn := &fakeHostNet{}
+	e := startWith(t, func(e *env) {
+		e.podNet = hn
+		e.options = func(o *Options) { o.BehindNAT = true }
+	})
+	setPodCIDR(e, node, "10.244.3.0/24")
+	e.eventually("the node's address is its tunnel's", func() error {
+		n, err := e.client.CoreV1().Nodes().Get(e.ctx, node, metav1.GetOptions{})
+		if err != nil {
+			return err
+		}
+		if n.Annotations[AnnotationBehindNAT] != "true" {
+			return fmt.Errorf("annotations %v", n.Annotations)
+		}
+		for _, a := range n.Status.Addresses {
+			if a.Type == corev1.NodeInternalIP && a.Address == "10.244.3.0" {
+				return nil
+			}
+		}
+		return fmt.Errorf("addresses %v", n.Status.Addresses)
+	})
+	e.create(simple("web", "app"))
+	if got := e.waitPod("web", "running", phase(corev1.PodRunning)); got.Status.HostIP != "10.244.3.0" {
+		t.Fatalf("host IP %q", got.Status.HostIP)
+	}
 }

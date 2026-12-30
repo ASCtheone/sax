@@ -77,8 +77,9 @@ jobs:
               -X main.date=${{ steps.vars.outputs.date }}" \
               -o "dist/sax-$m-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" .
           done
-          # the k module (sax k, sxk) is its own Go module, Linux only for now
-          if [ "${{ matrix.goos }}" = linux ]; then
+          # the k module (sax k, sxk) is its own Go module: Linux, and the
+          # Mac (whose nodes are sax machines; package.sh adds their sax-k)
+          if [ "${{ matrix.goos }}" = linux ] || [ "${{ matrix.goos }}" = darwin ]; then
             (cd kube && go build \
               -ldflags="-s -w \
               -X main.version=${{ steps.vars.outputs.version }} \
@@ -92,7 +93,7 @@ jobs:
         shell: bash
         run: |
           for m in term cm vm k; do
-            [ -f "dist/sax-$m-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" ] || continue # k: Linux only
+            [ -f "dist/sax-$m-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" ] || continue # k: not on Windows
             stage="mod-$m"
             mkdir -p "$stage/bin"
             mv "dist/sax-$m-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.ext }}" "$stage/bin/sax-$m${{ matrix.ext }}"

@@ -6,7 +6,7 @@
 #
 # Usage: packaging/macos/package.sh ARCH DIST VERSION
 #   DIST holds sax-darwin-ARCH and ss-darwin-ARCH (replaced by the signed
-#   ones), and optionally the modules sax-{term,cm,vm}-darwin-ARCH (turned
+#   ones), and optionally the modules sax-{term,cm,vm,k}-darwin-ARCH (turned
 #   into signed sax-MODULE-darwin-ARCH.tar.gz archives); the tarball and
 #   pkg are written there too.
 #
@@ -18,6 +18,9 @@
 #   bin/sax-cm
 #   libexec/sax/sax-machine, libexec/sax/sax-build     (arm64: the machine)
 #   share/sax/machine/initrd.gz                         (arm64: the engine)
+# The k module:
+#   bin/sax-k
+#   share/sax/k/sax-k-linux-arm64                       (the machine's node agent)
 #
 # Env, all optional (without them: ad-hoc signed, not notarized, no pkg):
 #   MACOS_SIGN_IDENTITY       Developer ID Application identity (name or SHA-1)
@@ -89,13 +92,20 @@ for f in $(find "$stage" -type f -perm -u+x); do codesign --verify --strict "$f"
 # --- modules: DIST/sax-MODULE-darwin-ARCH (go build -tags sax_MODULE), each
 # laid out like the prefix; cm carries the machine's files too ---
 mods=()
-for m in term cm vm; do
+for m in term cm vm k; do
   [ -f "$dist/sax-$m-darwin-$arch" ] || continue
   d="$work/mod-$m"
   mkdir -p "$d/bin"
   cp "$dist/sax-$m-darwin-$arch" "$d/bin/sax-$m"
   if [ "$m" = cm ] && [ -d "$machine/libexec/sax" ]; then
     cp -R "$machine/libexec" "$machine/share" "$d/" # signed above
+  fi
+  if [ "$m" = k ]; then
+    # the Linux sax-k that sax k join puts in the sax machine (arm64, as
+    # the machine is on either Mac)
+    mkdir -p "$d/share/sax/k"
+    (cd "$repo/kube" && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath \
+      -ldflags="-s -w -X main.version=$version" -o "$d/share/sax/k/sax-k-linux-arm64" ./cmd/sax-k)
   fi
   xattr -cr "$d" 2>/dev/null || true
   sign "$d/bin/sax-$m"

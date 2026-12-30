@@ -182,3 +182,18 @@ func peerCIDRs(plan agent.NetPlan) []netip.Prefix {
 	}
 	return out
 }
+
+// stalePeers removes the peers the tunnel has that want doesn't.
+func stalePeers(have []wgtypes.Key, want []wgtypes.PeerConfig) []wgtypes.PeerConfig {
+	keep := make(map[wgtypes.Key]bool, len(want))
+	for _, p := range want {
+		keep[p.PublicKey] = true
+	}
+	var out []wgtypes.PeerConfig
+	for _, k := range have {
+		if !keep[k] {
+			out = append(out, wgtypes.PeerConfig{PublicKey: k, Remove: true})
+		}
+	}
+	return out
+}

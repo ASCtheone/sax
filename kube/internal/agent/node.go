@@ -55,8 +55,8 @@ func (a *Agent) nodeStatus(info EngineInfo, engineErr error, old *corev1.NodeSta
 		Addresses:       []corev1.NodeAddress{{Type: corev1.NodeHostName, Address: a.opts.NodeName}},
 		DaemonEndpoints: corev1.NodeDaemonEndpoints{KubeletEndpoint: corev1.DaemonEndpoint{Port: a.port}},
 	}
-	if a.nodeIP != "" {
-		st.Addresses = append([]corev1.NodeAddress{{Type: corev1.NodeInternalIP, Address: a.nodeIP}}, st.Addresses...)
+	if ip := a.hostIP(); ip != "" {
+		st.Addresses = append([]corev1.NodeAddress{{Type: corev1.NodeInternalIP, Address: ip}}, st.Addresses...)
 	}
 	ready := corev1.NodeCondition{Type: corev1.NodeReady, Status: corev1.ConditionTrue, Reason: "KubeletReady",
 		Message: "saxlet is posting ready status", LastHeartbeatTime: now, LastTransitionTime: now}

@@ -173,13 +173,37 @@ func (h *hostNet) Sync(ctx context.Context, plan agent.NetPlan) error {
 	if err != nil {
 		return err
 	}
-	if err := h.configure(wgtypes.Config{ReplacePeers: true, Peers: peers}); err != nil {
+	// peers are updated in place, not replaced: a peer behind NAT keeps
+	// the endpoint its packets came from
+	have, err := h.peerKeys()
+	if err != nil {
+		return err
+	}
+	if err := h.configure(wgtypes.Config{Peers: append(peers, stalePeers(have, peers)...)}); err != nil {
 		return err
 	}
 	if err := h.routes(plan); err != nil {
 		return err
 	}
 	return h.rules(ctx, plan)
+}
+
+// peerKeys is the tunnel's peers now.
+func (h *hostNet) peerKeys() ([]wgtypes.Key, error) {
+	wg, err := wgctrl.New()
+	if err != nil {
+		return nil, fmt.Errorf("wireguard: %w", err)
+	}
+	defer wg.Close()
+	d, err := wg.Device(h.cfg.Device)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", h.cfg.Device, err)
+	}
+	out := make([]wgtypes.Key, 0, len(d.Peers))
+	for _, p := range d.Peers {
+		out = append(out, p.PublicKey)
+	}
+	return out, nil
 }
 
 func peerConfigs(plan agent.NetPlan) ([]wgtypes.PeerConfig, error) {
@@ -190,8 +214,11 @@ func peerConfigs(plan agent.NetPlan) ([]wgtypes.PeerConfig, error) {
 		if err != nil {
 			return nil, fmt.Errorf("node %s's tunnel key: %w", p.Node, err)
 		}
-		out = append(out, wgtypes.PeerConfig{PublicKey: k, Endpoint: net.UDPAddrFromAddrPort(p.Endpoint),
-			ReplaceAllowedIPs: true, AllowedIPs: []net.IPNet{ipNet(p.PodCIDR)}, PersistentKeepaliveInterval: &ka})
+		pc := wgtypes.PeerConfig{PublicKey: k, ReplaceAllowedIPs: true, AllowedIPs: []net.IPNet{ipNet(p.PodCIDR)}, PersistentKeepaliveInterval: &ka}
+		if p.Endpoint.IsValid() { // else behind NAT: the endpoint WireGuard learns
+			pc.Endpoint = net.UDPAddrFromAddrPort(p.Endpoint)
+		}
+		out = append(out, pc)
 	}
 	return out, nil
 }

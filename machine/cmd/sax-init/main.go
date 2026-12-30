@@ -69,6 +69,7 @@ func main() {
 		{"emulation", setupEmulation},
 		{"docker", startDocker},
 		{"cm", startCM},
+		{"services", startServices},
 	}
 	for _, st := range steps {
 		if err := st.fn(); err != nil {
