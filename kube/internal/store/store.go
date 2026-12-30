@@ -13,9 +13,11 @@
 package store
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 
@@ -46,6 +48,7 @@ var (
 	indexBucket = []byte("index")
 	metaBucket  = []byte("meta")
 	revKey      = []byte("rev")
+	appliedKey  = []byte("applied")
 	compactKey  = []byte("compact")
 )
 
@@ -55,7 +58,10 @@ const openTimeout = 2 * time.Second
 // Store is a store open on one file. Its methods are safe for concurrent
 // use.
 type Store struct {
-	db *bolt.DB
+	path string
+
+	dbMu sync.RWMutex // held for reading by every transaction; Replace swaps db
+	db   *bolt.DB
 
 	mu      sync.Mutex
 	changed chan struct{} // closed, and replaced, on each write
@@ -82,7 +88,7 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, fmt.Errorf("open store %s: %w", path, err)
 	}
-	return &Store{db: db, changed: make(chan struct{}), done: make(chan struct{})}, nil
+	return &Store{path: path, db: db, changed: make(chan struct{}), done: make(chan struct{})}, nil
 }
 
 // Close ends the watches and closes the file.
@@ -96,13 +102,15 @@ func (s *Store) Close() error {
 	close(s.done)
 	s.mu.Unlock()
 	s.watches.Wait()
+	s.dbMu.Lock()
+	defer s.dbMu.Unlock()
 	return s.db.Close()
 }
 
 // Revision is the store's current revision (0 before the first write).
 func (s *Store) Revision() (int64, error) {
 	var rev int64
-	err := s.db.View(func(tx *bolt.Tx) error {
+	err := s.view(func(tx *bolt.Tx) error {
 		rev = metaInt(tx, revKey)
 		return nil
 	})
@@ -112,11 +120,24 @@ func (s *Store) Revision() (int64, error) {
 // CompactRevision is the revision of the last compaction (0 if none).
 func (s *Store) CompactRevision() (int64, error) {
 	var rev int64
-	err := s.db.View(func(tx *bolt.Tx) error {
+	err := s.view(func(tx *bolt.Tx) error {
 		rev = metaInt(tx, compactKey)
 		return nil
 	})
 	return rev, err
+}
+
+// view and update run fn in a read or a write transaction.
+func (s *Store) view(fn func(*bolt.Tx) error) error {
+	s.dbMu.RLock()
+	defer s.dbMu.RUnlock()
+	return s.db.View(fn)
+}
+
+func (s *Store) update(fn func(*bolt.Tx) error) error {
+	s.dbMu.RLock()
+	defer s.dbMu.RUnlock()
+	return s.db.Update(fn)
 }
 
 // notify wakes the watches after a write.
@@ -158,3 +179,21 @@ func revOf(b []byte) (int64, error) {
 	}
 	return int64(binary.BigEndian.Uint64(b)), nil
 }
+
+// KV is what the API server needs of a store: this one, or a replicated
+// one.
+type KV interface {
+	Get(key string) (KeyValue, error)
+	List(prefix string, o ListOptions) (ListResult, error)
+	Create(key string, value []byte) (KeyValue, error)
+	Update(key string, value []byte, expect int64) (KeyValue, error)
+	Delete(key string, expect int64) (KeyValue, error)
+	Watch(ctx context.Context, prefix string, from int64) (<-chan Event, error)
+	Compact(rev int64) error
+	Revision() (int64, error)
+	CompactRevision() (int64, error)
+	Backup(w io.Writer) (int64, error)
+	Close() error
+}
+
+var _ KV = (*Store)(nil)

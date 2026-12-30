@@ -121,7 +121,7 @@ func writeErr(w http.ResponseWriter, err error) {
 // containerRun is the engine's container for a pod's container: its
 // latest run, or the one before.
 func (a *Agent) containerRun(ctx context.Context, ns, pod, container string, previous bool) (ContainerState, error) {
-	p, err := a.pods.Pods(ns).Get(pod)
+	p, err := a.streamPod(ctx, ns, pod, func(*corev1.Pod) bool { return true })
 	if err != nil {
 		return ContainerState{}, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, pod)
 	}
