@@ -36,6 +36,9 @@ type Engine interface {
 	// ExecStream runs a command in a running container attached to the
 	// given streams (nil: not attached), and is its exit code.
 	ExecStream(ctx context.Context, id string, x ExecRequest) (int, error)
+	// Attach attaches the streams (nil: not attached) to a running
+	// container's own, until it ends or ctx does; x.Cmd is unused.
+	Attach(ctx context.Context, id string, x ExecRequest) error
 	// CreateVolume, FillVolume (replacing its files with a tar's) and
 	// RemoveVolume manage the pods' volumes.
 	CreateVolume(ctx context.Context, name string, labels map[string]string) error

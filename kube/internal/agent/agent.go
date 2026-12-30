@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"os"
 	"sync"
@@ -68,6 +69,9 @@ type Options struct {
 	Labels map[string]string
 	// Logf logs; nil discards.
 	Logf func(format string, args ...any)
+	// DialPod connects port-forwards to pods' ports; nil dials them at
+	// their IPs.
+	DialPod func(ctx context.Context, network, address string) (net.Conn, error)
 	// Now is the clock; nil is time.Now.
 	Now func() time.Time
 	// SyncPeriod is how often each pod is looked at (default 1s);

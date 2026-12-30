@@ -97,7 +97,7 @@ for n in $nodes; do
 done
 say "3 machines with sax installed"
 
-# 1. init on node-1: short grace periods, for step 10
+# 1. init on node-1: short grace periods, for step 11
 on 1 "sax k init --node-ip $(ip_of 1) --server-args '--node-grace-period=20s --default-toleration-seconds=20'" >"$work/init" ||
 	dump "sax k init"
 cat "$work/init" | sed -E 's/--token [a-z0-9.]+/--token <token>/'
@@ -193,7 +193,18 @@ k rollout status deploy/web --timeout=300s || dump "the rolling update"
 until_ok 90 "pods left on the old image" "[ \"\$(kubectl --kubeconfig $kc get pods -l variant=ctr --no-headers -o custom-columns=I:.spec.containers[0].image | sort -u)\" = mirror.gcr.io/library/busybox:1.36 ]"
 say "logs, exec, scale and a rolling update"
 
-# 6. a DaemonSet runs a pod on every node and rolls a new image out
+# 6. port-forward to a pod on node-3 from this machine, and attach to a
+# container's own stdin and stdout
+pod=$(k get pods -l variant=ctr --field-selector spec.nodeName=node-3 -o name | head -1) # one after the update
+k port-forward "$pod" 18080:8080 >"$work/pf" 2>&1 &
+pf=$!
+until_ok 30 "the port-forward" "curl -fsS -m 2 http://127.0.0.1:18080/ | grep -qx '${pod#pod/}'"
+kill "$pf" 2>/dev/null; wait "$pf" 2>/dev/null || true
+[ "$(echo hello | k run attach-me -i --rm --restart=Never --image=mirror.gcr.io/library/busybox:1.36 --overrides='{"spec":{"nodeName":"node-2"}}' -- sh -c 'read x; echo got $x' 2>/dev/null | grep -v '^pod ')" = "got hello" ] ||
+	dump "kubectl run -i (attach)"
+say "port-forward and attach"
+
+# 7. a DaemonSet runs a pod on every node and rolls a new image out
 # node by node; rollout history and undo work on it
 cat <<'YAML' | k apply -f - >/dev/null
 apiVersion: apps/v1
@@ -219,7 +230,7 @@ until_ok 60 "daemon pods back on busybox:1.36" "[ \"\$(kubectl --kubeconfig $kc 
 k delete ds node-agent >/dev/null
 say "a daemonset on every node, rolled out and back"
 
-# 7. a StatefulSet: pods db-0..2 started in order, each with its own
+# 8. a StatefulSet: pods db-0..2 started in order, each with its own
 # name in DNS under a headless service; scaled down from the top
 cat <<'YAML' | k apply -f - >/dev/null
 apiVersion: v1
@@ -255,7 +266,7 @@ until_ok 120 "db scaled down to db-0" "[ \"\$(kubectl --kubeconfig $kc get pods 
 k delete sts/db svc/db >/dev/null
 say "a statefulset: ordered pods with stable names"
 
-# 8. drain node-3 under a disruption budget: its pods are evicted one at
+# 9. drain node-3 under a disruption budget: its pods are evicted one at
 # a time, web keeps its replicas available, then node-3 comes back
 k create pdb web --selector=app=web,variant=ctr --max-unavailable=1 >/dev/null
 until_ok 60 "web's budget counted" "[ \"\$(kubectl --kubeconfig $kc get pdb web -o jsonpath='{.status.expectedPods}')\" = 6 ]"
@@ -267,7 +278,7 @@ k uncordon node-3 >/dev/null
 k delete pdb web >/dev/null
 say "node-3 drained under a disruption budget and back"
 
-# 9. a node port on every node's address
+# 10. a node port on every node's address
 k expose deploy/web --name web-np --type NodePort --port 80 --target-port 8080 >/dev/null
 np=$(k get svc web-np -o jsonpath='{.spec.ports[0].nodePort}')
 for n in $nodes; do
@@ -275,7 +286,7 @@ for n in $nodes; do
 done
 say "node port $np answers on all 3 nodes"
 
-# 10. lose node-2: NotReady, its pods back on node-1 and node-3, the
+# 11. lose node-2: NotReady, its pods back on node-1 and node-3, the
 # service still answering
 docker stop "$(node 2)" >/dev/null
 until_ok 90 "node-2 NotReady" "kubectl --kubeconfig $kc get node node-2 --no-headers | grep -q NotReady"
@@ -284,11 +295,11 @@ until_ok 180 "node-2's pods replaced" "! kubectl --kubeconfig $kc get pods -l va
 k exec client -- sh -c 'for i in $(seq 20); do wget -q -T 2 -O /dev/null http://web/ || exit 1; done' || dump "the service without node-2"
 say "node-2 lost: its pods moved, the service kept answering"
 
-# 11. sax k get and delete do what kubectl does
+# 12. sax k get and delete do what kubectl does
 [ "$(sk get deploy web -o jsonpath='{.spec.replicas}')" = 6 ] || dump "sax k get"
 sk delete -f /root/web.yaml >/dev/null || dump "sax k delete"
 until_ok 120 "web's pods gone" "[ -z \"\$(kubectl --kubeconfig $kc get pods -l app=web -o name --field-selector spec.nodeName!=node-2)\" ]"
-# 12. a Job runs to completion, a CronJob starts one on its schedule
+# 13. a Job runs to completion, a CronJob starts one on its schedule
 cat <<'YAML' | k apply -f - >/dev/null
 apiVersion: batch/v1
 kind: Job

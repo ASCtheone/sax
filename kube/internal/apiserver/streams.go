@@ -50,8 +50,12 @@ func (s *Server) podStream(t target, kind, container string) (*url.URL, error) {
 	if p.Spec.NodeName == "" {
 		return nil, apierrors.NewBadRequest(fmt.Sprintf("pod %s does not have a host assigned", p.Name))
 	}
-	if container, err = podContainer(p, container); err != nil {
-		return nil, err
+	path := "/" + kind + "/" + p.Namespace + "/" + p.Name
+	if kind != "portForward" { // a pod's, not a container's
+		if container, err = podContainer(p, container); err != nil {
+			return nil, err
+		}
+		path += "/" + container
 	}
 	nobj, err := s.loadObject(s.byGV[corev1.SchemeGroupVersion]["nodes"], "", p.Spec.NodeName)
 	if err != nil {
@@ -66,8 +70,7 @@ func (s *Server) podStream(t target, kind, container string) (*url.URL, error) {
 	if port == 0 {
 		port = defaultAgentPort
 	}
-	return &url.URL{Scheme: "https", Host: net.JoinHostPort(addr, strconv.Itoa(port)),
-		Path: "/" + kind + "/" + p.Namespace + "/" + p.Name + "/" + container}, nil
+	return &url.URL{Scheme: "https", Host: net.JoinHostPort(addr, strconv.Itoa(port)), Path: path}, nil
 }
 
 // loadObject is a stored object.
@@ -190,14 +193,62 @@ func (s *Server) podExec(w http.ResponseWriter, r *http.Request, t target) {
 	h.ServeHTTP(w, r)
 }
 
+// podAttach proxies an attach to a running container's own streams to
+// the pod's node agent.
+func (s *Server) podAttach(w http.ResponseWriter, r *http.Request, t target) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		writeStatus(w, apierrors.NewMethodNotSupported(t.res.groupResource(), strings.ToLower(r.Method)))
+		return
+	}
+	q := r.URL.Query()
+	agentQuery, err := streamQuery(q)
+	if err != nil {
+		writeStatus(w, err)
+		return
+	}
+	loc, err := s.podStream(t, "attach", q.Get("container"))
+	if err != nil {
+		writeStatus(w, err)
+		return
+	}
+	loc.RawQuery = agentQuery.Encode()
+	proxy.NewUpgradeAwareHandler(loc, s.nodeTransport(), false, true, errorResponder{}).ServeHTTP(w, r)
+}
+
+// podPortForward proxies a port-forward (SPDY, or SPDY tunneled through a
+// WebSocket) to the pod's node agent.
+func (s *Server) podPortForward(w http.ResponseWriter, r *http.Request, t target) {
+	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+		writeStatus(w, apierrors.NewMethodNotSupported(t.res.groupResource(), strings.ToLower(r.Method)))
+		return
+	}
+	loc, err := s.podStream(t, "portForward", "")
+	if err != nil {
+		writeStatus(w, err)
+		return
+	}
+	loc.RawQuery = r.URL.RawQuery // ports, for the older WebSocket protocol
+	proxy.NewUpgradeAwareHandler(loc, s.nodeTransport(), false, true, errorResponder{}).ServeHTTP(w, r)
+}
+
 // execQuery is a PodExecOptions query as the node agent takes it, with
 // kubelet's names: command, input, output, error, tty.
 func execQuery(q url.Values) (url.Values, error) {
-	out := url.Values{}
 	if len(q[corev1.ExecCommandParam]) == 0 {
 		return nil, apierrors.NewBadRequest("you must specify at least one command for the container")
 	}
-	out[corev1.ExecCommandParam] = q[corev1.ExecCommandParam]
+	streams, err := streamQuery(q)
+	if err != nil {
+		return nil, err
+	}
+	streams[corev1.ExecCommandParam] = q[corev1.ExecCommandParam]
+	return streams, nil
+}
+
+// streamQuery is the streams an exec or attach asks for, as the node
+// agent takes them, with kubelet's names: input, output, error, tty.
+func streamQuery(q url.Values) (url.Values, error) {
+	out := url.Values{}
 	any := false
 	for api, agent := range map[string]string{"stdin": corev1.ExecStdinParam, "stdout": corev1.ExecStdoutParam,
 		"stderr": corev1.ExecStderrParam, "tty": corev1.ExecTTYParam} {

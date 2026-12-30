@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -41,8 +42,11 @@ var wsProtocols = []struct {
 	{"", true, false},
 }
 
-// execWebSocket runs an exec over a WebSocket.
-func (a *Agent) execWebSocket(w http.ResponseWriter, r *http.Request, opts *remotecommand.Options, x executor, cmd []string) {
+// streamRun runs a command, or attaches, with the client's streams.
+type streamRun func(ctx context.Context, in io.Reader, out, errOut io.WriteCloser, tty bool, resize <-chan remotecommand.TerminalSize) error
+
+// execWebSocket runs an exec or an attach over a WebSocket.
+func (a *Agent) execWebSocket(w http.ResponseWriter, r *http.Request, opts *remotecommand.Options, run streamRun) {
 	chans := []wsstream.ChannelType{channel(opts.Stdin, wsstream.ReadChannel), channel(opts.Stdout, wsstream.WriteChannel),
 		channel(opts.Stderr, wsstream.WriteChannel), wsstream.WriteChannel, wsstream.ReadChannel}
 	protos := map[string]wsstream.ChannelProtocolConfig{}
@@ -55,7 +59,7 @@ func (a *Agent) execWebSocket(w http.ResponseWriter, r *http.Request, opts *remo
 	conn.SetIdleTimeout(execIdle)
 	proto, streams, err := conn.Open(w, r)
 	if err != nil {
-		a.logf("exec: open the websocket: %v", err)
+		a.logf("%s: open the websocket: %v", r.URL.Path, err)
 		return
 	}
 	defer conn.Close()
@@ -84,7 +88,7 @@ func (a *Agent) execWebSocket(w http.ResponseWriter, r *http.Request, opts *remo
 		resize = make(chan remotecommand.TerminalSize)
 		go readSizes(streams[wsResize], resize)
 	}
-	err = x.ExecInContainer(r.Context(), "", "", "", cmd, in, out, errOut, opts.TTY, resize, 0)
+	err = run(r.Context(), in, out, errOut, opts.TTY, resize)
 	writeExecStatus(streams[wsError], jsonStatus[proto], err)
 }
 
