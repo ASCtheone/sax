@@ -143,7 +143,7 @@ func TestWatchSelection(t *testing.T) {
 	if ev := phase.next(); !strings.HasPrefix(ev, "MODIFIED b@") {
 		t.Fatalf("changed %s", ev)
 	}
-	expect(t, do(t, h, http.MethodDelete, podsPath+"/b", nil), 200, "")
+	expect(t, do(t, h, http.MethodDelete, podsPath+"/b?gracePeriodSeconds=0", nil), 200, "")
 	if ev := phase.next(); !strings.HasPrefix(ev, "DELETED b@") {
 		t.Fatalf("deleted %s", ev)
 	}

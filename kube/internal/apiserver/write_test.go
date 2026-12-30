@@ -61,7 +61,7 @@ func TestCreateGet(t *testing.T) {
 		{"too big", http.MethodPost, cms, strings.Repeat(" ", maxBody+1), nil, 413, metav1.StatusReasonRequestEntityTooLarge},
 		{"get missing", http.MethodGet, cms + "/nope", nil, nil, 404, metav1.StatusReasonNotFound},
 		{"post all namespaces", http.MethodPost, "/api/v1/configmaps", cm("x", nil), nil, 405, metav1.StatusReasonMethodNotAllowed},
-		{"unknown resource", http.MethodGet, "/api/v1/secrets", nil, nil, 404, metav1.StatusReasonNotFound},
+		{"unknown resource", http.MethodGet, "/api/v1/services", nil, nil, 404, metav1.StatusReasonNotFound},
 		{"namespaced without namespace", http.MethodGet, "/api/v1/configmaps/app", nil, nil, 404, metav1.StatusReasonNotFound},
 		{"cluster resource in namespace", http.MethodGet, "/api/v1/namespaces/default/namespaces", nil, nil, 404, metav1.StatusReasonNotFound},
 		{"deep path", http.MethodGet, cms + "/app/status", nil, nil, 404, metav1.StatusReasonNotFound},
