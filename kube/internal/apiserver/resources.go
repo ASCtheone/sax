@@ -100,7 +100,7 @@ var verbs = metav1.Verbs{"create", "delete", "get", "list", "patch", "update", "
 
 // resources is what the server serves, in discovery's order.
 func resources() []*resource {
-	return []*resource{namespaces(), configMaps(), pods(), nodes(), secrets(), persistentVolumes(), persistentVolumeClaims(), deployments(), replicaSets(), statefulSets(), daemonSets(), controllerRevisions(), jobs(), cronJobs(), podDisruptionBudgets(), leases(), runtimeClasses(), storageClasses(), services(), endpointSlices()}
+	return []*resource{namespaces(), configMaps(), pods(), nodes(), secrets(), persistentVolumes(), persistentVolumeClaims(), deployments(), replicaSets(), statefulSets(), daemonSets(), controllerRevisions(), jobs(), cronJobs(), podDisruptionBudgets(), leases(), runtimeClasses(), storageClasses(), ingressClasses(), services(), ingresses(), endpointSlices()}
 }
 
 func namespaces() *resource {

@@ -269,15 +269,16 @@ func TestReplicaSets(t *testing.T) {
 func TestGroupRoutes(t *testing.T) {
 	_, h := testServer(t)
 	for path, code := range map[string]int{
-		"/apis/apps/v1/deployments": 200,
-		"/apis/apps/v2/deployments": 404,
-		"/apis/apps":                200,
-		"/apis/batch":               200,
-		"/apis/policy":              200,
-		"/apis/networking.k8s.io":   404,
-		"/apis/apps/v1":             200,
-		"/apis/batch/v1":            200,
-		"/apis/batch/v2":            404,
+		"/apis/apps/v1/deployments":                     200,
+		"/apis/apps/v2/deployments":                     404,
+		"/apis/apps":                                    200,
+		"/apis/batch":                                   200,
+		"/apis/policy":                                  200,
+		"/apis/networking.k8s.io":                       200,
+		"/apis/rbac.authorization.k8s.io":               404,
+		"/apis/apps/v1":                                 200,
+		"/apis/batch/v1":                                200,
+		"/apis/batch/v2":                                404,
 		"/apis/apps/v1/namespaces/default/configmaps":   404, // configmaps are core
 		"/api/v1/namespaces/default/deployments":        404,
 		"/apis/apps/v1/namespaces/default/deployments/": 200,

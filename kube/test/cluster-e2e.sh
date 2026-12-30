@@ -97,7 +97,7 @@ for n in $nodes; do
 done
 say "3 machines with sax installed"
 
-# 1. init on node-1: short grace periods, for step 12
+# 1. init on node-1: short grace periods, for step 13
 on 1 "sax k init --node-ip $(ip_of 1) --server-args '--node-grace-period=20s --default-toleration-seconds=20'" >"$work/init" ||
 	dump "sax k init"
 cat "$work/init" | sed -E 's/--token [a-z0-9.]+/--token <token>/'
@@ -334,7 +334,24 @@ for n in $nodes; do
 done
 say "node port $np answers on all 3 nodes"
 
-# 12. lose node-2: NotReady, its pods back on node-1 and node-3, the
+# 12. an Ingress of the built-in class, served by every node on :80 and
+# :443, with its TLS certificate from a secret
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=app.example.com \
+	-addext subjectAltName=DNS:app.example.com -keyout "$work/tls.key" -out "$work/tls.crt" 2>/dev/null
+k create secret tls app-tls --cert "$work/tls.crt" --key "$work/tls.key" >/dev/null
+k create ingress web --rule='app.example.com/*=web:80,tls=app-tls' >/dev/null
+[ "$(k get ingress web -o jsonpath='{.spec.ingressClassName}')" = sax ] || dump "the ingress has no default class"
+until_ok 60 "the ingress's addresses" "[ \"\$(kubectl --kubeconfig $kc get ingress web -o jsonpath='{.status.loadBalancer.ingress[*].ip}')\" = '$(for n in $nodes; do printf '%s ' "$(ip_of "$n")"; done | sed 's/ $//')' ]"
+for n in $nodes; do
+	until_ok 30 "the ingress on node-$n" "curl -fsS -m 2 -H 'Host: app.example.com' http://$(ip_of "$n")/ | grep -q '^web-'"
+	until_ok 30 "the ingress over TLS on node-$n" "curl -fsS -m 2 --cacert $work/tls.crt --resolve app.example.com:443:$(ip_of "$n") https://app.example.com/ | grep -q '^web-'"
+done
+[ "$(curl -s -o /dev/null -w '%{http_code}' -m 2 -H 'Host: elsewhere.example.com' "http://$(ip_of 1)/")" = 404 ] || dump "a host no rule takes"
+k delete ingress web >/dev/null
+k delete secret app-tls >/dev/null
+say "an ingress on every node, over HTTP and HTTPS"
+
+# 13. lose node-2: NotReady, its pods back on node-1 and node-3, the
 # service still answering
 docker stop "$(node 2)" >/dev/null
 until_ok 90 "node-2 NotReady" "kubectl --kubeconfig $kc get node node-2 --no-headers | grep -q NotReady"
@@ -343,11 +360,11 @@ until_ok 180 "node-2's pods replaced" "! kubectl --kubeconfig $kc get pods -l va
 k exec client -- sh -c 'for i in $(seq 20); do wget -q -T 2 -O /dev/null http://web/ || exit 1; done' || dump "the service without node-2"
 say "node-2 lost: its pods moved, the service kept answering"
 
-# 13. sax k get and delete do what kubectl does
+# 14. sax k get and delete do what kubectl does
 [ "$(sk get deploy web -o jsonpath='{.spec.replicas}')" = 6 ] || dump "sax k get"
 sk delete -f /root/web.yaml >/dev/null || dump "sax k delete"
 until_ok 120 "web's pods gone" "[ -z \"\$(kubectl --kubeconfig $kc get pods -l app=web -o name --field-selector spec.nodeName!=node-2)\" ]"
-# 14. a Job runs to completion, a CronJob starts one on its schedule
+# 15. a Job runs to completion, a CronJob starts one on its schedule
 cat <<'YAML' | k apply -f - >/dev/null
 apiVersion: batch/v1
 kind: Job

@@ -59,6 +59,8 @@ func agentCmd(ctx context.Context, args []string, e Env) error {
 	podNetwork := fs.Bool("pod-network", runtime.GOOS == "linux", "")
 	tunnelPort := fs.Int("tunnel-port", agent.DefaultTunnelPort, "")
 	clusterDomain := fs.String("cluster-domain", clusterdns.DefaultDomain, "")
+	ingressHTTP := fs.String("ingress-http", ":80", "")
+	ingressHTTPS := fs.String("ingress-https", ":443", "")
 	wireguard := fs.String("wireguard", hostnet.WireGuardAuto, "")
 	if err := parse(fs, args); err != nil {
 		return err
@@ -110,7 +112,7 @@ func agentCmd(ctx context.Context, args []string, e Env) error {
 	}
 	return runAgent(ctx, client, agent.NewDockerEngine(sock, *pause), agent.Options{
 		NodeName: *nodeName, NodeIP: *nodeIP, PauseImage: *pause, Listen: *listen, ClientCAs: cas, ServingCert: serving, MaxMicroVMs: *maxVMs, Labels: labels, Logf: logf,
-		PodNetwork: hn, DataDir: *dir, ClusterDomain: *clusterDomain,
+		PodNetwork: hn, DataDir: *dir, ClusterDomain: *clusterDomain, IngressHTTP: *ingressHTTP, IngressHTTPS: *ingressHTTPS,
 		Version: fmt.Sprintf("v%s.%s.0-sax.%s", apiserver.KubernetesMajor, apiserver.KubernetesMinor, strings.TrimPrefix(e.Build.Version, "v")),
 	})
 }

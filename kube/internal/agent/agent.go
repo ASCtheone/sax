@@ -69,6 +69,9 @@ type Options struct {
 	Labels map[string]string
 	// Logf logs; nil discards.
 	Logf func(format string, args ...any)
+	// IngressHTTP and IngressHTTPS are where the node serves Ingresses
+	// of the built-in class; "" serves none.
+	IngressHTTP, IngressHTTPS string
 	// DialPod connects port-forwards to pods' ports; nil dials them at
 	// their IPs.
 	DialPod func(ctx context.Context, network, address string) (net.Conn, error)
@@ -170,6 +173,9 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	a.logf("node %s registered (%d CPUs, %d MiB, engine %s)", a.opts.NodeName, info.CPUs, info.Memory>>20, info.Version)
 	go a.heartbeat(ctx, info)
+	if err := a.startIngress(ctx); err != nil {
+		return err
+	}
 	if a.opts.PodNetwork != nil {
 		if err := a.startPodNetwork(ctx); err != nil {
 			if ctx.Err() != nil {
