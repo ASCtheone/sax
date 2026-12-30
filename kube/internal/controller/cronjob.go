@@ -149,6 +149,12 @@ func (c *cronJobs) run(ctx context.Context, cj *batchv1.CronJob, st *batchv1.Cro
 		st.LastScheduleTime = &metav1.Time{Time: due}
 		return running, nil
 	}
+	want := jobFor(cj, due)
+	if _, err := c.jobs.Jobs(cj.Namespace).Get(want.Name); err == nil {
+		// started already: the cache had the Job before the status
+		st.LastScheduleTime = &metav1.Time{Time: due}
+		return running, nil
+	}
 	switch {
 	case len(running) > 0 && cj.Spec.ConcurrencyPolicy == batchv1.ForbidConcurrent:
 		return running, nil // held: it runs once the others end, if still due
@@ -161,7 +167,7 @@ func (c *cronJobs) run(ctx context.Context, cj *batchv1.CronJob, st *batchv1.Cro
 		}
 		running = nil
 	}
-	j, err := c.client.BatchV1().Jobs(cj.Namespace).Create(ctx, jobFor(cj, due), metav1.CreateOptions{})
+	j, err := c.client.BatchV1().Jobs(cj.Namespace).Create(ctx, want, metav1.CreateOptions{})
 	switch {
 	case apierrors.IsAlreadyExists(err):
 		// started before, by a sync that didn't record it
