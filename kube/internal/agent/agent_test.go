@@ -3,6 +3,8 @@ package agent
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +25,8 @@ type env struct {
 	client kubernetes.Interface
 	engine *fakeEngine
 	podNet HostNetwork // the agent's, if set up
+	// dataDir and resolvConf are the agent's files
+	dataDir, resolvConf string
 }
 
 func start(t *testing.T) *env {
@@ -35,6 +39,11 @@ func startWith(t *testing.T, setup func(*env)) *env {
 	t.Helper()
 	e := &env{t: t, client: testcluster.Start(t), engine: newFakeEngine(), ctx: context.Background()}
 	e.engine.images[PauseImage] = true
+	e.dataDir = t.TempDir()
+	e.resolvConf = filepath.Join(e.dataDir, "host-resolv.conf")
+	if err := os.WriteFile(e.resolvConf, []byte("nameserver 127.0.0.53\nnameserver 192.0.2.53\nsearch corp.example.com\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if setup != nil {
 		setup(e)
 	}
@@ -43,7 +52,8 @@ func startWith(t *testing.T, setup func(*env)) *env {
 	done := make(chan error, 1)
 	a, err := New(e.client, e.engine, Options{NodeName: node, NodeIP: "192.0.2.10", Version: "v1.37.0-sax.test",
 		SyncPeriod: 20 * time.Millisecond, HeartbeatPeriod: 50 * time.Millisecond, StatusPeriod: 100 * time.Millisecond,
-		BackoffBase: 50 * time.Millisecond, Logf: t.Logf, PodNetwork: e.podNet, NetResync: 50 * time.Millisecond})
+		BackoffBase: 50 * time.Millisecond, Logf: t.Logf, PodNetwork: e.podNet, NetResync: 50 * time.Millisecond,
+		DataDir: e.dataDir, DNSListen: "127.0.0.1:0", ResolvConf: e.resolvConf})
 	if err != nil {
 		t.Fatal(err)
 	}

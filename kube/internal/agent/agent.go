@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"os"
 	"sync"
 	"time"
 
@@ -19,6 +20,8 @@ import (
 	"k8s.io/client-go/kubernetes"
 	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
+
+	"github.com/asc/sax/kube/internal/clusterdns"
 )
 
 // Options are how the agent runs.
@@ -34,6 +37,15 @@ type Options struct {
 	// certificates are checked against.
 	Listen    string
 	ClientCAs *x509.CertPool
+	// DataDir keeps the agent's files: pods' resolv.conf.
+	DataDir string
+	// ClusterDomain is the cluster's DNS domain; "" is cluster.local.
+	ClusterDomain string
+	// DNSListen is where the cluster DNS listens; "" is the pod network's
+	// tunnel address, port 53.
+	DNSListen string
+	// ResolvConf is the node's resolvers' file; "" finds it.
+	ResolvConf string
 	// PodNetwork is the node's side of the pod network; nil: pods use
 	// the engine's default network, and reach no other node's.
 	PodNetwork HostNetwork
@@ -62,6 +74,9 @@ type Options struct {
 }
 
 func (o *Options) defaults() {
+	if o.ClusterDomain == "" {
+		o.ClusterDomain = clusterdns.DefaultDomain
+	}
 	if o.TunnelMTU == 0 {
 		o.TunnelMTU = DefaultTunnelMTU
 	}
@@ -98,10 +113,11 @@ type Agent struct {
 	engine  Engine
 	objs    Objects
 	nodeIP  string
-	port    int32        // the agent's server's
-	vm      bool         // the engine has a micro-VM runtime
-	podNet  string       // the engine network pods join, once it is up
-	podCIDR netip.Prefix // its addresses
+	port    int32          // the agent's server's
+	vm      bool           // the engine has a micro-VM runtime
+	podNet  string         // the engine network pods join, once it is up
+	podCIDR netip.Prefix   // its addresses
+	dnsAddr netip.AddrPort // the cluster DNS's, once it serves
 	pods    corelisters.PodLister
 
 	mu      sync.Mutex
@@ -349,6 +365,11 @@ func (a *Agent) finishDelete(ctx context.Context, p *corev1.Pod) error {
 // removeVolumes removes a gone pod's engine volumes: those labeled with
 // its UID (it isn't known which it had).
 func (a *Agent) removeVolumes(ctx context.Context, uid types.UID) error {
+	if a.opts.DataDir != "" {
+		if err := os.RemoveAll(a.podDir(uid)); err != nil {
+			return err
+		}
+	}
 	return a.engine.RemovePodVolumes(ctx, string(uid))
 }
 
@@ -363,6 +384,18 @@ func (o apiObjects) ConfigMap(ctx context.Context, ns, name string) (*corev1.Con
 
 func (o apiObjects) Secret(ctx context.Context, ns, name string) (*corev1.Secret, error) {
 	return o.client.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+}
+
+func (o apiObjects) Services(ctx context.Context, ns string) ([]corev1.Service, error) {
+	var out []corev1.Service
+	for _, n := range dedupe([]string{ns, "default"}) {
+		l, err := o.client.CoreV1().Services(n).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, l.Items...)
+	}
+	return out, nil
 }
 
 func (o apiObjects) RuntimeHandler(ctx context.Context, class string) (string, error) {

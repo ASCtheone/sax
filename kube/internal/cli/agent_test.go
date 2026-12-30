@@ -66,7 +66,7 @@ func TestAgentCommand(t *testing.T) {
 		!strings.HasPrefix(got.Version, "v1.") || !strings.Contains(got.Version, "-sax.") {
 		t.Errorf("options %+v", got)
 	}
-	if got.PodNetwork == nil || netCfg.Port != 51999 || netCfg.DataDir == "" {
+	if got.PodNetwork == nil || netCfg.Port != 51999 || netCfg.DataDir == "" || got.DataDir != netCfg.DataDir || got.ClusterDomain != "cluster.local" {
 		t.Errorf("pod network %+v %+v", got.PodNetwork, netCfg)
 	}
 	for _, bad := range [][]string{{"--tunnel-port", "0"}, {"--pod-network", "--tunnel-port", "70000"}} {

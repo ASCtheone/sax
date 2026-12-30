@@ -307,6 +307,12 @@ func (w *worker) start(ctx context.Context, p *corev1.Pod, c *corev1.Container, 
 	if w.vm {
 		spec.NetworkMode = w.a.podNet // its own VM, on the pods' network
 	}
+	if err == nil && !mountsResolvConf(c) {
+		var conf string
+		if conf, err = w.a.writeResolvConf(p); conf != "" {
+			spec.Binds = append(spec.Binds, conf+":/etc/resolv.conf:ro")
+		}
+	}
 	if err != nil {
 		w.waiting[c.Name] = corev1.ContainerStateWaiting{Reason: "CreateContainerConfigError", Message: err.Error()}
 		return nil

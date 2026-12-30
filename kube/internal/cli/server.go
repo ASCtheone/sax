@@ -8,8 +8,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/util/rand"
@@ -33,6 +35,8 @@ func server(ctx context.Context, args []string, e Env) error {
 	controllers := fs.Bool("controllers", true, "")
 	clusterCIDR := fs.String("cluster-cidr", controller.DefaultClusterCIDR, "")
 	nodeCIDRSize := fs.Int("node-cidr-size", controller.DefaultNodeCIDRSize, "")
+	serviceCIDR := fs.String("service-cidr", apiserver.DefaultServiceCIDR, "")
+	advertise := fs.String("advertise-address", "", "")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -52,10 +56,20 @@ func server(ctx context.Context, args []string, e Env) error {
 	}
 	defer st.Close()
 	srv := apiserver.New(st, e.Build)
+	if err := srv.SetServiceCIDR(*serviceCIDR); err != nil {
+		return usageError{err}
+	}
 	if err := srv.Init(); err != nil {
 		return err
 	}
 	hosts := hostsFor(host, *hostList)
+	if addr, ok := advertiseAddr(*advertise, hosts, port); ok {
+		if err := srv.EnsureAPIService(addr); err != nil {
+			return err
+		}
+	} else if *advertise != "" {
+		return usageError{fmt.Errorf("--advertise-address %q isn't an IPv4 address", *advertise)}
+	}
 	certs := pki.New(filepath.Join(*dir, "pki"))
 	if err := certs.Ensure(hosts); err != nil {
 		return err
@@ -129,6 +143,25 @@ func startControllers(ctx context.Context, srv *apiserver.Server, o controller.O
 		stopServing()
 		<-served
 	}, nil
+}
+
+// advertiseAddr is where pods reach the API server: --advertise-address,
+// else the first of hosts that is a non-loopback IPv4 address.
+func advertiseAddr(flag string, hosts []string, port string) (netip.AddrPort, bool) {
+	p, err := strconv.ParseUint(port, 10, 16)
+	if err != nil {
+		return netip.AddrPort{}, false
+	}
+	if flag != "" {
+		ip, err := netip.ParseAddr(flag)
+		return netip.AddrPortFrom(ip, uint16(p)), err == nil && ip.Is4()
+	}
+	for _, h := range hosts {
+		if ip, err := netip.ParseAddr(h); err == nil && ip.Is4() && !ip.IsLoopback() && !ip.IsUnspecified() {
+			return netip.AddrPortFrom(ip, uint16(p)), true
+		}
+	}
+	return netip.AddrPort{}, false
 }
 
 // hostsFor is the names the server certificate is for, the one the

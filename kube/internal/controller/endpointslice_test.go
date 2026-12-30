@@ -120,6 +120,19 @@ func TestEndpointSlices(t *testing.T) {
 	c.eventually("no selector, no slice", func() (bool, string) { s := c.sliceSummary("empty"); return s == "", s })
 }
 
+func TestSliceHostnames(t *testing.T) {
+	svc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: "db"}, Spec: corev1.ServiceSpec{Ports: []corev1.ServicePort{{Name: "pg", Port: 5432}}}}
+	pod := func(name, sub string) *corev1.Pod {
+		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: corev1.PodSpec{Hostname: name, Subdomain: sub},
+			Status: corev1.PodStatus{PodIP: "10.244.0." + name[len(name)-1:]}}
+	}
+	es := desiredSlices(svc, []*corev1.Pod{pod("db-1", "db"), pod("x-2", "other")})
+	if len(es) != 1 || len(es[0].Endpoints) != 2 || es[0].Endpoints[0].Hostname == nil || *es[0].Endpoints[0].Hostname != "db-1" ||
+		es[0].Endpoints[1].Hostname != nil {
+		t.Fatalf("hostnames %+v", es[0].Endpoints)
+	}
+}
+
 func TestEndpointFor(t *testing.T) {
 	now := metav1.Now()
 	for name, c := range map[string]struct {
