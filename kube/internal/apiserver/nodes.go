@@ -93,15 +93,15 @@ func validatePodCIDRs(n *corev1.Node, old runtime.Object) field.ErrorList {
 	return errs
 }
 
+// nodeStatus is kubectl's STATUS: Ready, NotReady for any other Ready
+// condition (False or Unknown), Unknown without one.
 func nodeStatus(n *corev1.Node) string {
 	st := "Unknown"
 	for _, c := range n.Status.Conditions {
 		if c.Type == corev1.NodeReady {
-			switch c.Status {
-			case corev1.ConditionTrue:
+			st = "NotReady"
+			if c.Status == corev1.ConditionTrue {
 				st = "Ready"
-			case corev1.ConditionFalse:
-				st = "NotReady"
 			}
 		}
 	}
