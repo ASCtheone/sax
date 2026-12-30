@@ -234,15 +234,15 @@ func TestSpecDetails(t *testing.T) {
 		t.Error("resourceFieldRef passed")
 	}
 	c := &corev1.Container{VolumeMounts: []corev1.VolumeMount{{Name: "x", MountPath: "/x"}}}
-	if _, _, err := mounts(p, c); err == nil {
+	if _, _, err := mounts(p, c, nil); err == nil {
 		t.Error("a mount of no volume passed")
 	}
 	p.Spec.Volumes = []corev1.Volume{{Name: "x", VolumeSource: corev1.VolumeSource{NFS: &corev1.NFSVolumeSource{}}}}
-	if _, _, err := mounts(p, c); err == nil {
+	if _, _, err := mounts(p, c, nil); err == nil {
 		t.Error("an nfs volume passed")
 	}
 	c.VolumeMounts[0].SubPath = "s"
-	if _, _, err := mounts(p, c); err == nil {
+	if _, _, err := mounts(p, c, nil); err == nil {
 		t.Error("a subPath passed")
 	}
 	for in, want := range map[string]string{"x86_64": "amd64", "aarch64": "arm64", "riscv64": "riscv64"} {

@@ -99,6 +99,16 @@ func newGC(client kubernetes.Interface, f informers.SharedInformerFactory, logf 
 					return err
 				},
 			},
+			"persistentvolumeclaims": {
+				informer: f.Core().V1().PersistentVolumeClaims().Informer(),
+				delete: func(ctx context.Context, ns, name string, o metav1.DeleteOptions) error {
+					return client.CoreV1().PersistentVolumeClaims(ns).Delete(ctx, name, o)
+				},
+				patch: func(ctx context.Context, ns, name string, data []byte) error {
+					_, err := client.CoreV1().PersistentVolumeClaims(ns).Patch(ctx, name, types.MergePatchType, data, metav1.PatchOptions{})
+					return err
+				},
+			},
 			"pods": {
 				informer: f.Core().V1().Pods().Informer(),
 				delete: func(ctx context.Context, ns, name string, o metav1.DeleteOptions) error {

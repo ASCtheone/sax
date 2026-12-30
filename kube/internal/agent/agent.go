@@ -210,6 +210,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	if !cache.WaitForCacheSync(ctx.Done(), pi.HasSynced) {
 		return nil // stopped while starting
 	}
+	wg.Go(func() { a.reclaim(ctx, 10*a.opts.SyncPeriod) })
 	// containers of pods that are gone (deleted while the agent was down)
 	for uid, states := range byPod {
 		if !a.hasPod(uid) {
@@ -404,6 +405,17 @@ func (o apiObjects) Services(ctx context.Context, ns string) ([]corev1.Service, 
 		out = append(out, l.Items...)
 	}
 	return out, nil
+}
+
+func (o apiObjects) ClaimVolume(ctx context.Context, ns, claim string) (*corev1.PersistentVolume, error) {
+	pvc, err := o.client.CoreV1().PersistentVolumeClaims(ns).Get(ctx, claim, metav1.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+	if pvc.Spec.VolumeName == "" || pvc.Status.Phase != corev1.ClaimBound {
+		return nil, fmt.Errorf("persistentvolumeclaim %s isn't bound yet", claim)
+	}
+	return o.client.CoreV1().PersistentVolumes().Get(ctx, pvc.Spec.VolumeName, metav1.GetOptions{})
 }
 
 func (o apiObjects) RuntimeHandler(ctx context.Context, class string) (string, error) {

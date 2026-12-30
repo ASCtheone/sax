@@ -110,8 +110,12 @@ func validateStatefulSet(s *appsv1.StatefulSetSpec, spec *field.Path) field.Erro
 	if s.Ordinals != nil && s.Ordinals.Start < 0 {
 		errs = append(errs, field.Invalid(spec.Child("ordinals", "start"), s.Ordinals.Start, "must be greater than or equal to 0"))
 	}
-	if len(s.VolumeClaimTemplates) > 0 {
-		errs = append(errs, field.Forbidden(spec.Child("volumeClaimTemplates"), "persistent volumes are not supported yet"))
+	for i := range s.VolumeClaimTemplates {
+		t, tp := &s.VolumeClaimTemplates[i], spec.Child("volumeClaimTemplates").Index(i)
+		for _, msg := range apivalidation.NameIsDNSLabel(t.Name, false) {
+			errs = append(errs, field.Invalid(tp.Child("metadata", "name"), t.Name, msg))
+		}
+		errs = append(errs, ValidateClaimSpec(&t.Spec, tp.Child("spec"))...)
 	}
 	if rp := s.PersistentVolumeClaimRetentionPolicy; rp != nil {
 		for name, v := range map[string]appsv1.PersistentVolumeClaimRetentionPolicyType{"whenDeleted": rp.WhenDeleted, "whenScaled": rp.WhenScaled} {

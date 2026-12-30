@@ -38,8 +38,8 @@ func (v *volumes) ensure(ctx context.Context, p *corev1.Pod) error {
 		var files map[string]file
 		var err error
 		switch {
-		case vol.EmptyDir != nil && vol.EmptyDir.Medium == corev1.StorageMediumMemory, vol.HostPath != nil:
-			continue // tmpfs, or the node's own path
+		case vol.EmptyDir != nil && vol.EmptyDir.Medium == corev1.StorageMediumMemory, vol.HostPath != nil, vol.PersistentVolumeClaim != nil:
+			continue // tmpfs, or a path on the node
 		case vol.EmptyDir != nil:
 		case vol.ConfigMap != nil:
 			files, err = v.configMapFiles(ctx, p.Namespace, vol.ConfigMap)
