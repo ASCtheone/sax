@@ -26,8 +26,27 @@ type Config struct {
 	Device string
 	Port   int
 	MTU    int
+	// WireGuard is which tunnel: WireGuardAuto (the kernel's, else
+	// wireguard-go's), WireGuardKernel or WireGuardUserspace.
+	WireGuard string
 	// Logf logs; nil discards.
 	Logf func(format string, args ...any)
+}
+
+// Config.WireGuard's values.
+const (
+	WireGuardAuto      = "auto"
+	WireGuardKernel    = "kernel"
+	WireGuardUserspace = "userspace"
+)
+
+// CheckWireGuard checks a Config.WireGuard value.
+func CheckWireGuard(v string) error {
+	switch v {
+	case "", WireGuardAuto, WireGuardKernel, WireGuardUserspace:
+		return nil
+	}
+	return fmt.Errorf("--wireguard %q: auto, kernel or userspace", v)
 }
 
 func (c *Config) defaults() {
@@ -39,6 +58,9 @@ func (c *Config) defaults() {
 	}
 	if c.MTU == 0 {
 		c.MTU = agent.DefaultTunnelMTU
+	}
+	if c.WireGuard == "" {
+		c.WireGuard = WireGuardAuto
 	}
 	if c.Logf == nil {
 		c.Logf = func(string, ...any) {}

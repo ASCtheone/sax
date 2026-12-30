@@ -1,0 +1,14 @@
+[Unit]
+Description=sax k control plane
+Documentation=https://github.com/ASCtheone/sax
+After=network-online.target sax-engine.service
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/sax/k/server.env
+ExecStart=/usr/libexec/sax/sax-k k server $SAX_K_SERVER_ARGS
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

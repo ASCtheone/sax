@@ -13,7 +13,7 @@ on:
       - "internal/machine/**"
       - "cmd_cm*.go"
       - "go.mod"
-      - "kube/go.mod"
+      - "kube/**"
       - ".github/workflows/linux.yml"
       - ".github/workflows/release.yml"
   push:
@@ -105,6 +105,33 @@ jobs:
           export GUEST_KERNEL=$(tar -xzOf dist/*.tar.gz --wildcards '*/vm/VERSIONS' | awk '$1 == "kernel" {print $2}')
           packaging/linux/test-distro.sh ${{ matrix.distro }} dist/${{ matrix.package }}
 
+  # The 3-node demo of sax k (docs/plan/sax-k.md, milestone 1): sax k init
+  # and join on three systemd machines with the packages, then
+  # workloads in containers and saxvm micro-VMs, Services, DNS, logs,
+  # exec, a rolling update, node ports and losing a node.
+  k-cluster:
+    name: sax k 3-node cluster
+    needs: tarball
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: sax-linux-amd64
+          path: dist
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+      - name: 3-node demo
+        env:
+          VM: "1"
+        run: |
+          docker logout || true
+          kubectl version --client
+          kube/test/cluster-e2e.sh dist
+
   # The release's Linux engine assets (release.yml's linux-engine job, the
   # same script), built on every change without publishing: the tarball
   # install.sh installs from, and the deb and rpm packages, for both arches.
@@ -136,6 +163,9 @@ jobs:
           for p in sax sax-term sax-cm sax-k; do
             dpkg-deb --field dist/${p}_*_"$ARCH".deb Architecture | grep -qx "$ARCH"
             ls dist/"$p"-[0-9]*.rpm >/dev/null
+          done
+          for u in sax-k-server sax-k-agent; do # sax k init and join start them
+            dpkg-deb -c dist/sax-k_*_"$ARCH".deb | grep -q "/usr/lib/systemd/system/$u.service\$" || { echo "::error::sax-k has no $u.service"; exit 1; }
           done
           (cd dist && sha256sum -- * | tee SHA256SUMS)
       - uses: actions/upload-artifact@v4

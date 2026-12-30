@@ -1,0 +1,217 @@
+#!/bin/sh
+# The 3-node demo of docs/plan/sax-k.md (milestone 1's "done when"), on
+# three machines that boot with systemd in privileged containers, each
+# with sax's packages installed on its own containerd: sax k init on
+# node-1, sax k join on node-2 and node-3 (node-3 with wireguard-go), then
+# workloads, Services, DNS, logs, exec, scaling, a rolling update, node
+# ports, and losing node-2.
+#   kube/test/cluster-e2e.sh DIST
+# DIST has the amd64 sax, sax-cm and sax-k .debs (and sax-vm's, for VM=1:
+# saxvm pods too; needs /dev/kvm). Needs docker and kubectl on the host,
+# and the host's kernel's WireGuard and br_netfilter (loaded here). KEEP=1
+# keeps the machines afterwards (docker exec -it saxk-node-1 bash).
+set -eu
+
+dist=${1:?usage: cluster-e2e.sh DIST}
+dist=$(cd "$dist" && pwd)
+net=saxk-e2e
+subnet=172.31.250
+image=saxk-e2e-node:ubuntu
+nodes="1 2 3"
+work=$(mktemp -d)
+kc=$work/kubeconfig
+
+say() { printf '== cluster-e2e: %s\n' "$*"; }
+node() { echo "saxk-node-$1"; }
+ip_of() { echo "$subnet.1$1"; }
+on() { n=$1; shift; docker exec "$(node "$n")" sh -c "$*"; }
+k() { kubectl --kubeconfig "$kc" "$@"; }
+sk() { on 1 "sax k $*"; } # the same through sax k, on node-1
+
+dump() {
+	say "FAILED: $*"
+	k get nodes -o wide 2>&1 || true
+	k get pods -A -o wide 2>&1 || true
+	k get endpointslices -A 2>&1 || true
+	for n in $nodes; do
+		echo "---- $(node "$n")"
+		on "$n" 'journalctl -u sax-k-server -u sax-k-agent -n 60 --no-pager' 2>&1 || true
+	done
+	exit 1
+}
+
+# until TIMEOUT WHAT CHECK: waits until the shell command CHECK succeeds
+until_ok() {
+	t=$1 what=$2 check=$3 i=0
+	until sh -c "$check" >/dev/null 2>&1; do
+		i=$((i + 1))
+		[ $i -lt "$t" ] || dump "$what (after ${t}s)"
+		sleep 1
+	done
+}
+
+cleanup() {
+	if [ "${KEEP:-}" = 1 ]; then
+		say "kept the machines: docker exec -it $(node 1) bash"
+	else
+		for n in $nodes; do docker rm -f -v "$(node "$n")" >/dev/null 2>&1 || true; done
+		docker network rm "$net" >/dev/null 2>&1 || true
+	fi
+	rm -rf "$work"
+}
+trap cleanup EXIT
+
+sudo modprobe wireguard 2>/dev/null || true
+sudo modprobe br_netfilter 2>/dev/null || true
+
+cat >"$work/Dockerfile" <<'EOF'
+FROM mirror.gcr.io/library/ubuntu:24.04
+RUN apt-get -o Acquire::Retries=5 update && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y \
+  --no-install-recommends systemd systemd-sysv dbus containerd iptables iproute2 kmod curl ca-certificates && apt-get clean
+STOPSIGNAL SIGRTMIN+3
+CMD ["/usr/lib/systemd/systemd"]
+EOF
+for try in 1 2 3; do
+	docker build -q -t "$image" "$work" >/dev/null && break
+	[ $try -lt 3 ] || exit 1
+	sleep $((try * 15))
+done
+
+docker network rm "$net" >/dev/null 2>&1 || true
+docker network create --subnet "$subnet.0/24" "$net" >/dev/null
+debs="sax sax-cm sax-k"
+[ -z "${VM:-}" ] || debs="$debs sax-vm"
+for n in $nodes; do
+	docker rm -f -v "$(node "$n")" >/dev/null 2>&1 || true
+	# containerd needs a real filesystem: its state in anonymous volumes
+	docker run -d --name "$(node "$n")" --hostname "node-$n" --network "$net" --ip "$(ip_of "$n")" \
+		--privileged --cgroupns=private --tmpfs /run --tmpfs /tmp \
+		--mount type=volume,dst=/var/lib/containerd --mount type=volume,dst=/var/lib/sax \
+		"$image" >/dev/null
+done
+for n in $nodes; do
+	until_ok 60 "node-$n's systemd" "docker exec $(node "$n") sh -c 'systemctl is-system-running 2>/dev/null | grep -Eq \"running|degraded\"'"
+	for d in $debs; do docker cp "$(ls "$dist"/"${d}"_*_amd64.deb)" "$(node "$n"):/root/$d.deb"; done
+	on "$n" "apt-get install -y $(for d in $debs; do printf '/root/%s.deb ' "$d"; done) >/dev/null"
+	until_ok 60 "node-$n's engine" "docker exec $(node "$n") test -S /run/sax/engine.sock"
+done
+say "3 machines with sax installed"
+
+# 1. init on node-1: short grace periods, for step 6
+on 1 "sax k init --node-ip $(ip_of 1) --server-args '--node-grace-period=20s --default-toleration-seconds=20'" >"$work/init" ||
+	dump "sax k init"
+cat "$work/init" | sed -E 's/--token [a-z0-9.]+/--token <token>/'
+join=$(sed -n 's/^.*sudo \(sax k join .*\)$/\1/p' "$work/init")
+[ -n "$join" ] || dump "init printed no join command"
+on 1 'systemctl is-active sax-k-server sax-k-agent' >/dev/null || dump "init's units"
+
+# 2. join node-2, and node-3 on wireguard-go
+on 2 "$join --node-ip $(ip_of 2)" || dump "join node-2"
+on 3 "$join --node-ip $(ip_of 3) --agent-args --wireguard=userspace" || dump "join node-3"
+on 1 'sax k kubeconfig' >"$kc"
+until_ok 120 "3 Ready nodes" "[ \$(kubectl --kubeconfig $kc get nodes --no-headers | grep -c ' Ready ') = 3 ]"
+on 1 'sax k status'
+on 3 'journalctl -u sax-k-agent --no-pager | grep -q "using wireguard-go"' || dump "node-3 isn't on wireguard-go"
+say "3 nodes Ready (node-3 on wireguard-go)"
+
+# 3. the workload, applied with sax k
+cat >"$work/web.yaml" <<'EOF'
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web}
+spec:
+  replicas: 4
+  selector: {matchLabels: {app: web, variant: ctr}}
+  template:
+    metadata: {labels: {app: web, variant: ctr}}
+    spec:
+      containers:
+      - name: web
+        image: mirror.gcr.io/library/busybox:1.37
+        command: [sh, -c, 'mkdir -p /www && hostname > /www/index.html && echo started && exec httpd -f -p 8080 -h /www']
+        ports: [{containerPort: 8080}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web}
+spec:
+  selector: {app: web}
+  ports: [{port: 80, targetPort: 8080}]
+EOF
+if [ -n "${VM:-}" ]; then
+	cat >>"$work/web.yaml" <<'EOF'
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: web-vm}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: web, variant: vm}}
+  template:
+    metadata: {labels: {app: web, variant: vm}}
+    spec:
+      runtimeClassName: saxvm
+      containers:
+      - name: web
+        image: mirror.gcr.io/library/busybox:1.37
+        command: [sh, -c, 'mkdir -p /www && hostname > /www/index.html && exec httpd -f -p 8080 -h /www']
+EOF
+fi
+docker cp "$work/web.yaml" "$(node 1):/root/web.yaml"
+sk apply -f /root/web.yaml || dump "sax k apply"
+k rollout status deploy/web --timeout=240s || dump "web's rollout"
+[ -z "${VM:-}" ] || k rollout status deploy/web-vm --timeout=300s || dump "web-vm's rollout"
+spread=$(k get pods -l variant=ctr -o jsonpath='{range .items[*]}{.spec.nodeName}{"\n"}{end}' | sort -u | wc -l)
+[ "$spread" = 3 ] || dump "web's 4 pods are on $spread nodes, not 3"
+say "web spread over the 3 nodes"
+
+# 4. from a pod on node-1, the service by name reaches pods on every node
+k run client --image=mirror.gcr.io/library/busybox:1.37 --overrides='{"spec":{"nodeName":"node-1"}}' -- sleep 3600 >/dev/null
+k wait --for=condition=Ready pod/client --timeout=120s >/dev/null || dump "the client pod"
+k exec client -- sh -c 'for i in $(seq 60); do wget -q -T 2 -O - http://web.default.svc.cluster.local/; done' >"$work/answers" ||
+	dump "the service from a pod"
+for n in $nodes; do
+	hit=0
+	for p in $(k get pods -l variant=ctr --field-selector "spec.nodeName=node-$n" -o name | sed 's#pod/##'); do
+		grep -qx "$p" "$work/answers" && hit=1
+	done
+	[ $hit = 1 ] || dump "no answer from node-$n's pods: $(sort "$work/answers" | uniq -c | tr '\n' ' ')"
+done
+say "web.default.svc.cluster.local reaches pods on all 3 nodes"
+
+# 5. logs (and following them), exec, scale, a rolling update
+pod=$(k get pods -l variant=ctr --field-selector spec.nodeName=node-3 -o name | head -1)
+sk logs "$pod" | grep -qx started || dump "sax k logs"
+(timeout 5 kubectl --kubeconfig "$kc" logs -f "$pod" || true) | grep -qx started || dump "kubectl logs -f"
+[ "$(sk exec "$pod" -- hostname)" = "${pod#pod/}" ] || dump "sax k exec"
+[ "$(echo hostname | k exec -i "$pod" -- sh)" = "${pod#pod/}" ] || dump "kubectl exec -i"
+k scale deploy/web --replicas 6 >/dev/null
+k rollout status deploy/web --timeout=180s >/dev/null || dump "scale to 6"
+k set image deploy/web web=mirror.gcr.io/library/busybox:1.36 >/dev/null
+k rollout status deploy/web --timeout=300s || dump "the rolling update"
+[ "$(k get pods -l variant=ctr -o jsonpath='{range .items[*]}{.spec.containers[0].image}{"\n"}{end}' | sort -u)" = mirror.gcr.io/library/busybox:1.36 ] ||
+	dump "pods left on the old image"
+say "logs, exec, scale and a rolling update"
+
+# 7. a node port on every node's address
+k expose deploy/web --name web-np --type NodePort --port 80 --target-port 8080 >/dev/null
+np=$(k get svc web-np -o jsonpath='{.spec.ports[0].nodePort}')
+for n in $nodes; do
+	until_ok 30 "node port $np on node-$n" "curl -fsS -m 2 http://$(ip_of "$n"):$np/"
+done
+say "node port $np answers on all 3 nodes"
+
+# 6. lose node-2: NotReady, its pods back on node-1 and node-3, the
+# service still answering
+docker stop "$(node 2)" >/dev/null
+until_ok 90 "node-2 NotReady" "kubectl --kubeconfig $kc get node node-2 --no-headers | grep -q NotReady"
+# (pods there stay Terminating: nothing is left to finish them)
+until_ok 180 "node-2's pods replaced" "! kubectl --kubeconfig $kc get pods -l variant=ctr --field-selector spec.nodeName=node-2 --no-headers -o custom-columns=D:.metadata.deletionTimestamp | grep -q '<none>' && [ \"\$(kubectl --kubeconfig $kc get deploy web -o jsonpath='{.status.availableReplicas}')\" = 6 ]"
+k exec client -- sh -c 'for i in $(seq 20); do wget -q -T 2 -O /dev/null http://web/ || exit 1; done' || dump "the service without node-2"
+say "node-2 lost: its pods moved, the service kept answering"
+
+# 8. sax k get and delete do what kubectl does
+[ "$(sk get deploy web -o jsonpath='{.spec.replicas}')" = 6 ] || dump "sax k get"
+sk delete -f /root/web.yaml >/dev/null || dump "sax k delete"
+until_ok 120 "web's pods gone" "[ -z \"\$(kubectl --kubeconfig $kc get pods -l app=web -o name --field-selector spec.nodeName!=node-2)\" ]"
+say "ok: the 3-node demo passes"

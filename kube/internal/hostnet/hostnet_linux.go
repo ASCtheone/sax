@@ -89,16 +89,22 @@ func (h *hostNet) Up(ctx context.Context) (agent.Tunnel, error) {
 // wireguard-go's on a TUN device.
 func (h *hostNet) device() (netlink.Link, error) {
 	if l, err := netlink.LinkByName(h.cfg.Device); err == nil {
-		if l.Type() == "wireguard" || l.Type() == "tun" && h.user != nil {
+		if l.Type() == "wireguard" && h.cfg.WireGuard != WireGuardUserspace || l.Type() == "tun" && h.user != nil {
 			return l, nil
 		}
 		if err := netlink.LinkDel(l); err != nil { // a stale device, maybe an old userspace one
 			return nil, fmt.Errorf("remove the stale %s: %w", h.cfg.Device, err)
 		}
 	}
-	kernelErr := netlink.LinkAdd(&netlink.Wireguard{LinkAttrs: netlink.LinkAttrs{Name: h.cfg.Device, MTU: h.cfg.MTU}})
-	if kernelErr == nil {
-		return netlink.LinkByName(h.cfg.Device)
+	kernelErr := errors.New("not asked for (--wireguard userspace)")
+	if h.cfg.WireGuard != WireGuardUserspace {
+		kernelErr = netlink.LinkAdd(&netlink.Wireguard{LinkAttrs: netlink.LinkAttrs{Name: h.cfg.Device, MTU: h.cfg.MTU}})
+		if kernelErr == nil {
+			return netlink.LinkByName(h.cfg.Device)
+		}
+		if h.cfg.WireGuard == WireGuardKernel {
+			return nil, fmt.Errorf("the tunnel: kernel WireGuard (--wireguard kernel): %w", kernelErr)
+		}
 	}
 	h.cfg.Logf("no kernel WireGuard (%v): using wireguard-go", kernelErr)
 	if err := h.userspace(); err != nil {

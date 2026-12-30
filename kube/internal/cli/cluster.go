@@ -83,7 +83,7 @@ func initCmd(ctx context.Context, args []string, e Env) error {
 	}
 	serverArgs := append([]string{"--listen", net.JoinHostPort("0.0.0.0", strconv.Itoa(*port)),
 		"--host", *node.ip + "," + *node.name, "--advertise-address", *node.ip, "--data-dir", e.DataDir}, strings.Fields(*extra)...)
-	if err := e.Host.install(ctx, serverUnit, "server", "sax k control plane", serverArgs); err != nil {
+	if err := e.Host.install(ctx, serverUnit, "server", serverDescription, serverArgs); err != nil {
 		return err
 	}
 	kc := filepath.Join(e.DataDir, kubeconfigFile)
@@ -91,7 +91,7 @@ func initCmd(ctx context.Context, args []string, e Env) error {
 	if err := waitServer(ctx, kc, readyTimeout); err != nil {
 		return err
 	}
-	if err := e.Host.install(ctx, agentUnit, "agent", "sax k node agent", []string{"--node-name", *node.name, "--node-ip", *node.ip,
+	if err := e.Host.install(ctx, agentUnit, "agent", agentDescription, []string{"--node-name", *node.name, "--node-ip", *node.ip,
 		"--data-dir", e.DataDir, "--kubeconfig", kc}); err != nil {
 		return err
 	}
@@ -192,7 +192,7 @@ func joinCmd(ctx context.Context, args []string, e Env) error {
 	}
 	agentArgs := append([]string{"--node-name", *node.name, "--node-ip", *node.ip, "--data-dir", e.DataDir, "--kubeconfig", kc},
 		strings.Fields(*extra)...)
-	if err := e.Host.install(ctx, agentUnit, "agent", "sax k node agent", agentArgs); err != nil {
+	if err := e.Host.install(ctx, agentUnit, "agent", agentDescription, agentArgs); err != nil {
 		return err
 	}
 	fmt.Fprintf(e.Out, "joined %s as node %s: kubectl get nodes shows it once its agent registers it\n", server, *node.name)

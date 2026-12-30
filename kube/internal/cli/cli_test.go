@@ -86,6 +86,7 @@ func TestErrors(t *testing.T) {
 		{[]string{"server", "--service-cidr", "10.96.0.1/12"}, 2, "service CIDR"},
 		{[]string{"server", "--advertise-address", "fd00::1"}, 2, "--advertise-address"},
 		{[]string{"server", "--node-grace-period", "10ms"}, 2, "--node-grace-period"},
+		{[]string{"agent", "--wireguard", "tun"}, 2, "--wireguard"},
 		{[]string{"kubeconfig"}, 1, "no kubeconfig in"},
 		{[]string{"kubeconfig", "x"}, 2, `unexpected argument "x"`},
 	}

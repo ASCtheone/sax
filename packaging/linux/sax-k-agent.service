@@ -1,0 +1,14 @@
+[Unit]
+Description=sax k node agent
+Documentation=https://github.com/ASCtheone/sax
+After=network-online.target sax-engine.service
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/sax/k/agent.env
+ExecStart=/usr/libexec/sax/sax-k k agent $SAX_K_AGENT_ARGS
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

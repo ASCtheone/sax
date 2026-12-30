@@ -34,3 +34,8 @@ overrides:
 contents:
   - src: ${STAGE}/libexec/sax-k
     dst: /usr/libexec/sax/sax-k
+  # sax k init and join set their arguments (/etc/sax/k) and start them
+  - src: ${PKGDIR}/sax-k-server.service
+    dst: /usr/lib/systemd/system/sax-k-server.service
+  - src: ${PKGDIR}/sax-k-agent.service
+    dst: /usr/lib/systemd/system/sax-k-agent.service

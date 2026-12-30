@@ -117,7 +117,7 @@ mkdir -p "$pkgdir"
 for u in sax-engine.service sax-buildkitd.service sax-rootless.service sax-monitor.service sax-alert@.service sax-rootlesskit.apparmor; do
 	sed "s#@LIBEXEC@#/usr/libexec/sax#g" "$here/$u" >"$pkgdir/$u"
 done
-cp "$here/postinstall.sh" "$here/preremove.sh" "$here/postremove.sh" "$pkgdir/"
+cp "$here/postinstall.sh" "$here/preremove.sh" "$here/postremove.sh" "$here/sax-k-server.service" "$here/sax-k-agent.service" "$pkgdir/"
 # nfpm expands no variables in file paths: fill the template in
 cp "$here/vm-postinstall.sh" "$pkgdir/"
 configs="nfpm.yaml nfpm-term.yaml nfpm-cm.yaml nfpm-k.yaml"
