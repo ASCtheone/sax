@@ -6,7 +6,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,7 +15,6 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
-	"k8s.io/klog/v2"
 
 	"github.com/asc/sax/kube/internal/agent"
 	"github.com/asc/sax/kube/internal/apiserver"
@@ -94,7 +92,7 @@ func agentCmd(ctx context.Context, args []string, e Env) error {
 	if err != nil {
 		return err
 	}
-	klog.SetSlogLogger(slog.New(slog.NewTextHandler(e.ErrOut, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	logKlogTo(e.ErrOut)
 	logf := func(f string, a ...any) { fmt.Fprintf(e.ErrOut, "sax k agent: "+f+"\n", a...) }
 	if *nodeIP == "" {
 		*nodeIP = agent.PrimaryIP()
