@@ -39,6 +39,8 @@ func server(ctx context.Context, args []string, e Env) error {
 	advertise := fs.String("advertise-address", "", "")
 	tolerate := fs.Int64("default-toleration-seconds", apiserver.DefaultTolerationSeconds, "")
 	nodeGrace := fs.Duration("node-grace-period", controller.DefaultNodeGracePeriod, "")
+	acmeDir := fs.String("acme-directory", controller.LetsEncrypt, "")
+	acmeEmail := fs.String("acme-email", "", "")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -69,6 +71,9 @@ func server(ctx context.Context, args []string, e Env) error {
 		return err
 	}
 	if err := srv.EnsureStorageClass(); err != nil {
+		return err
+	}
+	if err := srv.EnsureIngressClass(); err != nil {
 		return err
 	}
 	hosts := hostsFor(host, *hostList)
@@ -108,7 +113,7 @@ func server(ctx context.Context, args []string, e Env) error {
 	go srv.Compact(ctx, compactEvery, logf)
 	if *controllers {
 		stop, err := startControllers(ctx, srv, controller.Options{Logf: logf, ClusterCIDR: *clusterCIDR, NodeCIDRSize: *nodeCIDRSize,
-			NodeGracePeriod: *nodeGrace}, e.ErrOut)
+			NodeGracePeriod: *nodeGrace, ACME: controller.ACME{Directory: *acmeDir, Email: *acmeEmail}}, e.ErrOut)
 		if err != nil {
 			return err
 		}

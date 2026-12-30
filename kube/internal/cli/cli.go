@@ -39,22 +39,29 @@ const usage = `usage: sax k version                 this module's version
                     [--controllers=false] [--cluster-cidr CIDR]
                     [--node-cidr-size N] [--service-cidr CIDR]
                     [--advertise-address IP] [--node-grace-period 40s]
+                    [--acme-directory URL] [--acme-email ADDR]
                     [--default-toleration-seconds 300]
                                      run the control plane (default 127.0.0.1:6443),
                                      its controllers unless told not to; each node
                                      gets a /N (24) of the pods' CIDR (10.244.0.0/16);
-                                     services get IPs in 10.96.0.0/12
+                                     services get IPs in 10.96.0.0/12; Ingresses
+                                     annotated kubernetes.io/tls-acme: "true" get
+                                     certificates from the ACME directory (Let's
+                                     Encrypt's)
        sax k kubeconfig [--data-dir DIR] the admin's kubeconfig, for kubectl
        sax k agent [--kubeconfig FILE] [--node-name NAME] [--node-ip IP]
                    [--engine SOCKET] [--labels K=V,...] [--pause-image IMAGE]
                    [--listen ADDR] [--max-micro-vms N]
                    [--pod-network=false] [--tunnel-port PORT]
                    [--cluster-domain DOMAIN] [--wireguard auto|kernel|userspace]
+                   [--ingress-http ADDR] [--ingress-https ADDR]
                                      run the node agent: register this machine as
                                      a node and run its pods on the sax engine,
                                      networked with the other nodes' through
-                                     WireGuard (UDP 51820; Linux, as root), and
-                                     serve them the cluster DNS (cluster.local)
+                                     WireGuard (UDP 51820; Linux, as root),
+                                     serve them the cluster DNS (cluster.local),
+                                     and serve Ingresses of class sax on :80 and
+                                     :443 ("" serves none)
                                      (default /run/sax/engine.sock, or DOCKER_HOST)
 
 sax k runs clusters of containers and micro-VMs, with a Kubernetes-

@@ -39,6 +39,8 @@ type Options struct {
 	// NodeGracePeriod is how long a node may be silent before it is
 	// NotReady; zero is DefaultNodeGracePeriod.
 	NodeGracePeriod time.Duration
+	// ACME is where Ingresses' certificates come from.
+	ACME ACME
 }
 
 func (o *Options) defaults() {
@@ -158,6 +160,14 @@ func runControllers(ctx context.Context, client kubernetes.Interface, o Options)
 	if err != nil {
 		return err
 	}
+	ingStatus, err := newIngressStatus(client, f, o.Logf)
+	if err != nil {
+		return err
+	}
+	certs, err := newACMECerts(client, f, o.ACME, o.Now, o.Logf)
+	if err != nil {
+		return err
+	}
 	f.Start(ctx.Done())
 	defer f.Shutdown()
 	for typ, ok := range f.WaitForCacheSync(ctx.Done()) {
@@ -165,7 +175,7 @@ func runControllers(ctx context.Context, client kubernetes.Interface, o Options)
 			return fmt.Errorf("the %v cache didn't sync", typ)
 		}
 	}
-	loops := []*loop{rs.loop, d.loop, g.loop, sch.loop, ipam.loop, eps.loop, jobCtl.loop, cron.loop, ds.loop, sts.loop, pdb.loop, vols.loop}
+	loops := []*loop{rs.loop, d.loop, g.loop, sch.loop, ipam.loop, eps.loop, jobCtl.loop, cron.loop, ds.loop, sts.loop, pdb.loop, vols.loop, ingStatus.loop, certs.loop}
 	done := make(chan struct{}, len(loops)+1)
 	go func() {
 		lifecycle.run(ctx, min(5*time.Second, o.NodeGracePeriod/4))
