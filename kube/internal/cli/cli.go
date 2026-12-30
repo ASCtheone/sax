@@ -25,7 +25,8 @@ const usage = `usage: sax k version                 this module's version
        sax k server [--listen ADDR] [--data-dir DIR] [--host NAME,...]
                     [--controllers=false] [--cluster-cidr CIDR]
                     [--node-cidr-size N] [--service-cidr CIDR]
-                    [--advertise-address IP]
+                    [--advertise-address IP] [--node-grace-period 40s]
+                    [--default-toleration-seconds 300]
                                      run the control plane (default 127.0.0.1:6443),
                                      its controllers unless told not to; each node
                                      gets a /N (24) of the pods' CIDR (10.244.0.0/16);

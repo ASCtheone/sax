@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"k8s.io/apimachinery/pkg/util/rand"
 	"k8s.io/client-go/kubernetes"
@@ -37,6 +38,8 @@ func server(ctx context.Context, args []string, e Env) error {
 	nodeCIDRSize := fs.Int("node-cidr-size", controller.DefaultNodeCIDRSize, "")
 	serviceCIDR := fs.String("service-cidr", apiserver.DefaultServiceCIDR, "")
 	advertise := fs.String("advertise-address", "", "")
+	tolerate := fs.Int64("default-toleration-seconds", apiserver.DefaultTolerationSeconds, "")
+	nodeGrace := fs.Duration("node-grace-period", controller.DefaultNodeGracePeriod, "")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -59,6 +62,10 @@ func server(ctx context.Context, args []string, e Env) error {
 	if err := srv.SetServiceCIDR(*serviceCIDR); err != nil {
 		return usageError{err}
 	}
+	if *tolerate < 0 || *nodeGrace < time.Second {
+		return usageError{fmt.Errorf("--default-toleration-seconds %d and --node-grace-period %s: must be 0 or more, and at least 1s", *tolerate, *nodeGrace)}
+	}
+	srv.SetTolerationSeconds(*tolerate)
 	if err := srv.Init(); err != nil {
 		return err
 	}
@@ -100,7 +107,8 @@ func server(ctx context.Context, args []string, e Env) error {
 	logf := func(f string, a ...any) { fmt.Fprintf(e.ErrOut, "sax k server: "+f+"\n", a...) }
 	go srv.Compact(ctx, compactEvery, logf)
 	if *controllers {
-		stop, err := startControllers(ctx, srv, controller.Options{Logf: logf, ClusterCIDR: *clusterCIDR, NodeCIDRSize: *nodeCIDRSize}, e.ErrOut)
+		stop, err := startControllers(ctx, srv, controller.Options{Logf: logf, ClusterCIDR: *clusterCIDR, NodeCIDRSize: *nodeCIDRSize,
+			NodeGracePeriod: *nodeGrace}, e.ErrOut)
 		if err != nil {
 			return err
 		}

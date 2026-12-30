@@ -26,6 +26,7 @@ func pods() *resource {
 			if old != nil {
 				return nil // a pod's runtime class is fixed
 			}
+			defaultTolerations(obj.(*corev1.Pod), s.tolerationSeconds)
 			return s.admitPod(obj)
 		},
 		prepare: func(obj, old runtime.Object) {
@@ -261,4 +262,31 @@ func orNone(s string) string {
 		return "<none>"
 	}
 	return s
+}
+
+// DefaultTolerationSeconds is how long pods stay on a node that is not
+// ready or unreachable, as Kubernetes' DefaultTolerationSeconds admission.
+const DefaultTolerationSeconds = 300
+
+// SetTolerationSeconds sets how long new pods tolerate their node being
+// not ready or unreachable.
+func (s *Server) SetTolerationSeconds(seconds int64) { s.tolerationSeconds = seconds }
+
+// defaultTolerations gives a pod tolerations of its node being not ready
+// or unreachable for seconds, unless it has its own.
+func defaultTolerations(p *corev1.Pod, seconds int64) {
+	for _, key := range []string{corev1.TaintNodeNotReady, corev1.TaintNodeUnreachable} {
+		has := false
+		for _, t := range p.Spec.Tolerations {
+			if (t.Key == key || t.Key == "" && t.Operator == corev1.TolerationOpExists) &&
+				(t.Effect == "" || t.Effect == corev1.TaintEffectNoExecute) {
+				has = true
+			}
+		}
+		if !has {
+			secs := seconds
+			p.Spec.Tolerations = append(p.Spec.Tolerations, corev1.Toleration{Key: key, Operator: corev1.TolerationOpExists,
+				Effect: corev1.TaintEffectNoExecute, TolerationSeconds: &secs})
+		}
+	}
 }

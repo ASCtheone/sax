@@ -73,13 +73,20 @@ func newCluster(t *testing.T) *cluster {
 }
 
 // run starts the controllers, with leases fast enough for tests.
-func (c *cluster) run(id string) context.CancelFunc {
+func (c *cluster) run(id string) context.CancelFunc { return c.runWith(id, nil) }
+
+// runWith starts the controllers with options edit changes.
+func (c *cluster) runWith(id string, edit func(*Options)) context.CancelFunc {
 	ctx, cancel := context.WithCancel(c.ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_ = Run(ctx, c.client, Options{Identity: id, Logf: c.logs.logf,
-			LeaseDuration: 2 * time.Second, RenewDeadline: time.Second, RetryPeriod: 100 * time.Millisecond, Workers: 2})
+		o := Options{Identity: id, Logf: c.logs.logf,
+			LeaseDuration: 2 * time.Second, RenewDeadline: time.Second, RetryPeriod: 100 * time.Millisecond, Workers: 2}
+		if edit != nil {
+			edit(&o)
+		}
+		_ = Run(ctx, c.client, o)
 	}()
 	stop := func() {
 		cancel()

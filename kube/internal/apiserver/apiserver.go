@@ -62,12 +62,14 @@ type Server struct {
 	namespaces    *resource
 	nodeTLS       *tls.Config
 	serviceCIDR   netip.Prefix // the cluster IPs'
+	// tolerationSeconds is new pods' toleration of an unready node
+	tolerationSeconds int64
 }
 
 // New is a server on st.
 func New(st *store.Store, b Build) *Server {
 	s := &Server{st: st, build: b, now: time.Now, byGV: map[schema.GroupVersion]map[string]*resource{},
-		serviceCIDR: netip.MustParsePrefix(DefaultServiceCIDR)}
+		serviceCIDR: netip.MustParsePrefix(DefaultServiceCIDR), tolerationSeconds: DefaultTolerationSeconds}
 	for _, r := range resources() {
 		gv := r.gvk.GroupVersion()
 		if s.byGV[gv] == nil {
