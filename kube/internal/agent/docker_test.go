@@ -86,6 +86,25 @@ func (d *dockerAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		execStart(w, r)
 		return
 	}
+	if key == "POST /containers/c1/attach" && r.Header.Get("Upgrade") == "tcp" {
+		// the sax engine passes a request body on to the container's
+		// stdin: an attach must send none
+		if r.ContentLength > 0 || r.Header.Get("Content-Type") != "" {
+			http.Error(w, "attach with a body", http.StatusBadRequest)
+			return
+		}
+		conn, brw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		_, _ = brw.WriteString("HTTP/1.1 101 UPGRADED\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n")
+		_ = brw.Flush()
+		in, _ := io.ReadAll(brw)
+		_, _ = brw.Write(frame(1, "got "+string(in)))
+		_ = brw.Flush()
+		return
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.reqs = append(d.reqs, key+"?"+r.URL.RawQuery)
@@ -387,5 +406,14 @@ func TestDemux(t *testing.T) {
 	}
 	if err := demux(bytes.NewReader(frame(1, "abc")[:9]), &out, nil); err == nil {
 		t.Error("a short frame passed")
+	}
+}
+
+func TestDockerAttach(t *testing.T) {
+	_, e := serveDocker(t)
+	var out bytes.Buffer
+	err := e.Attach(context.Background(), "c1", ExecRequest{Stdin: strings.NewReader("hello"), Stdout: &out, Stderr: io.Discard})
+	if err != nil || out.String() != "got hello" {
+		t.Fatalf("attach: %q %v", out.String(), err)
 	}
 }
