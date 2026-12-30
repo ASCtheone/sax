@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/asc/sax/kube/internal/apiserver"
+	"github.com/asc/sax/kube/internal/failover"
 	"github.com/asc/sax/kube/internal/join"
 	"github.com/asc/sax/kube/internal/pki"
 	"github.com/asc/sax/kube/internal/replica"
@@ -29,9 +30,10 @@ import (
 // (raft.db), this server's id, and, for a server that joined, the
 // members it joined.
 const (
-	raftDir      = "raft"
-	raftIDFile   = "id"
-	raftJoinFile = "join.json"
+	raftDir         = "raft"
+	raftIDFile      = "id"
+	raftJoinFile    = "join.json"
+	raftClusterFile = "cluster"
 )
 
 // apiServiceEvery is how often the leader points the kubernetes service
@@ -78,19 +80,51 @@ func writeRaftID(dir string, id uint64) error {
 	return pki.WriteFile(filepath.Join(dir, raftDir, raftIDFile), []byte(strconv.FormatUint(id, 16)+"\n"), 0o600)
 }
 
-// writeJoin records the members a server joined, for its first start.
-func writeJoin(dir string, members []join.Member) error {
+// writeJoin records the cluster a server joined and its members, for its
+// first start.
+func writeJoin(dir, cluster string, members []join.Member) error {
 	b, err := json.Marshal(members)
 	if err != nil {
+		return err
+	}
+	if err := pki.WriteFile(filepath.Join(dir, raftDir, raftClusterFile), []byte(cluster+"\n"), 0o600); err != nil {
 		return err
 	}
 	return pki.WriteFile(filepath.Join(dir, raftDir, raftJoinFile), b, 0o600)
 }
 
+// clusterID is the cluster's id: the one this server joined, or a new
+// one for a new cluster.
+func clusterID(dir string) (string, error) {
+	p := filepath.Join(dir, raftDir, raftClusterFile)
+	if b, err := os.ReadFile(p); err == nil {
+		if id := strings.TrimSpace(string(b)); id != "" {
+			return id, nil
+		}
+		return "", fmt.Errorf("%s: empty", p)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	n, err := newRaftID()
+	if err != nil {
+		return "", err
+	}
+	id := strconv.FormatUint(n, 16)
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return "", err
+	}
+	return id, pki.WriteFile(p, []byte(id+"\n"), 0o600)
+}
+
 // startReplica runs this server's replica of the store: a new cluster
 // of one, unless it joined one (join.json) or ran before.
 func startReplica(dir string, st *store.Store, self replica.Member, client *tls.Config, logf func(string, ...any)) (*replica.Replica, *replica.HTTP, error) {
+	cluster, err := clusterID(dir)
+	if err != nil {
+		return nil, nil, err
+	}
 	tr := replica.NewHTTP(self.ID, &http.Client{Transport: &http.Transport{TLSClientConfig: client}}, logf)
+	tr.SetCluster(cluster)
 	cfg := replica.Config{ID: self.ID, Dir: filepath.Join(dir, raftDir), Store: st, Transport: tr, Logf: logf}
 	b, err := os.ReadFile(filepath.Join(cfg.Dir, raftJoinFile))
 	switch {
@@ -160,8 +194,11 @@ func peersOnly(h http.Handler) http.Handler {
 // controlPlane is what a server joining the control plane gets.
 type controlPlane struct {
 	*pki.PKI
-	rep *replica.Replica
+	rep     *replica.Replica
+	cluster string
 }
+
+func (c controlPlane) ClusterID() string { return c.cluster }
 
 // AddMember adds a server; one rejoining (a new id at its old address,
 // or its id at a new one) replaces its old self.
@@ -195,12 +232,22 @@ func joinMembers(ms []replica.Member) []join.Member {
 }
 
 // serveAPIService keeps the kubernetes service's endpoints at the
-// servers the leader reaches, while this server leads.
-func serveAPIService(ctx context.Context, srv *apiserver.Server, rep *replica.Replica, advertise netip.AddrPort, logf func(string, ...any)) {
+// servers the leader reaches, while this server leads; and, on every
+// server, the servers' list this machine's kubectl fails over with.
+func serveAPIService(ctx context.Context, srv *apiserver.Server, rep *replica.Replica, advertise netip.AddrPort, list *failover.Dialer, logf func(string, ...any)) {
 	t := time.NewTicker(apiServiceEvery)
 	defer t.Stop()
 	for {
-		if rep.IsLeader() {
+		var hps []string
+		for _, m := range rep.Members() {
+			if hp, err := failover.HostPort(m.URL); err == nil {
+				hps = append(hps, hp)
+			}
+		}
+		if err := list.Set(hps); err != nil {
+			logf("%v", err)
+		}
+		if advertise.IsValid() && rep.IsLeader() {
 			if err := srv.EnsureAPIService(advertise, memberAddrs(rep.Reachable())...); err != nil {
 				logf("the kubernetes service: %v", err)
 			}

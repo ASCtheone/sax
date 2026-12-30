@@ -57,6 +57,7 @@ type Server struct {
 	now   func() time.Time
 	// isLeader is whether this server leads, on a replicated store
 	isLeader func() bool
+	ready    func() error // /readyz's check
 	byGV     map[schema.GroupVersion]map[string]*resource
 	order    []*resource
 	// groupVersions is the API groups' versions after core/v1, in order.
@@ -93,6 +94,13 @@ func (s *Server) Handler() http.Handler {
 	for _, p := range []string{"/healthz", "/livez", "/readyz"} {
 		mux.HandleFunc("GET "+p, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			if p == "/readyz" && s.ready != nil {
+				if err := s.ready(); err != nil {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = fmt.Fprintf(w, "not ready: %v", err)
+					return
+				}
+			}
 			_, _ = w.Write([]byte("ok"))
 		})
 	}
@@ -273,6 +281,10 @@ const shutdownTimeout = 5 * time.Second
 // SetLeader tells a server on a replicated store whether it leads, for
 // what one server does for all (compaction).
 func (s *Server) SetLeader(isLeader func() bool) { s.isLeader = isLeader }
+
+// SetReadyCheck makes /readyz answer 503 while check fails: a server on a
+// replicated store that lost its quorum, so that clients go to another.
+func (s *Server) SetReadyCheck(check func() error) { s.ready = check }
 
 func (s *Server) follower() bool { return s.isLeader != nil && !s.isLeader() }
 

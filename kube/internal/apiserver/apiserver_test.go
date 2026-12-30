@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -95,11 +96,18 @@ func dig(m map[string]any, path ...string) any {
 }
 
 func TestHealthAndVersion(t *testing.T) {
-	_, h := testServer(t)
+	s, h := testServer(t)
 	for _, p := range []string{"/healthz", "/livez", "/readyz"} {
 		if rec := do(t, h, http.MethodGet, p, nil); rec.Code != 200 || rec.Body.String() != "ok" {
 			t.Errorf("%s: %d %q", p, rec.Code, rec.Body.String())
 		}
+	}
+	s.SetReadyCheck(func() error { return errors.New("no quorum") })
+	if rec := do(t, h, http.MethodGet, "/readyz", nil); rec.Code != 503 || !strings.Contains(rec.Body.String(), "no quorum") {
+		t.Errorf("readyz without quorum: %d %q", rec.Code, rec.Body.String())
+	}
+	if rec := do(t, h, http.MethodGet, "/livez", nil); rec.Code != 200 {
+		t.Errorf("livez without quorum: %d", rec.Code)
 	}
 	v := expect(t, do(t, h, http.MethodGet, "/version", nil), 200, "")
 	if v["gitVersion"] != "v1.37.0-sax.v1.25.0" || v["major"] != "1" || v["minor"] != "37" || v["gitCommit"] != "abc" {

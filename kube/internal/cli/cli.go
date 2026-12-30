@@ -39,6 +39,9 @@ const usage = `usage: sax k version                 this module's version
        sax k token create [--ttl 24h] [--control-plane] | list | delete ID
                                      join tokens, on the control plane: those
                                      that also join servers to it get its CA
+       sax k members [remove ID] [--kubeconfig FILE]
+                                     the control plane's servers, which leads and
+                                     which the leader reaches; remove one for good
        sax k status [--kubeconfig FILE]
                                      the cluster's server, nodes and pods
        sax k server [--listen ADDR] [--data-dir DIR] [--host NAME,...]
@@ -70,12 +73,13 @@ const usage = `usage: sax k version                 this module's version
                    [--cluster-domain DOMAIN] [--wireguard auto|kernel|userspace]
                    [--ingress-http ADDR] [--ingress-https ADDR]
                                      run the node agent: register this machine as
-                                     a node and run its pods on the sax engine,
-                                     networked with the other nodes' through
-                                     WireGuard (UDP 51820; Linux, as root),
-                                     serve them the cluster DNS (cluster.local),
-                                     and serve Ingresses of class sax on :80 and
-                                     :443 ("" serves none)
+                                     a node (through any control-plane server, on
+                                     to another when one fails) and run its pods
+                                     on the sax engine, networked with the other
+                                     nodes' through WireGuard (UDP 51820; Linux,
+                                     as root), serve them the cluster DNS
+                                     (cluster.local), and serve Ingresses of
+                                     class sax on :80 and :443 ("" serves none)
                                      (default /run/sax/engine.sock, or DOCKER_HOST)
 
 sax k runs clusters of containers and micro-VMs, with a Kubernetes-
@@ -169,6 +173,8 @@ func Run(ctx context.Context, args []string, e Env) int {
 		return e.fail("init", initCmd(ctx, args[1:], e))
 	case "join":
 		return e.fail("join", joinCmd(ctx, args[1:], e))
+	case "members":
+		return e.fail("members", membersCmd(ctx, args[1:], e))
 	case "backup":
 		return e.fail("backup", backupCmd(ctx, args[1:], e))
 	case "restore":

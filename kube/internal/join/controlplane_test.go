@@ -15,10 +15,13 @@ import (
 
 type fakeCluster struct {
 	*pki.PKI
+	cluster string
 	mu      sync.Mutex
 	members []Member
 	fail    error
 }
+
+func (c *fakeCluster) ClusterID() string { return c.cluster }
 
 func (c *fakeCluster) AddMember(_ context.Context, m Member) ([]Member, error) {
 	c.mu.Lock()
@@ -32,7 +35,7 @@ func (c *fakeCluster) AddMember(_ context.Context, m Member) ([]Member, error) {
 
 func TestJoinControlPlane(t *testing.T) {
 	f := newFixture(t)
-	cl := &fakeCluster{PKI: f.certs, members: []Member{{ID: 1, URL: "https://10.0.0.1:6443"}}}
+	cl := &fakeCluster{PKI: f.certs, cluster: "c1", members: []Member{{ID: 1, URL: "https://10.0.0.1:6443"}}}
 	mux := http.NewServeMux()
 	mux.Handle(CAPath, Handler(f.tokens, f.certs, t.Logf))
 	mux.Handle(ControlPlanePath, ControlPlaneHandler(f.tokens, cl, t.Logf))
@@ -52,7 +55,7 @@ func TestJoinControlPlane(t *testing.T) {
 		t.Fatal(err)
 	}
 	key, _ := f.certs.CAKeyPEM()
-	if res.CAKey != string(key) || len(res.Members) != 2 || res.Members[1] != (Member{ID: 2, URL: "https://10.0.0.2:6443"}) {
+	if res.CAKey != string(key) || res.Cluster != "c1" || len(res.Members) != 2 || res.Members[1] != (Member{ID: 2, URL: "https://10.0.0.2:6443"}) {
 		t.Fatalf("response = %d members, key sent %v", len(res.Members), res.CAKey == string(key))
 	}
 	for name, tc := range map[string]struct {

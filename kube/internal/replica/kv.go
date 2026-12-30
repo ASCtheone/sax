@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"time"
 
 	"github.com/asc/sax/kube/internal/store"
 )
@@ -104,6 +105,20 @@ func (r *Replica) propose(c store.Command) (store.KeyValue, error) {
 // linearize waits until this server has applied what the leader had
 // committed when it was called.
 func (r *Replica) linearize() error {
+	ctx, cancel := context.WithTimeout(context.Background(), r.cfg.Timeout)
+	defer cancel()
+	return r.linearizeCtx(ctx)
+}
+
+// Ready is whether this server can serve a linearizable read within
+// timeout: it is in touch with a quorum and caught up.
+func (r *Replica) Ready(timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return r.linearizeCtx(ctx)
+}
+
+func (r *Replica) linearizeCtx(ctx context.Context) error {
 	if err := r.failed(); err != nil {
 		return err
 	}
@@ -117,8 +132,6 @@ func (r *Replica) linearize() error {
 		delete(r.reads, seq)
 		r.mu.Unlock()
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), r.cfg.Timeout)
-	defer cancel()
 	rctx := make([]byte, 8)
 	binary.BigEndian.PutUint64(rctx, seq)
 	if err := r.waitLeader(ctx); err != nil {

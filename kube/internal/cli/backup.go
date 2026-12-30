@@ -118,8 +118,10 @@ func restoreCmd(args []string, e Env) error {
 // does; it is where the log went ("" if there was none).
 func resetRaft(dir string) (string, error) {
 	rd := filepath.Join(dir, raftDir)
-	if err := os.Remove(filepath.Join(rd, raftJoinFile)); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return "", err
+	for _, f := range []string{raftJoinFile, raftClusterFile} { // a new cluster
+		if err := os.Remove(filepath.Join(rd, f)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
 	}
 	log := filepath.Join(rd, "raft.db")
 	if _, err := os.Stat(log); errors.Is(err, os.ErrNotExist) {

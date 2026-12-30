@@ -43,6 +43,7 @@ func TestHTTPCluster(t *testing.T) {
 	var boot []Member
 	for id := uint64(1); id <= 4; id++ {
 		tr := NewHTTP(id, http.DefaultClient, t.Logf)
+		tr.SetCluster("test")
 		srv := httptest.NewServer(tr)
 		t.Cleanup(srv.Close)
 		trs[id] = tr
@@ -141,6 +142,20 @@ func TestHTTPServe(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("GET = %d", resp.StatusCode)
+	}
+	tr.SetCluster("c1")
+	if code := post(good); code != http.StatusForbidden {
+		t.Fatalf("no cluster: %d", code)
+	}
+	req, _ := http.NewRequest(http.MethodPost, srv.URL, bytes.NewReader(good))
+	req.Header.Set(ClusterHeader, "c1")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("the right cluster: %d", resp.StatusCode)
 	}
 }
 

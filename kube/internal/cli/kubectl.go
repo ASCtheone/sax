@@ -8,9 +8,12 @@ import (
 
 	"k8s.io/cli-runtime/pkg/genericclioptions"
 	"k8s.io/cli-runtime/pkg/genericiooptions"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	kubectl "k8s.io/kubectl/pkg/cmd"
 	cmdutil "k8s.io/kubectl/pkg/cmd/util"
+
+	"github.com/asc/sax/kube/internal/failover"
 )
 
 // kubectlVerbs are kubectl's commands sax k runs as its own: sax k get
@@ -33,6 +36,14 @@ func runKubectl(ctx context.Context, args []string, e Env) (code int) {
 	flags := genericclioptions.NewConfigFlags(true).WithDeprecatedPasswordFlag().WithDiscoveryBurst(300).WithDiscoveryQPS(50.0)
 	if kc := defaultKubeconfig(e); kc != "" {
 		flags.KubeConfig = &kc
+		// this machine's control plane: on to another server if it fails
+		list := filepath.Join(e.DataDir, failover.File)
+		flags.WrapConfigFn = func(c *rest.Config) *rest.Config {
+			if hp, err := failover.HostPort(c.Host); err == nil {
+				failover.Configure(c, failover.New(list, hp))
+			}
+			return c
+		}
 	}
 	cmdutil.BehaviorOnFatal(func(msg string, c int) {
 		if msg != "" {
