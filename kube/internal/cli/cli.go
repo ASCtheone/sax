@@ -29,6 +29,7 @@ const usage = `usage: sax k version                 this module's version
        sax k kubeconfig [--data-dir DIR] the admin's kubeconfig, for kubectl
        sax k agent [--kubeconfig FILE] [--node-name NAME] [--node-ip IP]
                    [--engine SOCKET] [--labels K=V,...] [--pause-image IMAGE]
+                   [--listen ADDR]
                                      run the node agent: register this machine as
                                      a node and run its pods on the sax engine
                                      (default /run/sax/engine.sock, or DOCKER_HOST)

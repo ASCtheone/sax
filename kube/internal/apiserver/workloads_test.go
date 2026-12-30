@@ -82,7 +82,8 @@ func TestPods(t *testing.T) {
 		t.Fatalf("a created pod's status is the server's: %v", m)
 	}
 	expect(t, do(t, h, http.MethodDelete, podsPath+"/p/status", nil), 405, metav1.StatusReasonMethodNotAllowed)
-	expect(t, do(t, h, http.MethodGet, podsPath+"/p/log", nil), 404, metav1.StatusReasonNotFound)
+	expect(t, do(t, h, http.MethodGet, podsPath+"/p/attach", nil), 404, metav1.StatusReasonNotFound)
+	expect(t, do(t, h, http.MethodGet, podsPath+"/s/log", nil), 400, metav1.StatusReasonBadRequest)
 }
 
 func strs(v []any) []string {

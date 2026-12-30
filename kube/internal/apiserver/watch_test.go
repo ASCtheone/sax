@@ -202,6 +202,7 @@ func TestDiscovery(t *testing.T) {
 	}
 	if got := resources("/api/v1"); got != "namespaces Namespace false [ns] <nil>;namespaces/status Namespace false <nil> <nil>;"+
 		"configmaps ConfigMap true [cm] <nil>;pods Pod true [po] [all];pods/status Pod true <nil> <nil>;pods/binding Binding true <nil> <nil>;"+
+		"pods/exec PodExecOptions true <nil> <nil>;pods/log Pod true <nil> <nil>;"+
 		"nodes Node false [no] <nil>;nodes/status Node false <nil> <nil>;secrets Secret true <nil> <nil>" {
 		t.Fatalf("/api/v1 %v", got)
 	}

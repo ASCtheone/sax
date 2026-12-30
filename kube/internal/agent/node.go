@@ -36,7 +36,8 @@ func (a *Agent) nodeStatus(info EngineInfo, engineErr error, old *corev1.NodeSta
 			OSImage: info.OSImage, KernelVersion: info.Kernel, OperatingSystem: orString(info.OS, "linux"),
 			Architecture: archOf(info.Arch),
 		},
-		Addresses: []corev1.NodeAddress{{Type: corev1.NodeHostName, Address: a.opts.NodeName}},
+		Addresses:       []corev1.NodeAddress{{Type: corev1.NodeHostName, Address: a.opts.NodeName}},
+		DaemonEndpoints: corev1.NodeDaemonEndpoints{KubeletEndpoint: corev1.DaemonEndpoint{Port: a.port}},
 	}
 	if a.nodeIP != "" {
 		st.Addresses = append([]corev1.NodeAddress{{Type: corev1.NodeInternalIP, Address: a.nodeIP}}, st.Addresses...)

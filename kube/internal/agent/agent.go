@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"sync"
@@ -27,6 +28,11 @@ type Options struct {
 	NodeIP string
 	// Version is the node's kubelet version, as kubectl shows it.
 	Version string
+	// Listen is the address of the agent's server, for logs and exec
+	// ("" serves none); ClientCAs, if set, are what its clients'
+	// certificates are checked against.
+	Listen    string
+	ClientCAs *x509.CertPool
 	// PauseImage is the pods' sandbox image (default PauseImage).
 	PauseImage string
 	// Labels are put on the node, beside Kubernetes' own.
@@ -73,6 +79,7 @@ type Agent struct {
 	engine Engine
 	objs   Objects
 	nodeIP string
+	port   int32 // the agent's server's
 	pods   corelisters.PodLister
 
 	mu      sync.Mutex
@@ -102,6 +109,11 @@ func (a *Agent) Run(ctx context.Context) error {
 	info, err := a.engine.Info(ctx)
 	if err != nil {
 		return fmt.Errorf("the sax engine: %w", err)
+	}
+	if a.opts.Listen != "" {
+		if a.port, err = a.listen(ctx); err != nil {
+			return fmt.Errorf("serve on %s: %w", a.opts.Listen, err)
+		}
 	}
 	if err := a.register(ctx, info); err != nil {
 		return fmt.Errorf("register node %s: %w", a.opts.NodeName, err)
