@@ -212,13 +212,14 @@ func TestDockerEngine(t *testing.T) {
 		t.Errorf("has %v %v", have, err)
 	}
 	id, err := e.Create(ctx, "k8s_x", ContainerSpec{Image: "app", Env: []string{"A=1"}, NetworkMode: "container:s",
-		Ports: []HostPort{{ContainerPort: 80, HostPort: 8080, Protocol: "TCP"}}, Memory: 64 << 20})
+		Ports: []HostPort{{ContainerPort: 80, HostPort: 8080, Protocol: "TCP"}}, Memory: 64 << 20, Stdin: true, StdinOnce: true})
 	if err != nil || id != "c1" {
 		t.Fatalf("create %q %v", id, err)
 	}
 	body := d.body["POST /containers/create"]
 	hc := body["HostConfig"].(map[string]any)
-	if hc["NetworkMode"] != "container:s" || hc["PortBindings"].(map[string]any)["80/tcp"] == nil || body["Image"] != "app" {
+	if hc["NetworkMode"] != "container:s" || hc["PortBindings"].(map[string]any)["80/tcp"] == nil || body["Image"] != "app" ||
+		body["OpenStdin"] != true || body["StdinOnce"] != true {
 		t.Errorf("create body %v", body)
 	}
 	var apiErr *apiError
