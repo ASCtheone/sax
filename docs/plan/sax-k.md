@@ -181,11 +181,12 @@ Phase 2, step by step (each its own release):
 |---|---|
 | k4.1 | `batch/v1`: Job (NonIndexed and Indexed, parallelism, backoffLimit with the pod failure backoff, activeDeadlineSeconds, suspend, ttlSecondsAfterFinished) and CronJob (schedules in a time zone, concurrency policies, starting deadlines, history limits). |
 | k4.2 | DaemonSet: a pod per eligible node (node selectors, affinity, taints), rolling updates with maxUnavailable or maxSurge, OnDelete, ControllerRevisions for `kubectl rollout history` and `undo`. |
-| k4.3 | StatefulSet (ordered pods, stable names, headless Services, volumeClaimTemplates) and PodDisruptionBudget, with the eviction API. |
-| k4.4 | `kubectl port-forward` and `attach`. |
-| k4.5 | PersistentVolumes and claims, with a local-path provisioner and StorageClasses. |
-| k4.6 | Ingress with a built-in controller, and automatic TLS (ACME). |
-| k4.7 | 3 control-plane servers on Raft (HA), with backup/restore of the store. |
+| k4.3 | StatefulSet: ordered or parallel pods with stable names and hostnames under a headless Service, scaling from the top, rolling updates with a partition, OnDelete, ordinals, ControllerRevisions. (volumeClaimTemplates come with k4.6.) |
+| k4.4 | PodDisruptionBudget and the eviction API, so `kubectl drain` works. |
+| k4.5 | `kubectl port-forward` and `attach`. |
+| k4.6 | PersistentVolumes and claims, with a local-path provisioner and StorageClasses; StatefulSet volumeClaimTemplates. |
+| k4.7 | Ingress with a built-in controller, and automatic TLS (ACME). |
+| k4.8 | 3 control-plane servers on Raft (HA), with backup/restore of the store. |
 
 ## 7. Testing
 

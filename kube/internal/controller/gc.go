@@ -126,7 +126,8 @@ func newGC(client kubernetes.Interface, f informers.SharedInformerFactory, logf 
 		}
 	}
 	for _, owner := range []cache.SharedIndexInformer{f.Apps().V1().Deployments().Informer(), f.Core().V1().Services().Informer(),
-		f.Batch().V1().CronJobs().Informer(), f.Apps().V1().DaemonSets().Informer()} {
+		f.Batch().V1().CronJobs().Informer(), f.Apps().V1().DaemonSets().Informer(),
+		f.Apps().V1().StatefulSets().Informer()} {
 		if _, err := owner.AddEventHandler(cache.ResourceEventHandlerFuncs{DeleteFunc: c.ownerGone}); err != nil {
 			return nil, err
 		}
@@ -138,8 +139,14 @@ func ownerKinds(client kubernetes.Interface, f informers.SharedInformerFactory) 
 	d, rs, pods := f.Apps().V1().Deployments().Lister(), f.Apps().V1().ReplicaSets().Lister(), f.Core().V1().Pods().Lister()
 	svcs := f.Core().V1().Services().Lister()
 	jobs, cron := f.Batch().V1().Jobs().Lister(), f.Batch().V1().CronJobs().Lister()
-	sets := f.Apps().V1().DaemonSets().Lister()
+	sets, stateful := f.Apps().V1().DaemonSets().Lister(), f.Apps().V1().StatefulSets().Lister()
 	return map[string]ownerKind{
+		"apps/v1/StatefulSet": {
+			cached: func(ns, name string) (metav1.Object, error) { return stateful.StatefulSets(ns).Get(name) },
+			get: func(ctx context.Context, ns, name string) (metav1.Object, error) {
+				return client.AppsV1().StatefulSets(ns).Get(ctx, name, metav1.GetOptions{})
+			},
+		},
 		"apps/v1/DaemonSet": {
 			cached: func(ns, name string) (metav1.Object, error) { return sets.DaemonSets(ns).Get(name) },
 			get: func(ctx context.Context, ns, name string) (metav1.Object, error) {
