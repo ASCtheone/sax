@@ -184,7 +184,7 @@ Phase 2, step by step (each its own release):
 | k4.3 | StatefulSet: ordered or parallel pods with stable names and hostnames under a headless Service, scaling from the top, rolling updates with a partition, OnDelete, ordinals, ControllerRevisions. (volumeClaimTemplates come with k4.6.) |
 | k4.4 | PodDisruptionBudget and the eviction API, so `kubectl drain` works. |
 | k4.5 | `kubectl port-forward` (SPDY, and SPDY tunneled through a WebSocket, as kubectl 1.30+ sends it) and `attach` (and so `kubectl run -i`). A forward connects to the pod's IP from its node, so a port the pod binds to 127.0.0.1 only is out of reach. |
-| k4.6 | PersistentVolumes and claims, with a local-path provisioner and StorageClasses; StatefulSet volumeClaimTemplates. |
+| k4.6 | PersistentVolumes, claims and StorageClasses. The binder binds a claim to the smallest available volume that fits (hostPath and local volumes). The built-in default class `local-path` waits for the claim's first pod: the scheduler picks its node, the provisioner makes a directory there, and the pod's later replacements follow the volume. A released local-path volume is deleted by its node's agent once no pod there mounts it. StatefulSet volumeClaimTemplates, with the retention policy. Not yet: claim expansion, snapshots, CSI, and the pvc-protection finalizer. |
 | k4.7 | Ingress with a built-in controller, and automatic TLS (ACME). |
 | k4.8 | 3 control-plane servers on Raft (HA), with backup/restore of the store. |
 

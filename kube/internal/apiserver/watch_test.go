@@ -189,6 +189,7 @@ func TestDiscovery(t *testing.T) {
 		"map[name:policy preferredVersion:map[groupVersion:policy/v1 version:v1] versions:[map[groupVersion:policy/v1 version:v1]]] "+
 		"map[name:coordination.k8s.io preferredVersion:map[groupVersion:coordination.k8s.io/v1 version:v1] versions:[map[groupVersion:coordination.k8s.io/v1 version:v1]]] "+
 		"map[name:node.k8s.io preferredVersion:map[groupVersion:node.k8s.io/v1 version:v1] versions:[map[groupVersion:node.k8s.io/v1 version:v1]]] "+
+		"map[name:storage.k8s.io preferredVersion:map[groupVersion:storage.k8s.io/v1 version:v1] versions:[map[groupVersion:storage.k8s.io/v1 version:v1]]] "+
 		"map[name:discovery.k8s.io preferredVersion:map[groupVersion:discovery.k8s.io/v1 version:v1] versions:[map[groupVersion:discovery.k8s.io/v1 version:v1]]]]" {
 		t.Fatalf("/apis %v", g)
 	}
@@ -207,7 +208,10 @@ func TestDiscovery(t *testing.T) {
 	if got := resources("/api/v1"); got != "namespaces Namespace false [ns] <nil>;namespaces/status Namespace false <nil> <nil>;"+
 		"configmaps ConfigMap true [cm] <nil>;pods Pod true [po] [all];pods/status Pod true <nil> <nil>;pods/attach PodAttachOptions true <nil> <nil>;pods/binding Binding true <nil> <nil>;"+
 		"pods/eviction Eviction true <nil> <nil>;pods/exec PodExecOptions true <nil> <nil>;pods/log Pod true <nil> <nil>;pods/portforward PodPortForwardOptions true <nil> <nil>;"+
-		"nodes Node false [no] <nil>;nodes/status Node false <nil> <nil>;secrets Secret true <nil> <nil>;services Service true [svc] [all];services/status Service true <nil> <nil>" {
+		"nodes Node false [no] <nil>;nodes/status Node false <nil> <nil>;secrets Secret true <nil> <nil>;"+
+		"persistentvolumes PersistentVolume false [pv] <nil>;persistentvolumes/status PersistentVolume false <nil> <nil>;"+
+		"persistentvolumeclaims PersistentVolumeClaim true [pvc] <nil>;persistentvolumeclaims/status PersistentVolumeClaim true <nil> <nil>;"+
+		"services Service true [svc] [all];services/status Service true <nil> <nil>" {
 		t.Fatalf("/api/v1 %v", got)
 	}
 	if got := resources("/apis/apps/v1"); got != "deployments Deployment true [deploy] [all];deployments/status Deployment true <nil> <nil>;deployments/scale Scale true <nil> <nil>;"+

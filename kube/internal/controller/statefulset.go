@@ -232,6 +232,9 @@ func (s *stsSync) step(ctx context.Context) error {
 		if s.ordered && s.unhealthyBesides(p) {
 			return nil
 		}
+		if err := s.condemnClaims(ctx, p); err != nil {
+			return err
+		}
 		if err := s.delete(ctx, p); err != nil || s.ordered {
 			return err
 		}
@@ -289,6 +292,9 @@ func (s *stsSync) revisionFor(n int) (*appsv1.ControllerRevision, *corev1.PodTem
 func (s *stsSync) create(ctx context.Context, n int) error {
 	rev, tmpl := s.revisionFor(n)
 	p := statefulPod(s.set, tmpl, rev.Name, n)
+	if err := s.ensureClaims(ctx, n); err != nil {
+		return err
+	}
 	s.c.exp.expect(s.key, 1, 0)
 	_, err := s.c.client.CoreV1().Pods(s.set.Namespace).Create(ctx, p, metav1.CreateOptions{})
 	if err != nil {
@@ -331,6 +337,7 @@ func statefulPod(set *appsv1.StatefulSet, tmpl *corev1.PodTemplateSpec, revision
 		Spec: t.Spec,
 	}
 	p.Spec.Hostname, p.Spec.Subdomain = name, set.Spec.ServiceName
+	withClaims(p, set, n)
 	return p
 }
 

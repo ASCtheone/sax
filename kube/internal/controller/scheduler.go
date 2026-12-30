@@ -41,6 +41,7 @@ type scheduler struct {
 	pods   corelisters.PodLister
 	nodes  corelisters.NodeLister
 	byNode cache.Indexer
+	vols   schedulerVolumes
 
 	mu sync.Mutex
 	// assumed are pods bound, until the cache sees them bound: they count
@@ -64,6 +65,10 @@ func newScheduler(client kubernetes.Interface, f informers.SharedInformerFactory
 	c := &scheduler{client: client, pods: f.Core().V1().Pods().Lister(), nodes: f.Core().V1().Nodes().Lister(),
 		byNode: pi.GetIndexer(), assumed: map[types.UID]*corev1.Pod{}, waiting: map[string]bool{}}
 	c.loop = newLoop("scheduler", logf, c.sync)
+	var err error
+	if c.vols, err = newSchedulerVolumes(f, c.retry); err != nil {
+		return nil, err
+	}
 	if _, err := pi.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc:    c.podChanged,
 		UpdateFunc: func(_, obj any) { c.podChanged(obj) },
@@ -79,7 +84,7 @@ func newScheduler(client kubernetes.Interface, f informers.SharedInformerFactory
 	}); err != nil {
 		return nil, err
 	}
-	_, err := f.Core().V1().Nodes().Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
+	_, err = f.Core().V1().Nodes().Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc: func(any) { c.retry() }, UpdateFunc: func(any, any) { c.retry() }, DeleteFunc: func(any) { c.retry() },
 	})
 	return c, err
@@ -136,7 +141,20 @@ func (c *scheduler) sync(ctx context.Context, k string) error {
 	if err != nil {
 		return err
 	}
-	best, why := c.choose(p, nodes)
+	st := c.vols.state(p)
+	var best *corev1.Node
+	why := st.why
+	if why == "" {
+		best, why = c.choose(p, nodes, st)
+	}
+	if best != nil && len(st.delayed) > 0 {
+		// its volumes are made on best first; it is bound there once
+		// they are, when the claims' changes bring it back
+		c.mu.Lock()
+		c.waiting[k] = true
+		c.mu.Unlock()
+		return c.selectNode(ctx, st.delayed, best.Name)
+	}
 	if best == nil {
 		c.mu.Lock()
 		c.waiting[k] = true
@@ -219,12 +237,16 @@ func (c *scheduler) onNode(node string) []*corev1.Pod {
 }
 
 // choose is the node that fits p best, or nil and why none does.
-func (c *scheduler) choose(p *corev1.Pod, nodes []*corev1.Node) (*corev1.Node, string) {
+func (c *scheduler) choose(p *corev1.Pod, nodes []*corev1.Node, st claimState) (*corev1.Node, string) {
 	reasons := map[string]int{}
 	var fits []candidate
 	for _, n := range nodes {
 		on := c.onNode(n.Name)
-		if why := filter(p, n, on); why != "" {
+		why := st.allows(n)
+		if why == "" {
+			why = filter(p, n, on)
+		}
+		if why != "" {
 			reasons[why]++
 			continue
 		}

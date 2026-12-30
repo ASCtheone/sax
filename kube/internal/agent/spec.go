@@ -38,6 +38,8 @@ type Objects interface {
 	// Services are the services a pod in ns sees: its namespace's and
 	// the default one's.
 	Services(ctx context.Context, ns string) ([]corev1.Service, error)
+	// ClaimVolume is the volume bound to a PersistentVolumeClaim.
+	ClaimVolume(ctx context.Context, ns, claim string) (*corev1.PersistentVolume, error)
 }
 
 // containerName is the engine's name for a pod's container: Kubernetes'
@@ -129,7 +131,11 @@ func containerSpec(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.C
 	if s.User == "" && p.Spec.SecurityContext != nil {
 		s.User = user(p.Spec.SecurityContext.RunAsUser, p.Spec.SecurityContext.RunAsGroup)
 	}
-	s.Binds, s.Tmpfs, err = mounts(p, c)
+	claims, err := claimPaths(ctx, objs, p, c)
+	if err != nil {
+		return s, err
+	}
+	s.Binds, s.Tmpfs, err = mounts(p, c, claims)
 	return s, err
 }
 
@@ -143,10 +149,38 @@ func user(uid, gid *int64) string {
 	return fmt.Sprintf("%d:%d", *uid, *gid)
 }
 
+// claimPaths are the node paths of the volumes bound to the claims c
+// mounts, by volume name.
+func claimPaths(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.Container) (map[string]string, error) {
+	used := map[string]bool{}
+	for _, m := range c.VolumeMounts {
+		used[m.Name] = true
+	}
+	out := map[string]string{}
+	for _, v := range p.Spec.Volumes {
+		if v.PersistentVolumeClaim == nil || !used[v.Name] {
+			continue
+		}
+		pv, err := objs.ClaimVolume(ctx, p.Namespace, v.PersistentVolumeClaim.ClaimName)
+		if err != nil {
+			return nil, fmt.Errorf("volume %q: %w", v.Name, err)
+		}
+		switch {
+		case pv.Spec.HostPath != nil:
+			out[v.Name] = pv.Spec.HostPath.Path
+		case pv.Spec.Local != nil:
+			out[v.Name] = pv.Spec.Local.Path
+		default:
+			return nil, fmt.Errorf("volume %q: persistent volume %s isn't a hostPath or local one", v.Name, pv.Name)
+		}
+	}
+	return out, nil
+}
+
 // mounts are c's volume mounts: engine volumes for emptyDir, ConfigMap
-// and Secret volumes, host paths for hostPath, tmpfs for memory-backed
-// emptyDirs.
-func mounts(p *corev1.Pod, c *corev1.Container) ([]string, map[string]string, error) {
+// and Secret volumes, host paths for hostPath and for claims (claims,
+// by volume name), tmpfs for memory-backed emptyDirs.
+func mounts(p *corev1.Pod, c *corev1.Container, claims map[string]string) ([]string, map[string]string, error) {
 	vols := map[string]*corev1.Volume{}
 	for i := range p.Spec.Volumes {
 		vols[p.Spec.Volumes[i].Name] = &p.Spec.Volumes[i]
@@ -172,12 +206,17 @@ func mounts(p *corev1.Pod, c *corev1.Container) ([]string, map[string]string, er
 			continue
 		case v.HostPath != nil:
 			src = v.HostPath.Path
+		case v.PersistentVolumeClaim != nil:
+			src = claims[v.Name]
+			if src == "" {
+				return nil, nil, fmt.Errorf("volume %q: its claim has no volume", v.Name)
+			}
 		case v.EmptyDir != nil, v.ConfigMap != nil, v.Secret != nil:
 		default:
-			return nil, nil, fmt.Errorf("volume %q: only emptyDir, hostPath, configMap and secret volumes are supported yet", v.Name)
+			return nil, nil, fmt.Errorf("volume %q: only emptyDir, hostPath, configMap, secret and persistentVolumeClaim volumes are supported yet", v.Name)
 		}
 		bind := src + ":" + m.MountPath
-		if m.ReadOnly || v.ConfigMap != nil || v.Secret != nil {
+		if m.ReadOnly || v.ConfigMap != nil || v.Secret != nil || v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ReadOnly {
 			bind += ":ro"
 		}
 		binds = append(binds, bind)

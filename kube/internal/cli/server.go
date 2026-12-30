@@ -68,6 +68,9 @@ func server(ctx context.Context, args []string, e Env) error {
 	if err := srv.Init(); err != nil {
 		return err
 	}
+	if err := srv.EnsureStorageClass(); err != nil {
+		return err
+	}
 	hosts := hostsFor(host, *hostList)
 	if addr, ok := advertiseAddr(*advertise, hosts, port); ok {
 		if err := srv.EnsureAPIService(addr); err != nil {

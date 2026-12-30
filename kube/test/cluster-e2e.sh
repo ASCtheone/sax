@@ -97,7 +97,7 @@ for n in $nodes; do
 done
 say "3 machines with sax installed"
 
-# 1. init on node-1: short grace periods, for step 11
+# 1. init on node-1: short grace periods, for step 12
 on 1 "sax k init --node-ip $(ip_of 1) --server-args '--node-grace-period=20s --default-toleration-seconds=20'" >"$work/init" ||
 	dump "sax k init"
 cat "$work/init" | sed -E 's/--token [a-z0-9.]+/--token <token>/'
@@ -270,7 +270,51 @@ until_ok 120 "db scaled down to db-0" "[ \"\$(kubectl --kubeconfig $kc get pods 
 k delete sts/db svc/db >/dev/null
 say "a statefulset: ordered pods with stable names"
 
-# 9. drain node-3 under a disruption budget: its pods are evicted one at
+# 9. a persistent volume: a StatefulSet's claim, provisioned by the
+# default local-path class on the node its pod went to, keeps its data
+# when the pod is replaced; deleted with the claim, its directory goes
+cat <<'YAML' | k apply -f - >/dev/null
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: vol}
+spec:
+  serviceName: vol
+  replicas: 1
+  selector: {matchLabels: {app: vol}}
+  template:
+    metadata: {labels: {app: vol}}
+    spec:
+      terminationGracePeriodSeconds: 1
+      containers:
+      - name: c
+        image: mirror.gcr.io/library/busybox:1.36
+        command: [sh, -c, '[ -s /data/stamp ] || cat /proc/sys/kernel/random/uuid > /data/stamp; exec sleep 3600']
+        volumeMounts: [{name: data, mountPath: /data}]
+  volumeClaimTemplates:
+  - metadata: {name: data}
+    spec:
+      accessModes: [ReadWriteOnce]
+      resources: {requests: {storage: 64Mi}}
+YAML
+k rollout status sts/vol --timeout=180s >/dev/null || dump "the statefulset with a volume"
+[ "$(k get pvc data-vol-0 -o jsonpath='{.status.phase} {.spec.storageClassName}')" = "Bound local-path" ] || dump "the claim data-vol-0"
+pv=$(k get pvc data-vol-0 -o jsonpath='{.spec.volumeName}')
+host=$(k get pod vol-0 -o jsonpath='{.spec.nodeName}')
+[ "$(k get pv "$pv" -o jsonpath='{.spec.nodeAffinity.required.nodeSelectorTerms[0].matchExpressions[0].values[0]}')" = "$host" ] ||
+	dump "volume $pv isn't on $host"
+stamp=$(k exec vol-0 -- cat /data/stamp)
+[ -n "$stamp" ] || dump "nothing written to the volume"
+k delete pod vol-0 --wait=false >/dev/null
+until_ok 120 "vol-0 back with its data" "[ \"\$(kubectl --kubeconfig $kc exec vol-0 -- cat /data/stamp)\" = '$stamp' ]"
+dir=$(k get pv "$pv" -o jsonpath='{.spec.hostPath.path}')
+k delete sts/vol >/dev/null
+until_ok 60 "vol-0 gone" "! kubectl --kubeconfig $kc get pod vol-0"
+k delete pvc data-vol-0 >/dev/null
+until_ok 60 "volume $pv reclaimed" "! kubectl --kubeconfig $kc get pv $pv"
+on "${host#node-}" "[ ! -e '$dir' ]" || dump "$dir is still on $host"
+say "a persistent volume, provisioned, kept across pods, reclaimed"
+
+# 10. drain node-3 under a disruption budget: its pods are evicted one at
 # a time, web keeps its replicas available, then node-3 comes back
 k create pdb web --selector=app=web,variant=ctr --max-unavailable=1 >/dev/null
 until_ok 60 "web's budget counted" "[ \"\$(kubectl --kubeconfig $kc get pdb web -o jsonpath='{.status.expectedPods}')\" = 6 ]"
@@ -282,7 +326,7 @@ k uncordon node-3 >/dev/null
 k delete pdb web >/dev/null
 say "node-3 drained under a disruption budget and back"
 
-# 10. a node port on every node's address
+# 11. a node port on every node's address
 k expose deploy/web --name web-np --type NodePort --port 80 --target-port 8080 >/dev/null
 np=$(k get svc web-np -o jsonpath='{.spec.ports[0].nodePort}')
 for n in $nodes; do
@@ -290,7 +334,7 @@ for n in $nodes; do
 done
 say "node port $np answers on all 3 nodes"
 
-# 11. lose node-2: NotReady, its pods back on node-1 and node-3, the
+# 12. lose node-2: NotReady, its pods back on node-1 and node-3, the
 # service still answering
 docker stop "$(node 2)" >/dev/null
 until_ok 90 "node-2 NotReady" "kubectl --kubeconfig $kc get node node-2 --no-headers | grep -q NotReady"
@@ -299,11 +343,11 @@ until_ok 180 "node-2's pods replaced" "! kubectl --kubeconfig $kc get pods -l va
 k exec client -- sh -c 'for i in $(seq 20); do wget -q -T 2 -O /dev/null http://web/ || exit 1; done' || dump "the service without node-2"
 say "node-2 lost: its pods moved, the service kept answering"
 
-# 12. sax k get and delete do what kubectl does
+# 13. sax k get and delete do what kubectl does
 [ "$(sk get deploy web -o jsonpath='{.spec.replicas}')" = 6 ] || dump "sax k get"
 sk delete -f /root/web.yaml >/dev/null || dump "sax k delete"
 until_ok 120 "web's pods gone" "[ -z \"\$(kubectl --kubeconfig $kc get pods -l app=web -o name --field-selector spec.nodeName!=node-2)\" ]"
-# 13. a Job runs to completion, a CronJob starts one on its schedule
+# 14. a Job runs to completion, a CronJob starts one on its schedule
 cat <<'YAML' | k apply -f - >/dev/null
 apiVersion: batch/v1
 kind: Job
