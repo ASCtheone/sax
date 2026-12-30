@@ -37,9 +37,13 @@ eventually() { # eventually WANT CMD...: CMD's output comes to contain WANT
 	done
 }
 # kubelet NS: until k1's node agent, mark NS's pending pods that are
-# bound to a node running and ready, as the node would
+# bound to a node running and ready, and finish deleting terminating ones,
+# as the node would
 kubelet() {
 	while :; do
+		for p in $(kubectl -n "$1" get pods -o 'jsonpath={range .items[?(@.metadata.deletionTimestamp)]}{.metadata.name}{" "}{end}' 2>/dev/null); do
+			kubectl -n "$1" delete pod "$p" --grace-period=0 --force >/dev/null 2>&1 || true
+		done
 		now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 		for pn in $(kubectl -n "$1" get pods -o 'jsonpath={range .items[?(@.status.phase=="Pending")]}{.metadata.name}={.spec.nodeName}{" "}{end}' 2>/dev/null); do
 			p=${pn%%=*}
@@ -142,6 +146,9 @@ check 'node/node-1 uncordoned' kubectl uncordon node-1
 eventually 'node-1' kubectl -n demo get pod box -o 'jsonpath={.spec.nodeName}'
 
 check 'replicaset.apps/keep-' kubectl -n demo get all
+check 'secret/creds created' kubectl -n demo create secret generic creds --from-literal=user=admin
+check 'Opaque   1' kubectl -n demo get secret creds
+check 'YWRtaW4=' kubectl -n demo get secret creds -o 'jsonpath={.data.user}'
 check 'pod "box" deleted' kubectl -n demo delete pod box
 kill $kpid 2>/dev/null || true
 wait $kpid 2>/dev/null || true

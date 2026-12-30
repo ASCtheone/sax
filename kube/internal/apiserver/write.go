@@ -265,6 +265,7 @@ func (s *Server) update(t target, o writeOptions, mutate func(cur runtime.Object
 		m.SetUID(cm.GetUID())
 		m.SetCreationTimestamp(cm.GetCreationTimestamp())
 		m.SetDeletionTimestamp(cm.GetDeletionTimestamp())
+		m.SetDeletionGracePeriodSeconds(cm.GetDeletionGracePeriodSeconds())
 		m.SetGeneration(cm.GetGeneration())
 		m.SetResourceVersion(cm.GetResourceVersion())
 		if obj, err = keepServerFields(t, obj, cur); err != nil {
@@ -299,10 +300,21 @@ func (s *Server) delete(w http.ResponseWriter, r *http.Request, t target) {
 		writeStatus(w, err)
 		return
 	}
-	pre, policy, err := deleteOptions(r)
+	pre, policy, grace, err := deleteOptions(r)
 	if err != nil {
 		writeStatus(w, err)
 		return
+	}
+	if t.res.plural == "pods" {
+		obj, going, err := s.terminatePod(t, pre, grace, o)
+		if err != nil {
+			writeStatus(w, err)
+			return
+		}
+		if going { // its node stops it, then deletes it
+			s.writeObject(w, r, t.res, http.StatusOK, obj)
+			return
+		}
 	}
 	if t.res.plural == "namespaces" {
 		obj, err := s.deleteNamespace(t, pre, o)
@@ -329,19 +341,28 @@ func (s *Server) delete(w http.ResponseWriter, r *http.Request, t target) {
 // Background so far: the owner goes at once, its dependents after.
 var propagationPolicies = []metav1.DeletionPropagation{metav1.DeletePropagationBackground, metav1.DeletePropagationForeground, metav1.DeletePropagationOrphan}
 
-// deleteOptions reads DeleteOptions' preconditions and propagation policy
-// from the body, and the policy from the query.
-func deleteOptions(r *http.Request) (*metav1.Preconditions, metav1.DeletionPropagation, error) {
-	policy := metav1.DeletionPropagation(r.URL.Query().Get("propagationPolicy"))
+// deleteOptions reads DeleteOptions' preconditions, propagation policy
+// and grace period from the body, and the policy and grace period from the
+// query.
+func deleteOptions(r *http.Request) (*metav1.Preconditions, metav1.DeletionPropagation, *int64, error) {
+	q := r.URL.Query()
+	policy := metav1.DeletionPropagation(q.Get("propagationPolicy"))
 	body, err := bodyJSON(r)
 	if err != nil {
-		return nil, "", err
+		return nil, "", nil, err
 	}
 	var opts metav1.DeleteOptions
 	if len(bytes.TrimSpace(body)) > 0 {
 		if err := json.Unmarshal(body, &opts); err != nil {
-			return nil, "", apierrors.NewBadRequest("decode the DeleteOptions: " + err.Error())
+			return nil, "", nil, apierrors.NewBadRequest("decode the DeleteOptions: " + err.Error())
 		}
+	}
+	if g := q.Get("gracePeriodSeconds"); g != "" && opts.GracePeriodSeconds == nil {
+		n, err := strconv.ParseInt(g, 10, 64)
+		if err != nil {
+			return nil, "", nil, apierrors.NewBadRequest(fmt.Sprintf("invalid gracePeriodSeconds %q", g))
+		}
+		opts.GracePeriodSeconds = &n
 	}
 	if opts.PropagationPolicy != nil {
 		policy = *opts.PropagationPolicy
@@ -350,9 +371,9 @@ func deleteOptions(r *http.Request) (*metav1.Preconditions, metav1.DeletionPropa
 		policy = metav1.DeletePropagationOrphan
 	}
 	if policy != "" && !slices.Contains(propagationPolicies, policy) {
-		return nil, "", apierrors.NewBadRequest(fmt.Sprintf("propagationPolicy %q is not one of %v", policy, propagationPolicies))
+		return nil, "", nil, apierrors.NewBadRequest(fmt.Sprintf("propagationPolicy %q is not one of %v", policy, propagationPolicies))
 	}
-	return opts.Preconditions, policy, nil
+	return opts.Preconditions, policy, opts.GracePeriodSeconds, nil
 }
 
 // remove deletes an object, checking the preconditions, and returns it as

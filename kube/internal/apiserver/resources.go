@@ -96,7 +96,7 @@ var verbs = metav1.Verbs{"create", "delete", "get", "list", "patch", "update", "
 
 // resources is what the server serves, in discovery's order.
 func resources() []*resource {
-	return []*resource{namespaces(), configMaps(), pods(), nodes(), deployments(), replicaSets(), leases()}
+	return []*resource{namespaces(), configMaps(), pods(), nodes(), secrets(), deployments(), replicaSets(), leases()}
 }
 
 func namespaces() *resource {
@@ -141,6 +141,59 @@ func configMaps() *resource {
 		cells: func(obj runtime.Object) []any {
 			cm := obj.(*corev1.ConfigMap)
 			return []any{strconv.Itoa(len(cm.Data) + len(cm.BinaryData))}
+		},
+	}
+}
+
+// secrets are like ConfigMaps, for what is secret: their data is bytes
+// (base64 in JSON), and stringData is merged into it on write.
+func secrets() *resource {
+	return &resource{
+		gvk:    corev1.SchemeGroupVersion.WithKind("Secret"),
+		plural: "secrets", singular: "secret", namespaced: true,
+		newObj:    func() runtime.Object { return &corev1.Secret{} },
+		validName: apivalidation.NameIsDNSSubdomain,
+		prepare: func(obj, _ runtime.Object) {
+			sec := obj.(*corev1.Secret)
+			if sec.Type == "" {
+				sec.Type = corev1.SecretTypeOpaque
+			}
+			if len(sec.StringData) > 0 && sec.Data == nil {
+				sec.Data = map[string][]byte{}
+			}
+			for k, v := range sec.StringData {
+				sec.Data[k] = []byte(v)
+			}
+			sec.StringData = nil
+		},
+		validate: func(obj, old runtime.Object) field.ErrorList {
+			sec := obj.(*corev1.Secret)
+			var errs field.ErrorList
+			size := 0
+			for k, v := range sec.Data {
+				for _, msg := range validation.IsConfigMapKey(k) {
+					errs = append(errs, field.Invalid(field.NewPath("data").Key(k), k, msg))
+				}
+				size += len(v)
+			}
+			if size > maxConfigMapSize {
+				errs = append(errs, field.TooLong(field.NewPath("data"), "", maxConfigMapSize))
+			}
+			if o, ok := old.(*corev1.Secret); ok && o.Type != sec.Type {
+				errs = append(errs, field.Invalid(field.NewPath("type"), sec.Type, "field is immutable"))
+			}
+			return errs
+		},
+		fields: func(obj runtime.Object) fields.Set {
+			return fields.Set{"type": string(obj.(*corev1.Secret).Type)}
+		},
+		columns: []metav1.TableColumnDefinition{
+			{Name: "Type", Type: "string", Description: "The secret's type."},
+			{Name: "Data", Type: "string", Description: "The number of keys."},
+		},
+		cells: func(obj runtime.Object) []any {
+			sec := obj.(*corev1.Secret)
+			return []any{string(sec.Type), strconv.Itoa(len(sec.Data))}
 		},
 	}
 }

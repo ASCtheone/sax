@@ -117,6 +117,11 @@ func (c *cluster) kubelet() {
 			if err == nil {
 				for i := range pods.Items {
 					p := &pods.Items[i]
+					if p.DeletionTimestamp != nil { // stopped: done
+						zero := int64(0)
+						_ = c.client.CoreV1().Pods(p.Namespace).Delete(ctx, p.Name, metav1.DeleteOptions{GracePeriodSeconds: &zero})
+						continue
+					}
 					if p.Status.Phase != corev1.PodPending || p.Spec.NodeName == "" {
 						continue
 					}
