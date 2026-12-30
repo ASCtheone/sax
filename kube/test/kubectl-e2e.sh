@@ -150,6 +150,11 @@ check 'secret/creds created' kubectl -n demo create secret generic creds --from-
 check 'Opaque   1' kubectl -n demo get secret creds
 check 'YWRtaW4=' kubectl -n demo get secret creds -o 'jsonpath={.data.user}'
 check 'pod "box" deleted' kubectl -n demo delete pod box
+check 'saxvm   saxvm' kubectl get runtimeclass
+check 'pod/micro created' kubectl -n demo run micro --image=nginx --overrides='{"spec":{"runtimeClassName":"saxvm"}}'
+check '64Mi' kubectl -n demo get pod micro -o 'jsonpath={.spec.overhead.memory}'
+eventually "didn't match Pod's node affinity/selector" kubectl -n demo get pod micro -o 'jsonpath={.status.conditions[0].message}'
+check 'RuntimeClass "nope" not found' sh -c "kubectl -n demo run nope --image=nginx --overrides='{\"spec\":{\"runtimeClassName\":\"nope\"}}' 2>&1 || true"
 kill $kpid 2>/dev/null || true
 wait $kpid 2>/dev/null || true
 check 'namespace "demo" deleted' kubectl delete ns demo

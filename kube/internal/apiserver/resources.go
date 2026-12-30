@@ -27,6 +27,9 @@ type resource struct {
 	// prepare sets defaults and server-owned fields on create (old nil)
 	// and update.
 	prepare func(obj, old runtime.Object)
+	// admit checks and completes a new object with what else the server
+	// has (a pod's RuntimeClass), after prepare.
+	admit func(s *Server, obj runtime.Object) error
 	// validate checks the object, on create (old nil) and update.
 	validate func(obj, old runtime.Object) field.ErrorList
 	// columns and cells are kubectl get's table, after the name.
@@ -96,7 +99,7 @@ var verbs = metav1.Verbs{"create", "delete", "get", "list", "patch", "update", "
 
 // resources is what the server serves, in discovery's order.
 func resources() []*resource {
-	return []*resource{namespaces(), configMaps(), pods(), nodes(), secrets(), deployments(), replicaSets(), leases()}
+	return []*resource{namespaces(), configMaps(), pods(), nodes(), secrets(), deployments(), replicaSets(), leases(), runtimeClasses()}
 }
 
 func namespaces() *resource {

@@ -50,7 +50,7 @@ func TestList(t *testing.T) {
 		{"labelSelector=tier+in+(even)", cms, []string{"c0", "c2", "c4"}},
 		{"fieldSelector=metadata.name%3Dc2", cms, []string{"c2"}},
 		{"fieldSelector=metadata.namespace%3Dkube-system", "/api/v1/configmaps", []string{"sys"}},
-		{"resourceVersion=6&resourceVersionMatch=Exact", cms, []string{"c0", "c1"}},
+		{"resourceVersion=8&resourceVersionMatch=Exact", cms, []string{"c0", "c1"}},
 		{"resourceVersion=0", cms, []string{"c0", "c1", "c2", "c3", "c4"}},
 	} {
 		m := expect(t, do(t, h, http.MethodGet, c.path+"?"+c.query, nil), 200, "")
@@ -59,7 +59,7 @@ func TestList(t *testing.T) {
 		}
 	}
 	m := expect(t, do(t, h, http.MethodGet, "/api/v1/namespaces", nil), 200, "")
-	if got := names(m); !reflect.DeepEqual(got, []string{"default", "kube-node-lease", "kube-public", "kube-system"}) || dig(m, "metadata", "resourceVersion") != "10" {
+	if got := names(m); !reflect.DeepEqual(got, []string{"default", "kube-node-lease", "kube-public", "kube-system"}) || dig(m, "metadata", "resourceVersion") != "12" {
 		t.Errorf("namespaces = %v %v", got, m["metadata"])
 	}
 	for name, q := range map[string]string{
@@ -123,14 +123,14 @@ func TestListPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(t, do(t, h, http.MethodGet, cms+"?limit=5&continue="+url.QueryEscape(cont), nil), 410, metav1.StatusReasonExpired)
-	expect(t, do(t, h, http.MethodGet, cms+"?resourceVersion=6&resourceVersionMatch=Exact", nil), 410, metav1.StatusReasonExpired)
+	expect(t, do(t, h, http.MethodGet, cms+"?resourceVersion=8&resourceVersionMatch=Exact", nil), 410, metav1.StatusReasonExpired)
 }
 
 func TestTables(t *testing.T) {
 	_, h := testServer(t)
 	seed(t, h)
 	m := expect(t, do(t, h, http.MethodGet, cms+"?limit=2", nil, "Accept", tableAccept), 200, "")
-	if m["kind"] != "Table" || dig(m, "metadata", "continue") == "" || dig(m, "metadata", "resourceVersion") != "10" {
+	if m["kind"] != "Table" || dig(m, "metadata", "continue") == "" || dig(m, "metadata", "resourceVersion") != "12" {
 		t.Fatalf("table %v", m)
 	}
 	var cols []string

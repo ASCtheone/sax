@@ -38,6 +38,10 @@ type worker struct {
 	backoff map[string]time.Time
 	failed  bool // an init container failed and won't run again
 	started time.Time
+	// runtime is the pod's runtime handler, once known; vm: each of its
+	// containers runs in its own micro-VM, without a sandbox
+	runtime string
+	vm      bool
 }
 
 func newWorker(a *Agent, uid types.UID) *worker {
@@ -85,7 +89,9 @@ func (w *worker) sync(ctx context.Context, p *corev1.Pod) (bool, error) {
 		return false, err
 	}
 	if !w.terminal(p) {
-		if err := w.vol.ensure(ctx, p); err != nil {
+		if err := w.resolveRuntime(ctx, p); err != nil {
+			w.waitAll(p, "ContainerCreating", err.Error())
+		} else if err := w.vol.ensure(ctx, p); err != nil {
 			w.waitAll(p, "ContainerCreating", err.Error())
 		} else if err := w.step(ctx, p); err != nil {
 			return false, err
@@ -97,6 +103,30 @@ func (w *worker) sync(ctx context.Context, p *corev1.Pod) (bool, error) {
 		}
 	}
 	return false, w.writeStatus(ctx, p)
+}
+
+// resolveRuntime finds the pod's runtime handler: runc, or saxvm where
+// the engine has a micro-VM runtime.
+func (w *worker) resolveRuntime(ctx context.Context, p *corev1.Pod) error {
+	if w.runtime != "" {
+		return nil
+	}
+	handler := RuntimeRunc
+	if rc := p.Spec.RuntimeClassName; rc != nil && *rc != "" {
+		h, err := w.a.objs.RuntimeHandler(ctx, *rc)
+		if err != nil {
+			return fmt.Errorf("runtime class %s: %w", *rc, err)
+		}
+		handler = h
+	}
+	switch {
+	case handler == RuntimeSaxVM && !w.a.vm:
+		return fmt.Errorf("this node's engine has no micro-VM runtime for runtime class %s", *p.Spec.RuntimeClassName)
+	case handler != RuntimeRunc && handler != RuntimeSaxVM:
+		return fmt.Errorf("runtime handler %q isn't supported (only %s and %s are)", handler, RuntimeRunc, RuntimeSaxVM)
+	}
+	w.runtime, w.vm = handler, handler == RuntimeSaxVM
+	return nil
 }
 
 // refresh reads the state of the containers it runs.
@@ -126,11 +156,13 @@ func (w *worker) refresh(ctx context.Context) error {
 
 // step starts what should run next.
 func (w *worker) step(ctx context.Context, p *corev1.Pod) error {
-	if err := w.ensureSandbox(ctx, p); err != nil {
-		return err
-	}
-	if w.sandbox == nil || !w.sandbox.state.Running {
-		return nil
+	if !w.vm {
+		if err := w.ensureSandbox(ctx, p); err != nil {
+			return err
+		}
+		if w.sandbox == nil || !w.sandbox.state.Running {
+			return nil
+		}
 	}
 	if !w.initsDone(p) {
 		return w.stepInits(ctx, p)
@@ -265,7 +297,11 @@ func (w *worker) start(ctx context.Context, p *corev1.Pod, c *corev1.Container, 
 		w.backoff[c.Name] = w.a.now().Add(w.a.backoffFor(attempt))
 		return nil
 	}
-	spec, err := containerSpec(ctx, w.a.objs, p, c, w.sandbox.id, w.podIP(), attempt, init)
+	sandboxID := ""
+	if !w.vm {
+		sandboxID = w.sandbox.id
+	}
+	spec, err := containerSpec(ctx, w.a.objs, p, c, sandboxID, w.podIP(), attempt, init)
 	if err != nil {
 		w.waiting[c.Name] = corev1.ContainerStateWaiting{Reason: "CreateContainerConfigError", Message: err.Error()}
 		return nil
@@ -299,11 +335,24 @@ func (w *worker) start(ctx context.Context, p *corev1.Pod, c *corev1.Container, 
 	return nil
 }
 
-func (w *worker) podIP() string {
-	if w.sandbox == nil {
-		return ""
+// network is the run that holds the pod's network: its sandbox, or a
+// micro-VM pod's container.
+func (w *worker) network() *run {
+	if w.vm {
+		for _, r := range w.main {
+			return r // its only one
+		}
+		return nil
 	}
-	return w.sandbox.state.IP
+	return w.sandbox
+}
+
+// podIP is the pod's IP while its network is up.
+func (w *worker) podIP() string {
+	if r := w.network(); r != nil && r.state.Running {
+		return r.state.IP
+	}
+	return ""
 }
 
 // waitAll sets why the pod's containers wait.

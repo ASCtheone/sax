@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"sort"
 	"strings"
 
 	corev1 "k8s.io/api/core/v1"
@@ -19,33 +20,80 @@ const defaultMaxPods = 110
 // container's request defaults to its limit; init containers run before
 // the rest, so a pod needs the larger of the two phases; plus its
 // overhead.
-type requests struct{ cpu, memory int64 }
+type requests struct {
+	cpu, memory int64
+	// other are extended resources (a node's micro-VMs, devices), by name
+	other map[corev1.ResourceName]int64
+}
 
-func podRequests(p *corev1.Pod) requests {
-	need := func(c *corev1.Container, name corev1.ResourceName) resource.Quantity {
-		if q, ok := c.Resources.Requests[name]; ok {
-			return q
-		}
-		return c.Resources.Limits[name]
+// extended is whether name is an extended resource: neither CPU nor
+// memory nor one of the node's own (pods, storage, huge pages).
+func extended(name corev1.ResourceName) bool {
+	switch name {
+	case corev1.ResourceCPU, corev1.ResourceMemory, corev1.ResourcePods, corev1.ResourceEphemeralStorage, corev1.ResourceStorage:
+		return false
 	}
+	return !strings.HasPrefix(string(name), corev1.ResourceHugePagesPrefix)
+}
+
+// add adds what a container (or the pod's overhead) asks: its requests,
+// or its limits where it asks nothing; with max instead of a sum (for
+// init containers, which run one at a time).
+func (r *requests) add(asked, limits corev1.ResourceList, max_ bool) {
+	merge := func(cur, v int64) int64 {
+		if max_ {
+			return max(cur, v)
+		}
+		return cur + v
+	}
+	names := map[corev1.ResourceName]bool{}
+	for n := range asked {
+		names[n] = true
+	}
+	for n := range limits {
+		names[n] = true
+	}
+	for n := range names {
+		q, ok := asked[n]
+		if !ok {
+			q = limits[n]
+		}
+		switch {
+		case n == corev1.ResourceCPU:
+			r.cpu = merge(r.cpu, q.MilliValue())
+		case n == corev1.ResourceMemory:
+			r.memory = merge(r.memory, q.Value())
+		case extended(n):
+			if r.other == nil {
+				r.other = map[corev1.ResourceName]int64{}
+			}
+			r.other[n] = merge(r.other[n], q.Value())
+		}
+	}
+}
+
+// podRequests is what p asks of a node: its containers' requests, or
+// its init containers' if one asks more, and its overhead.
+func podRequests(p *corev1.Pod) requests {
 	var main, initMax requests
 	for i := range p.Spec.Containers {
-		cpu, mem := need(&p.Spec.Containers[i], corev1.ResourceCPU), need(&p.Spec.Containers[i], corev1.ResourceMemory)
-		main.cpu += cpu.MilliValue()
-		main.memory += mem.Value()
+		c := &p.Spec.Containers[i]
+		main.add(c.Resources.Requests, c.Resources.Limits, false)
 	}
 	for i := range p.Spec.InitContainers {
-		cpu, mem := need(&p.Spec.InitContainers[i], corev1.ResourceCPU), need(&p.Spec.InitContainers[i], corev1.ResourceMemory)
-		initMax.cpu = max(initMax.cpu, cpu.MilliValue())
-		initMax.memory = max(initMax.memory, mem.Value())
+		c := &p.Spec.InitContainers[i]
+		initMax.add(c.Resources.Requests, c.Resources.Limits, true)
 	}
 	r := requests{cpu: max(main.cpu, initMax.cpu), memory: max(main.memory, initMax.memory)}
-	if q, ok := p.Spec.Overhead[corev1.ResourceCPU]; ok {
-		r.cpu += q.MilliValue()
+	for _, src := range []map[corev1.ResourceName]int64{main.other, initMax.other} {
+		for n, v := range src {
+			if r.other == nil {
+				r.other = map[corev1.ResourceName]int64{}
+			}
+			r.other[n] = max(r.other[n], v)
+		}
 	}
-	if q, ok := p.Spec.Overhead[corev1.ResourceMemory]; ok {
-		r.memory += q.Value()
-	}
+	r.add(p.Spec.Overhead, nil, false)
 	return r
 }
 
@@ -78,6 +126,12 @@ func used(on []*corev1.Pod) requests {
 		r := podRequests(o)
 		u.cpu += r.cpu
 		u.memory += r.memory
+		for n, v := range r.other {
+			if u.other == nil {
+				u.other = map[corev1.ResourceName]int64{}
+			}
+			u.other[n] += v
+		}
 	}
 	return u
 }
@@ -96,6 +150,24 @@ func fits(p *corev1.Pod, n *corev1.Node, on []*corev1.Pod) string {
 	}
 	if mem > 0 && need.memory > 0 && have.memory+need.memory > mem {
 		short = append(short, "Insufficient memory")
+	}
+	names := make([]string, 0, len(need.other))
+	for name := range need.other {
+		names = append(names, string(name))
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		rn := corev1.ResourceName(name)
+		if need.other[rn] == 0 {
+			continue
+		}
+		q, ok := n.Status.Allocatable[rn]
+		if !ok {
+			q = n.Status.Capacity[rn]
+		}
+		if have.other[rn]+need.other[rn] > q.Value() {
+			short = append(short, "Insufficient "+name)
+		}
 	}
 	return strings.Join(short, ", ")
 }

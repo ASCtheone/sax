@@ -33,6 +33,8 @@ const PauseImage = "registry.k8s.io/pause:3.10"
 type Objects interface {
 	ConfigMap(ctx context.Context, ns, name string) (*corev1.ConfigMap, error)
 	Secret(ctx context.Context, ns, name string) (*corev1.Secret, error)
+	// RuntimeHandler is a RuntimeClass's handler.
+	RuntimeHandler(ctx context.Context, class string) (string, error)
 }
 
 // containerName is the engine's name for a pod's container: Kubernetes'
@@ -58,16 +60,22 @@ func volumeName(p *corev1.Pod, vol string) string {
 // sandboxSpec is the pod's sandbox: the pause container whose network the
 // containers join, with the pod's hostname and host ports.
 func sandboxSpec(p *corev1.Pod, image string, attempt int) ContainerSpec {
-	s := ContainerSpec{Image: image, Labels: labelsFor(p, sandboxName, attempt, false), Hostname: hostname(p)}
-	for _, c := range p.Spec.Containers {
+	return ContainerSpec{Image: image, Labels: labelsFor(p, sandboxName, attempt, false), Hostname: hostname(p),
+		Ports: hostPorts(p.Spec.Containers)}
+}
+
+// hostPorts are the containers' ports published on the node.
+func hostPorts(cs []corev1.Container) []HostPort {
+	var out []HostPort
+	for _, c := range cs {
 		for _, port := range c.Ports {
 			if port.HostPort > 0 {
-				s.Ports = append(s.Ports, HostPort{ContainerPort: port.ContainerPort, HostPort: port.HostPort,
+				out = append(out, HostPort{ContainerPort: port.ContainerPort, HostPort: port.HostPort,
 					Protocol: string(port.Protocol), HostIP: port.HostIP})
 			}
 		}
 	}
-	return s
+	return out
 }
 
 func hostname(p *corev1.Pod) string {
@@ -78,6 +86,8 @@ func hostname(p *corev1.Pod) string {
 }
 
 // containerSpec is one of the pod's containers, in the sandbox's network.
+// A micro-VM pod's container (sandboxID "") has the pod's network itself,
+// in its own VM.
 func containerSpec(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.Container, sandboxID, podIP string, attempt int, init bool) (ContainerSpec, error) {
 	env, err := environment(ctx, objs, p, c, podIP)
 	if err != nil {
@@ -91,6 +101,10 @@ func containerSpec(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.C
 	s := ContainerSpec{
 		Image: c.Image, Env: env, WorkingDir: c.WorkingDir, Labels: labelsFor(p, c.Name, attempt, init),
 		NetworkMode: "container:" + sandboxID, IpcMode: "container:" + sandboxID, Tty: c.TTY, Stdin: c.Stdin,
+	}
+	if sandboxID == "" {
+		s.NetworkMode, s.IpcMode, s.Isolation, s.Hostname = "", "", "vm", hostname(p)
+		s.Ports = hostPorts([]corev1.Container{*c})
 	}
 	if len(c.Command) > 0 {
 		s.Entrypoint = expandAll(c.Command, vars)

@@ -33,6 +33,10 @@ type Options struct {
 	// certificates are checked against.
 	Listen    string
 	ClientCAs *x509.CertPool
+	// MaxMicroVMs is how many micro-VMs the node runs at once, when its
+	// engine has a VM runtime; 0: one per 256 MiB of its memory, at most
+	// maxPods.
+	MaxMicroVMs int64
 	// PauseImage is the pods' sandbox image (default PauseImage).
 	PauseImage string
 	// Labels are put on the node, beside Kubernetes' own.
@@ -80,6 +84,7 @@ type Agent struct {
 	objs   Objects
 	nodeIP string
 	port   int32 // the agent's server's
+	vm     bool  // the engine has a micro-VM runtime
 	pods   corelisters.PodLister
 
 	mu      sync.Mutex
@@ -115,6 +120,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			return fmt.Errorf("serve on %s: %w", a.opts.Listen, err)
 		}
 	}
+	a.vm = info.VM
 	if err := a.register(ctx, info); err != nil {
 		return fmt.Errorf("register node %s: %w", a.opts.NodeName, err)
 	}
@@ -329,4 +335,12 @@ func (o apiObjects) ConfigMap(ctx context.Context, ns, name string) (*corev1.Con
 
 func (o apiObjects) Secret(ctx context.Context, ns, name string) (*corev1.Secret, error) {
 	return o.client.CoreV1().Secrets(ns).Get(ctx, name, metav1.GetOptions{})
+}
+
+func (o apiObjects) RuntimeHandler(ctx context.Context, class string) (string, error) {
+	rc, err := o.client.NodeV1().RuntimeClasses().Get(ctx, class, metav1.GetOptions{})
+	if err != nil {
+		return "", err
+	}
+	return rc.Handler, nil
 }

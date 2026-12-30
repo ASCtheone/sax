@@ -53,6 +53,8 @@ type EngineInfo struct {
 	Version, OS, OSImage, Kernel, Arch string
 	CPUs                               int64
 	Memory                             int64 // bytes
+	// VM: the engine has a micro-VM runtime (isolation vm)
+	VM bool
 }
 
 // ContainerSpec is a container to create.
@@ -73,6 +75,7 @@ type ContainerSpec struct {
 	NanoCPUs    int64
 	Memory      int64
 	Privileged  bool
+	Isolation   string // "vm": the container gets its own micro-VM
 	ReadOnly    bool
 	Tty, Stdin  bool
 }

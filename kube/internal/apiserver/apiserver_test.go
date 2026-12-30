@@ -166,7 +166,7 @@ func TestCompactLoop(t *testing.T) {
 	go func() { s.Compact(ctx, 10*time.Millisecond, t.Logf); close(done) }()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		if c, _ := s.st.CompactRevision(); c == 5 {
+		if c, _ := s.st.CompactRevision(); c == 7 {
 			break
 		}
 		if time.Now().After(deadline) {

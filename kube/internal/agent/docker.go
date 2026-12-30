@@ -116,12 +116,25 @@ func (d *dockerEngine) Info(ctx context.Context) (EngineInfo, error) {
 		ServerVersion, OperatingSystem, OSType, KernelVersion, Architecture string
 		NCPU                                                                int64
 		MemTotal                                                            int64
+		Runtimes                                                            map[string]struct {
+			Type string `json:"runtimeType"`
+		}
 	}
 	if err := d.call(ctx, http.MethodGet, "/info", nil, nil, &v); err != nil {
 		return EngineInfo{}, err
 	}
-	return EngineInfo{Version: v.ServerVersion, OS: v.OSType, OSImage: v.OperatingSystem, Kernel: v.KernelVersion,
-		Arch: v.Architecture, CPUs: v.NCPU, Memory: v.MemTotal}, nil
+	info := EngineInfo{Version: v.ServerVersion, OS: v.OSType, OSImage: v.OperatingSystem, Kernel: v.KernelVersion,
+		Arch: v.Architecture, CPUs: v.NCPU, Memory: v.MemTotal}
+	for _, rt := range v.Runtimes {
+		info.VM = info.VM || vmShim(rt.Type)
+	}
+	return info, nil
+}
+
+// vmShim is whether a containerd shim runs each container in a micro-VM:
+// sax's saxvm, or Kata Containers'.
+func vmShim(shim string) bool {
+	return strings.HasPrefix(shim, "io.containerd.saxvm") || strings.HasPrefix(shim, "io.containerd.kata")
 }
 
 // splitImage is an image reference's name and tag (or digest).
@@ -179,7 +192,7 @@ func (d *dockerEngine) Create(ctx context.Context, name string, s ContainerSpec)
 		"HostConfig": map[string]any{
 			"NetworkMode": s.NetworkMode, "IpcMode": s.IpcMode, "Binds": s.Binds, "Tmpfs": s.Tmpfs,
 			"PortBindings": bindings, "NanoCpus": s.NanoCPUs, "Memory": s.Memory, "Privileged": s.Privileged,
-			"ReadonlyRootfs": s.ReadOnly,
+			"ReadonlyRootfs": s.ReadOnly, "Isolation": s.Isolation,
 		},
 	}
 	var out struct{ ID string }

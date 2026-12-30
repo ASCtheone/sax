@@ -20,12 +20,12 @@ func cm(name string, data map[string]string) map[string]any {
 func TestCreateGet(t *testing.T) {
 	_, h := testServer(t)
 	m := expect(t, do(t, h, http.MethodPost, cms, cm("app", map[string]string{"a": "1"})), 201, "")
-	if dig(m, "metadata", "namespace") != "default" || dig(m, "metadata", "uid") == "" || dig(m, "metadata", "resourceVersion") != "5" ||
+	if dig(m, "metadata", "namespace") != "default" || dig(m, "metadata", "uid") == "" || dig(m, "metadata", "resourceVersion") != "7" ||
 		dig(m, "metadata", "creationTimestamp") != "2026-12-29T12:00:00Z" || m["kind"] != "ConfigMap" {
 		t.Fatalf("created %v", m)
 	}
 	got := expect(t, do(t, h, http.MethodGet, cms+"/app", nil), 200, "")
-	if dig(got, "data", "a") != "1" || dig(got, "metadata", "resourceVersion") != "5" {
+	if dig(got, "data", "a") != "1" || dig(got, "metadata", "resourceVersion") != "7" {
 		t.Fatalf("get %v", got)
 	}
 	// generateName
@@ -107,17 +107,17 @@ func TestUpdate(t *testing.T) {
 	created := expect(t, do(t, h, http.MethodPost, cms, cm("app", map[string]string{"a": "1"})), 201, "")
 	uid := dig(created, "metadata", "uid")
 	body := cm("app", map[string]string{"a": "2"})
-	body["metadata"].(map[string]any)["resourceVersion"] = "5"
+	body["metadata"].(map[string]any)["resourceVersion"] = "7"
 	body["metadata"].(map[string]any)["uid"] = "forged"
 	m := expect(t, do(t, h, http.MethodPut, cms+"/app", body), 200, "")
-	if dig(m, "data", "a") != "2" || dig(m, "metadata", "resourceVersion") != "6" || dig(m, "metadata", "uid") != uid {
+	if dig(m, "data", "a") != "2" || dig(m, "metadata", "resourceVersion") != "8" || dig(m, "metadata", "uid") != uid {
 		t.Fatalf("update %v", m)
 	}
 	// stale, then unconditional
 	expect(t, do(t, h, http.MethodPut, cms+"/app", body), 409, metav1.StatusReasonConflict)
 	delete(body["metadata"].(map[string]any), "resourceVersion")
 	m = expect(t, do(t, h, http.MethodPut, cms+"/app", body), 200, "")
-	if dig(m, "metadata", "resourceVersion") != "6" {
+	if dig(m, "metadata", "resourceVersion") != "8" {
 		t.Fatalf("an update that changes nothing wrote a revision: %v", m)
 	}
 	body["data"] = map[string]string{"a": "3"}
@@ -181,7 +181,7 @@ func TestPatch(t *testing.T) {
 		code      int
 		reason    metav1.StatusReason
 	}{
-		"stale rv":      {"application/merge-patch+json", `{"metadata":{"resourceVersion":"5"}}`, cms + "/app", 409, metav1.StatusReasonConflict},
+		"stale rv":      {"application/merge-patch+json", `{"metadata":{"resourceVersion":"7"}}`, cms + "/app", 409, metav1.StatusReasonConflict},
 		"bad json":      {"application/merge-patch+json", `{`, cms + "/app", 400, metav1.StatusReasonBadRequest},
 		"bad json op":   {"application/json-patch+json", `[{"op":"remove","path":"/nope"}]`, cms + "/app", 400, metav1.StatusReasonBadRequest},
 		"bad result":    {"application/merge-patch+json", `{"data":{"a":1}}`, cms + "/app", 400, metav1.StatusReasonBadRequest},
@@ -210,7 +210,7 @@ func TestDelete(t *testing.T) {
 	expect(t, do(t, h, http.MethodDelete, cms+"/app", "{"), 400, metav1.StatusReasonBadRequest)
 	expect(t, do(t, h, http.MethodDelete, cms+"/app?dryRun=x", nil), 400, metav1.StatusReasonBadRequest)
 	expect(t, do(t, h, http.MethodDelete, cms+"/app?dryRun=All", nil), 200, "")
-	m := expect(t, do(t, h, http.MethodDelete, cms+"/app", map[string]any{"preconditions": map[string]any{"uid": uid, "resourceVersion": "5"}}), 200, "")
+	m := expect(t, do(t, h, http.MethodDelete, cms+"/app", map[string]any{"preconditions": map[string]any{"uid": uid, "resourceVersion": "7"}}), 200, "")
 	if m["status"] != "Success" || dig(m, "details", "uid") != uid {
 		t.Fatalf("delete %v", m)
 	}

@@ -20,6 +20,19 @@ const leaseDuration = 40
 // maxPods is how many pods a node takes.
 const maxPods = 110
 
+// microVMMemory is the memory a node sets aside per micro-VM, to count
+// how many it can run.
+const microVMMemory = 256 << 20
+
+// The runtime handlers the agent runs pods with, and how a node says it
+// offers one (as the scheduler reads it), and its micro-VM capacity.
+const (
+	RuntimeRunc                            = "runc"
+	RuntimeSaxVM                           = "saxvm"
+	RuntimeLabelPrefix                     = "runtime.k.sax.dev/"
+	MicroVMResource    corev1.ResourceName = "k.sax.dev/micro-vm"
+)
+
 // nodeStatus is the node's status: its machine, from the engine, and
 // whether the engine answers.
 func (a *Agent) nodeStatus(info EngineInfo, engineErr error, old *corev1.NodeStatus) corev1.NodeStatus {
@@ -28,6 +41,9 @@ func (a *Agent) nodeStatus(info EngineInfo, engineErr error, old *corev1.NodeSta
 		corev1.ResourceCPU:    *resource.NewQuantity(info.CPUs, resource.DecimalSI),
 		corev1.ResourceMemory: *resource.NewQuantity(info.Memory, resource.BinarySI),
 		corev1.ResourcePods:   *resource.NewQuantity(maxPods, resource.DecimalSI),
+	}
+	if info.VM {
+		res[MicroVMResource] = *resource.NewQuantity(a.maxMicroVMs(info), resource.DecimalSI)
 	}
 	st := corev1.NodeStatus{
 		Capacity: res, Allocatable: res.DeepCopy(),
@@ -89,12 +105,23 @@ func archOf(a string) string {
 	return a
 }
 
+// maxMicroVMs is how many micro-VMs the node runs at once.
+func (a *Agent) maxMicroVMs(info EngineInfo) int64 {
+	if a.opts.MaxMicroVMs > 0 {
+		return a.opts.MaxMicroVMs
+	}
+	return min(max(info.Memory/microVMMemory, 1), maxPods)
+}
+
 // nodeLabels are the labels Kubernetes puts on a node, and the runtime
 // classes it offers, and the operator's.
 func (a *Agent) nodeLabels(info EngineInfo) map[string]string {
 	l := map[string]string{
 		corev1.LabelHostname: a.opts.NodeName, corev1.LabelOSStable: orString(info.OS, "linux"),
 		corev1.LabelArchStable: archOf(info.Arch),
+	}
+	if info.VM {
+		l[RuntimeLabelPrefix+RuntimeSaxVM] = "true"
 	}
 	for k, v := range a.opts.Labels {
 		l[k] = v
@@ -119,10 +146,15 @@ func (a *Agent) register(ctx context.Context, info EngineInfo) error {
 		n.Labels = map[string]string{}
 	}
 	changed := false
-	for k, v := range a.nodeLabels(info) {
+	labels := a.nodeLabels(info)
+	for k, v := range labels {
 		if n.Labels[k] != v {
 			n.Labels[k], changed = v, true
 		}
+	}
+	if _, ok := labels[RuntimeLabelPrefix+RuntimeSaxVM]; !ok && n.Labels[RuntimeLabelPrefix+RuntimeSaxVM] != "" {
+		delete(n.Labels, RuntimeLabelPrefix+RuntimeSaxVM) // its VM runtime is gone
+		changed = true
 	}
 	if changed {
 		if n, err = nodes.Update(ctx, n, metav1.UpdateOptions{}); err != nil {

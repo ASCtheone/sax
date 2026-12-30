@@ -93,8 +93,8 @@ func TestWatch(t *testing.T) {
 	seed(t, h)
 	// from now on, with the current objects first
 	all := startWatch(t, srv, "labelSelector=tier%3Dodd")
-	from := startWatch(t, srv, "resourceVersion=8")
-	for _, want := range []string{"ADDED c1@6", "ADDED c3@8"} {
+	from := startWatch(t, srv, "resourceVersion=10")
+	for _, want := range []string{"ADDED c1@8", "ADDED c3@10"} {
 		if got := all.next(); got != want {
 			t.Fatalf("initial %s, want %s", got, want)
 		}
@@ -102,24 +102,24 @@ func TestWatch(t *testing.T) {
 	expect(t, do(t, h, http.MethodPatch, cms+"/c1", `{"data":{"k":"w"}}`, "Content-Type", "application/merge-patch+json"), 200, "")
 	expect(t, do(t, h, http.MethodPatch, cms+"/c0", `{"data":{"k":"w"}}`, "Content-Type", "application/merge-patch+json"), 200, "")
 	expect(t, do(t, h, http.MethodDelete, cms+"/c1", nil), 200, "")
-	for _, want := range []string{"MODIFIED c1@11", "DELETED c1@13"} {
+	for _, want := range []string{"MODIFIED c1@13", "DELETED c1@15"} {
 		if got := all.next(); got != want {
 			t.Fatalf("live %s, want %s", got, want)
 		}
 	}
-	for _, want := range []string{"ADDED c4@9", "MODIFIED c1@11", "MODIFIED c0@12", "DELETED c1@13"} {
+	for _, want := range []string{"ADDED c4@11", "MODIFIED c1@13", "MODIFIED c0@14", "DELETED c1@15"} {
 		if got := from.next(); got != want {
-			t.Fatalf("from 8: %s, want %s", got, want)
+			t.Fatalf("from 10: %s, want %s", got, want)
 		}
 	}
 	// a compacted revision
-	if err := s.st.Compact(12); err != nil {
+	if err := s.st.Compact(14); err != nil {
 		t.Fatal(err)
 	}
 	if got := startWatch(t, srv, "resourceVersion=3").next(); got != "ERROR Expired" {
 		t.Fatalf("compacted: %s", got)
 	}
-	short := startWatch(t, srv, "resourceVersion=13&timeoutSeconds=1")
+	short := startWatch(t, srv, "resourceVersion=15&timeoutSeconds=1")
 	short.ended()
 }
 
@@ -129,12 +129,12 @@ func TestWatchInitialEventsAndTables(t *testing.T) {
 	t.Cleanup(srv.Close) // after the watches close (cleanups run last first)
 	seed(t, h)
 	w := startWatch(t, srv, "sendInitialEvents=true&resourceVersionMatch=NotOlderThan&allowWatchBookmarks=true&fieldSelector=metadata.name%3Dc2")
-	if got := w.next(); got != "ADDED c2@7" {
+	if got := w.next(); got != "ADDED c2@9" {
 		t.Fatalf("initial %s", got)
 	}
 	ev := <-w.events
 	if ev["type"] != "BOOKMARK" || dig(ev["object"].(map[string]any), "metadata", "annotations", initialEventsEnd) != "true" ||
-		dig(ev["object"].(map[string]any), "metadata", "resourceVersion") != "10" {
+		dig(ev["object"].(map[string]any), "metadata", "resourceVersion") != "12" {
 		t.Fatalf("bookmark %v", ev)
 	}
 	tw := startWatch(t, srv, "labelSelector=tier%3Deven", "Accept", tableAccept)
@@ -185,7 +185,8 @@ func TestDiscovery(t *testing.T) {
 	}
 	g := expect(t, do(t, h, http.MethodGet, "/apis", nil), 200, "")
 	if g["kind"] != "APIGroupList" || fmt.Sprint(g["groups"]) != "[map[name:apps preferredVersion:map[groupVersion:apps/v1 version:v1] versions:[map[groupVersion:apps/v1 version:v1]]] "+
-		"map[name:coordination.k8s.io preferredVersion:map[groupVersion:coordination.k8s.io/v1 version:v1] versions:[map[groupVersion:coordination.k8s.io/v1 version:v1]]]]" {
+		"map[name:coordination.k8s.io preferredVersion:map[groupVersion:coordination.k8s.io/v1 version:v1] versions:[map[groupVersion:coordination.k8s.io/v1 version:v1]]] "+
+		"map[name:node.k8s.io preferredVersion:map[groupVersion:node.k8s.io/v1 version:v1] versions:[map[groupVersion:node.k8s.io/v1 version:v1]]]]" {
 		t.Fatalf("/apis %v", g)
 	}
 	if ag := expect(t, do(t, h, http.MethodGet, "/apis/apps", nil), 200, ""); ag["kind"] != "APIGroup" || ag["name"] != "apps" {
