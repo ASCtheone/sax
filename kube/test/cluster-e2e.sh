@@ -200,8 +200,12 @@ k port-forward "$pod" 18080:8080 >"$work/pf" 2>&1 &
 pf=$!
 until_ok 30 "the port-forward" "curl -fsS -m 2 http://127.0.0.1:18080/ | grep -qx '${pod#pod/}'"
 kill "$pf" 2>/dev/null; wait "$pf" 2>/dev/null || true
-[ "$(echo hello | k run attach-me -i --rm --restart=Never --image=mirror.gcr.io/library/busybox:1.36 --overrides='{"spec":{"nodeName":"node-2"}}' -- sh -c 'read x; echo got $x' 2>/dev/null | grep -v '^pod ')" = "got hello" ] ||
+echo hello | k run attach-me -i --rm --restart=Never --image=mirror.gcr.io/library/busybox:1.36 --overrides='{"spec":{"nodeName":"node-2"}}' \
+	-- sh -c 'read x; echo got $x' >"$work/attach.out" 2>"$work/attach.err" || true
+if [ "$(grep -v '^pod ' "$work/attach.out")" != "got hello" ]; then
+	echo "--- kubectl run -i: stdout"; cat "$work/attach.out"; echo "--- stderr"; cat "$work/attach.err"
 	dump "kubectl run -i (attach)"
+fi
 say "port-forward and attach"
 
 # 7. a DaemonSet runs a pod on every node and rolls a new image out

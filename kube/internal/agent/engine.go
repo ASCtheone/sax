@@ -84,6 +84,8 @@ type ContainerSpec struct {
 	Isolation   string // "vm": the container gets its own micro-VM
 	ReadOnly    bool
 	Tty, Stdin  bool
+	// StdinOnce closes the container's stdin when its first attach ends.
+	StdinOnce bool
 }
 
 // HostPort publishes a pod port on the node.
