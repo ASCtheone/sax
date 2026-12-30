@@ -14,6 +14,7 @@ import (
 	"github.com/gorilla/websocket"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/tools/portforward"
 	criportforward "k8s.io/cri-streaming/pkg/streaming/portforward"
@@ -93,7 +94,9 @@ func (x attacher) AttachContainer(ctx context.Context, _, _, _ string, in io.Rea
 // older WebSocket channels.
 func (a *Agent) servePortForward(w http.ResponseWriter, r *http.Request) {
 	ns, name := r.PathValue("ns"), r.PathValue("pod")
-	p, err := a.pods.Pods(ns).Get(name)
+	p, err := a.streamPod(r.Context(), ns, name, func(p *corev1.Pod) bool {
+		return p.Status.Phase == corev1.PodRunning && p.Status.PodIP != ""
+	})
 	if err != nil {
 		writeErr(w, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, name))
 		return
@@ -113,6 +116,23 @@ func (a *Agent) servePortForward(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	criportforward.ServePortForward(w, r, fwd, name, string(p.UID), opts, execIdle, streamCreation, criportforward.SupportedProtocols)
+}
+
+// streamPod is a pod on this node from the cache or, if the cache does
+// not have it yet or not ready (it lags the API a little: a client may
+// stream to a pod just reported running), from the API.
+func (a *Agent) streamPod(ctx context.Context, ns, name string, ready func(*corev1.Pod) bool) (*corev1.Pod, error) {
+	if p, err := a.pods.Pods(ns).Get(name); err == nil && ready(p) {
+		return p, nil
+	}
+	p, err := a.client.CoreV1().Pods(ns).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return nil, err
+	}
+	if p.Spec.NodeName != a.opts.NodeName {
+		return nil, apierrors.NewNotFound(schema.GroupResource{Resource: "pods"}, name)
+	}
+	return p, nil
 }
 
 func hasProtocol(r *http.Request, proto string) bool {

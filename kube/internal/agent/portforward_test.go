@@ -133,8 +133,13 @@ func TestPortForward(t *testing.T) {
 			<-done
 		})
 	}
-	if first := <-dialed; first != net.JoinHostPort(pod.Status.PodIP, "80") {
-		t.Errorf("dialed %s, pod IP %s", first, pod.Status.PodIP)
+	select {
+	case first := <-dialed:
+		if first != net.JoinHostPort(pod.Status.PodIP, "80") {
+			t.Errorf("dialed %s, pod IP %s", first, pod.Status.PodIP)
+		}
+	default:
+		t.Error("the pod was never dialed")
 	}
 }
 
