@@ -78,7 +78,15 @@ func TestRoutes(t *testing.T) {
 	}
 	c := Config{}
 	c.defaults()
-	if c.Device != agent.TunnelDevice || c.Port != agent.DefaultTunnelPort || c.MTU != agent.DefaultTunnelMTU || c.Logf == nil {
+	if c.Device != agent.TunnelDevice || c.Port != agent.DefaultTunnelPort || c.MTU != agent.DefaultTunnelMTU || c.Logf == nil || c.WireGuard != WireGuardAuto {
 		t.Errorf("defaults %+v", c)
+	}
+	for _, v := range []string{"", "auto", "kernel", "userspace"} {
+		if err := CheckWireGuard(v); err != nil {
+			t.Errorf("%q: %v", v, err)
+		}
+	}
+	if err := CheckWireGuard("tun"); err == nil {
+		t.Error("took tun")
 	}
 }

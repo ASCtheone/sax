@@ -49,7 +49,7 @@ const usage = `usage: sax k version                 this module's version
                    [--engine SOCKET] [--labels K=V,...] [--pause-image IMAGE]
                    [--listen ADDR] [--max-micro-vms N]
                    [--pod-network=false] [--tunnel-port PORT]
-                   [--cluster-domain DOMAIN]
+                   [--cluster-domain DOMAIN] [--wireguard auto|kernel|userspace]
                                      run the node agent: register this machine as
                                      a node and run its pods on the sax engine,
                                      networked with the other nodes' through
@@ -147,6 +147,12 @@ func Run(ctx context.Context, args []string, e Env) int {
 		return e.fail("init", initCmd(ctx, args[1:], e))
 	case "join":
 		return e.fail("join", joinCmd(ctx, args[1:], e))
+	}
+	if args[0] == "kubectl" {
+		return runKubectl(ctx, args[1:], e)
+	}
+	if kubectlVerbs[args[0]] {
+		return runKubectl(ctx, args, e)
 	}
 	fmt.Fprintf(e.ErrOut, "%s: unknown command %q\n%s\n", e.prog(), args[0], e.say(usage))
 	return 2

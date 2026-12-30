@@ -61,8 +61,12 @@ func agentCmd(ctx context.Context, args []string, e Env) error {
 	podNetwork := fs.Bool("pod-network", runtime.GOOS == "linux", "")
 	tunnelPort := fs.Int("tunnel-port", agent.DefaultTunnelPort, "")
 	clusterDomain := fs.String("cluster-domain", clusterdns.DefaultDomain, "")
+	wireguard := fs.String("wireguard", hostnet.WireGuardAuto, "")
 	if err := parse(fs, args); err != nil {
 		return err
+	}
+	if err := hostnet.CheckWireGuard(*wireguard); err != nil {
+		return usageError{err}
 	}
 	if *tunnelPort < 1 || *tunnelPort > 65535 {
 		return usageError{fmt.Errorf("--tunnel-port %d isn't a port", *tunnelPort)}
@@ -102,7 +106,7 @@ func agentCmd(ctx context.Context, args []string, e Env) error {
 	logf("node %s (%s), engine %s, API server %s", *nodeName, *nodeIP, sock, conf.Host)
 	var hn agent.HostNetwork
 	if *podNetwork {
-		if hn, err = newHostNet(hostnet.Config{DataDir: *dir, Port: *tunnelPort, Logf: logf}); err != nil {
+		if hn, err = newHostNet(hostnet.Config{DataDir: *dir, Port: *tunnelPort, WireGuard: *wireguard, Logf: logf}); err != nil {
 			return err
 		}
 	}
