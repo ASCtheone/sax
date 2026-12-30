@@ -175,9 +175,14 @@ func (d *dockerEngine) execExit(ctx context.Context, id string) (int, error) {
 // hijack posts body to path asking to take the connection over, and is
 // the connection, with what was read past the answer.
 func (d *dockerEngine) hijack(ctx context.Context, path string, body any) (net.Conn, *bufio.Reader, error) {
-	data, err := json.Marshal(body)
-	if err != nil {
-		return nil, nil, err
+	// no body at all without one: the engine passes whatever follows the
+	// request (a JSON null, say) on to the container's stdin
+	var data []byte
+	if body != nil {
+		var err error
+		if data, err = json.Marshal(body); err != nil {
+			return nil, nil, err
+		}
 	}
 	conn, err := d.dial(ctx)
 	if err != nil {
@@ -188,7 +193,9 @@ func (d *dockerEngine) hijack(ctx context.Context, path string, body any) (net.C
 		conn.Close()
 		return nil, nil, err
 	}
-	req.Header.Set("Content-Type", "application/json")
+	if data != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "tcp")
 	if err := req.Write(conn); err != nil {
