@@ -135,7 +135,7 @@ func TestAgentCAs(t *testing.T) {
 	} {
 		e, _, errOut := testEnv(t, "")
 		got = nil
-		code := Run(context.Background(), []string{"agent", "--kubeconfig", writeKubeconfig(t, c.ca)}, e)
+		code := Run(context.Background(), []string{"agent", "--kubeconfig", writeKubeconfig(t, c.ca), "--pod-network=false"}, e)
 		if c.want == "" && (code != 0 || got == nil) || c.want != "" && !strings.Contains(errOut.String(), c.want) {
 			t.Errorf("%s: %d %q", c.ca, code, errOut.String())
 		}
