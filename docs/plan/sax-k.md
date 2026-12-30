@@ -180,7 +180,7 @@ Phase 2, step by step (each its own release):
 | Step | Content |
 |---|---|
 | k4.1 | `batch/v1`: Job (NonIndexed and Indexed, parallelism, backoffLimit with the pod failure backoff, activeDeadlineSeconds, suspend, ttlSecondsAfterFinished) and CronJob (schedules in a time zone, concurrency policies, starting deadlines, history limits). |
-| k4.2 | DaemonSet: a pod per eligible node, rolling updates. |
+| k4.2 | DaemonSet: a pod per eligible node (node selectors, affinity, taints), rolling updates with maxUnavailable or maxSurge, OnDelete, ControllerRevisions for `kubectl rollout history` and `undo`. |
 | k4.3 | StatefulSet (ordered pods, stable names, headless Services, volumeClaimTemplates) and PodDisruptionBudget, with the eviction API. |
 | k4.4 | `kubectl port-forward` and `attach`. |
 | k4.5 | PersistentVolumes and claims, with a local-path provisioner and StorageClasses. |

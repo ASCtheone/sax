@@ -210,7 +210,8 @@ func TestDiscovery(t *testing.T) {
 		t.Fatalf("/api/v1 %v", got)
 	}
 	if got := resources("/apis/apps/v1"); got != "deployments Deployment true [deploy] [all];deployments/status Deployment true <nil> <nil>;deployments/scale Scale true <nil> <nil>;"+
-		"replicasets ReplicaSet true [rs] [all];replicasets/status ReplicaSet true <nil> <nil>;replicasets/scale Scale true <nil> <nil>" {
+		"replicasets ReplicaSet true [rs] [all];replicasets/status ReplicaSet true <nil> <nil>;replicasets/scale Scale true <nil> <nil>;"+
+		"daemonsets DaemonSet true [ds] [all];daemonsets/status DaemonSet true <nil> <nil>;controllerrevisions ControllerRevision true <nil> <nil>" {
 		t.Fatalf("/apis/apps/v1 %v", got)
 	}
 	paths := expect(t, do(t, h, http.MethodGet, "/openapi/v3", nil), 200, "")

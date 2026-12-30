@@ -253,7 +253,9 @@ func unschedulableMessage(n int, reasons map[string]int) string {
 // filter is why p can't go on node n (with pods on already), "" if it can.
 func filter(p *corev1.Pod, n *corev1.Node, on []*corev1.Pod) string {
 	switch {
-	case n.Spec.Unschedulable:
+	case n.Spec.Unschedulable && !slices.ContainsFunc(p.Spec.Tolerations, func(t corev1.Toleration) bool {
+		return t.ToleratesTaint(klog.Background(), &corev1.Taint{Key: corev1.TaintNodeUnschedulable, Effect: corev1.TaintEffectNoSchedule}, false)
+	}):
 		return "node(s) were unschedulable"
 	case !nodeReady(n):
 		return "node(s) were not ready"

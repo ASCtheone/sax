@@ -79,6 +79,16 @@ func newGC(client kubernetes.Interface, f informers.SharedInformerFactory, logf 
 					return err
 				},
 			},
+			"controllerrevisions": {
+				informer: f.Apps().V1().ControllerRevisions().Informer(),
+				delete: func(ctx context.Context, ns, name string, o metav1.DeleteOptions) error {
+					return client.AppsV1().ControllerRevisions(ns).Delete(ctx, name, o)
+				},
+				patch: func(ctx context.Context, ns, name string, data []byte) error {
+					_, err := client.AppsV1().ControllerRevisions(ns).Patch(ctx, name, types.MergePatchType, data, metav1.PatchOptions{})
+					return err
+				},
+			},
 			"jobs": {
 				informer: f.Batch().V1().Jobs().Informer(),
 				delete: func(ctx context.Context, ns, name string, o metav1.DeleteOptions) error {
@@ -116,7 +126,7 @@ func newGC(client kubernetes.Interface, f informers.SharedInformerFactory, logf 
 		}
 	}
 	for _, owner := range []cache.SharedIndexInformer{f.Apps().V1().Deployments().Informer(), f.Core().V1().Services().Informer(),
-		f.Batch().V1().CronJobs().Informer()} {
+		f.Batch().V1().CronJobs().Informer(), f.Apps().V1().DaemonSets().Informer()} {
 		if _, err := owner.AddEventHandler(cache.ResourceEventHandlerFuncs{DeleteFunc: c.ownerGone}); err != nil {
 			return nil, err
 		}
@@ -128,7 +138,14 @@ func ownerKinds(client kubernetes.Interface, f informers.SharedInformerFactory) 
 	d, rs, pods := f.Apps().V1().Deployments().Lister(), f.Apps().V1().ReplicaSets().Lister(), f.Core().V1().Pods().Lister()
 	svcs := f.Core().V1().Services().Lister()
 	jobs, cron := f.Batch().V1().Jobs().Lister(), f.Batch().V1().CronJobs().Lister()
+	sets := f.Apps().V1().DaemonSets().Lister()
 	return map[string]ownerKind{
+		"apps/v1/DaemonSet": {
+			cached: func(ns, name string) (metav1.Object, error) { return sets.DaemonSets(ns).Get(name) },
+			get: func(ctx context.Context, ns, name string) (metav1.Object, error) {
+				return client.AppsV1().DaemonSets(ns).Get(ctx, name, metav1.GetOptions{})
+			},
+		},
 		"batch/v1/Job": {
 			cached: func(ns, name string) (metav1.Object, error) { return jobs.Jobs(ns).Get(name) },
 			get: func(ctx context.Context, ns, name string) (metav1.Object, error) {
