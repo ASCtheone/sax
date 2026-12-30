@@ -1,0 +1,251 @@
+package agent
+
+import (
+	"archive/tar"
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"time"
+)
+
+// fakeEngine is an engine in memory. What a container does comes from its
+// image: "ok" exits 0 at once, "fail" exits 1, anything else runs until
+// stopped; "missing" can't be pulled.
+type fakeEngine struct {
+	mu         sync.Mutex
+	images     map[string]bool
+	containers map[string]*fakeContainer
+	volumes    map[string]*fakeVolume
+	execCode   map[string]int // by container name (label): an exec's exit code
+	nextID     int
+	pulls      []string
+	down       bool
+}
+
+type fakeContainer struct {
+	name  string
+	spec  ContainerSpec
+	state ContainerState
+}
+
+type fakeVolume struct {
+	labels map[string]string
+	files  map[string]string
+}
+
+func newFakeEngine() *fakeEngine {
+	return &fakeEngine{images: map[string]bool{}, containers: map[string]*fakeContainer{}, volumes: map[string]*fakeVolume{}, execCode: map[string]int{}}
+}
+
+func (f *fakeEngine) Info(context.Context) (EngineInfo, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.down {
+		return EngineInfo{}, fmt.Errorf("connection refused")
+	}
+	return EngineInfo{Version: "1.0", OS: "linux", OSImage: "Fake OS", Kernel: "6.1", Arch: "x86_64", CPUs: 4, Memory: 8 << 30}, nil
+}
+
+func (f *fakeEngine) Pull(_ context.Context, image string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pulls = append(f.pulls, image)
+	if strings.HasPrefix(image, "missing") {
+		return fmt.Errorf("pull %s: not found", image)
+	}
+	f.images[image] = true
+	return nil
+}
+
+func (f *fakeEngine) HasImage(_ context.Context, image string) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.images[image], nil
+}
+
+func (f *fakeEngine) Create(_ context.Context, name string, s ContainerSpec) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.containers {
+		if c.name == name {
+			return "", fmt.Errorf("conflict: the name %s is in use", name)
+		}
+	}
+	f.nextID++
+	id := fmt.Sprintf("c%03d", f.nextID)
+	f.containers[id] = &fakeContainer{name: name, spec: s, state: ContainerState{ID: id, Name: name, ImageID: "sha256:" + s.Image, Labels: s.Labels, Created: true}}
+	return id, nil
+}
+
+func (f *fakeEngine) Start(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.containers[id]
+	if !ok {
+		return fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	now := time.Now()
+	c.state.Created, c.state.Running, c.state.StartedAt = false, true, now
+	switch {
+	case c.spec.NetworkMode == "":
+		c.state.IP = fmt.Sprintf("10.88.0.%d", f.nextID)
+	case strings.HasPrefix(c.spec.NetworkMode, "container:"):
+		if s := f.containers[strings.TrimPrefix(c.spec.NetworkMode, "container:")]; s != nil {
+			c.state.IP = s.state.IP
+		}
+	}
+	switch c.spec.Image {
+	case "ok":
+		c.state.Running, c.state.ExitCode, c.state.FinishedAt = false, 0, now
+	case "fail":
+		c.state.Running, c.state.ExitCode, c.state.FinishedAt = false, 1, now
+	}
+	return nil
+}
+
+func (f *fakeEngine) Stop(_ context.Context, id string, _ time.Duration) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.containers[id]
+	if !ok {
+		return fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	if c.state.Running {
+		c.state.Running, c.state.ExitCode, c.state.FinishedAt = false, 137, time.Now()
+	}
+	return nil
+}
+
+// crash makes the running container named (by its label) exit with code.
+func (f *fakeEngine) crash(container string, code int) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.containers {
+		if c.state.Labels[containerLabel] == container && c.state.Running {
+			c.state.Running, c.state.ExitCode, c.state.FinishedAt = false, code, time.Now()
+			return true
+		}
+	}
+	return false
+}
+
+func (f *fakeEngine) Remove(_ context.Context, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.containers[id]; !ok {
+		return fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	delete(f.containers, id)
+	return nil
+}
+
+func (f *fakeEngine) Inspect(_ context.Context, id string) (ContainerState, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.containers[id]
+	if !ok {
+		return ContainerState{}, fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	return c.state, nil
+}
+
+func (f *fakeEngine) List(context.Context) ([]ContainerState, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []ContainerState
+	for _, c := range f.containers {
+		if c.state.Labels[ManagedLabel] == "true" {
+			out = append(out, c.state)
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeEngine) Exec(_ context.Context, id string, _ []string) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.containers[id]
+	if !ok || !c.state.Running {
+		return -1, fmt.Errorf("container %s isn't running", id)
+	}
+	return f.execCode[c.state.Labels[containerLabel]], nil
+}
+
+func (f *fakeEngine) setExec(container string, code int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.execCode[container] = code
+}
+
+func (f *fakeEngine) CreateVolume(_ context.Context, name string, labels map[string]string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.volumes[name] == nil {
+		f.volumes[name] = &fakeVolume{labels: labels, files: map[string]string{}}
+	}
+	return nil
+}
+
+func (f *fakeEngine) FillVolume(_ context.Context, name string, data []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	v := f.volumes[name]
+	if v == nil {
+		return fmt.Errorf("%w: volume %s", ErrNotFound, name)
+	}
+	v.files = map[string]string{}
+	tr := tar.NewReader(bytes.NewReader(data))
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if h.Typeflag == tar.TypeReg {
+			b, _ := io.ReadAll(tr)
+			v.files[h.Name] = fmt.Sprintf("%s %o", b, h.Mode)
+		}
+	}
+}
+
+func (f *fakeEngine) RemoveVolume(_ context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.volumes, name)
+	return nil
+}
+
+func (f *fakeEngine) RemovePodVolumes(_ context.Context, uid string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for n, v := range f.volumes {
+		if v.labels[PodUIDLabel] == uid {
+			delete(f.volumes, n)
+		}
+	}
+	return nil
+}
+
+// running is the specs of the running containers named (by label).
+func (f *fakeEngine) running(container string) []ContainerSpec {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []ContainerSpec
+	for _, c := range f.containers {
+		if c.state.Labels[containerLabel] == container && c.state.Running {
+			out = append(out, c.spec)
+		}
+	}
+	return out
+}
+
+func (f *fakeEngine) count() (containers, volumes int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.containers), len(f.volumes)
+}

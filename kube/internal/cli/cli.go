@@ -27,13 +27,18 @@ const usage = `usage: sax k version                 this module's version
                                      run the control plane (default 127.0.0.1:6443),
                                      its controllers unless told not to
        sax k kubeconfig [--data-dir DIR] the admin's kubeconfig, for kubectl
-       sax k agent                      run the node agent (coming in milestone k1)
+       sax k agent [--kubeconfig FILE] [--node-name NAME] [--node-ip IP]
+                   [--engine SOCKET] [--labels K=V,...] [--pause-image IMAGE]
+                                     run the node agent: register this machine as
+                                     a node and run its pods on the sax engine
+                                     (default /run/sax/engine.sock, or DOCKER_HOST)
 
 sax k runs clusters of containers and micro-VMs, with a Kubernetes-
 compatible API that kubectl talks to. It is being built (docs/plan/sax-k.md):
 so far the server stores Namespaces, ConfigMaps, Nodes, Pods, Deployments
 and ReplicaSets; its controllers roll Deployments out to ReplicaSets and
-Pods, and its scheduler binds pods to nodes. Nothing runs the pods yet.
+Pods, its scheduler binds pods to nodes, and each node's agent runs
+them on the sax engine.
 
   sax k server &
   sax k kubeconfig > ~/.kube/sax-k && KUBECONFIG=~/.kube/sax-k kubectl get ns`
@@ -105,8 +110,7 @@ func Run(ctx context.Context, args []string, e Env) int {
 	case "kubeconfig":
 		return e.fail("kubeconfig", kubeconfig(args[1:], e))
 	case "agent":
-		fmt.Fprintln(e.ErrOut, e.say("sax k agent: the node agent comes in milestone k1 (docs/plan/sax-k.md)"))
-		return 1
+		return e.fail("agent", agentCmd(ctx, args[1:], e))
 	}
 	fmt.Fprintf(e.ErrOut, "%s: unknown command %q\n%s\n", e.prog(), args[0], e.say(usage))
 	return 2

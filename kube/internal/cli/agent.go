@@ -1,0 +1,106 @@
+package cli
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/clientcmd"
+	"k8s.io/klog/v2"
+
+	"github.com/asc/sax/kube/internal/agent"
+	"github.com/asc/sax/kube/internal/apiserver"
+)
+
+// defaultEngine is the sax engine's socket on Linux.
+const defaultEngine = "/run/sax/engine.sock"
+
+// runAgent runs an agent; tests replace it.
+var runAgent = func(ctx context.Context, client kubernetes.Interface, engine agent.Engine, o agent.Options) error {
+	a, err := agent.New(client, engine, o)
+	if err != nil {
+		return err
+	}
+	return a.Run(ctx)
+}
+
+func agentCmd(ctx context.Context, args []string, e Env) error {
+	fs := flag.NewFlagSet("agent", flag.ContinueOnError)
+	dir := fs.String("data-dir", e.DataDir, "")
+	kubeconfigPath := fs.String("kubeconfig", "", "")
+	host, _ := os.Hostname()
+	nodeName := fs.String("node-name", strings.ToLower(host), "")
+	nodeIP := fs.String("node-ip", "", "")
+	engineSock := fs.String("engine", "", "")
+	labelList := fs.String("labels", "", "")
+	pause := fs.String("pause-image", agent.PauseImage, "")
+	if err := parse(fs, args); err != nil {
+		return err
+	}
+	if *kubeconfigPath == "" {
+		*kubeconfigPath = filepath.Join(*dir, kubeconfigFile)
+	}
+	labels, err := parseLabels(*labelList)
+	if err != nil {
+		return usageError{err}
+	}
+	sock, err := engineSocket(*engineSock, e.Getenv("DOCKER_HOST"))
+	if err != nil {
+		return usageError{err}
+	}
+	conf, err := clientcmd.BuildConfigFromFlags("", *kubeconfigPath)
+	if err != nil {
+		return fmt.Errorf("kubeconfig %s: %w", *kubeconfigPath, err)
+	}
+	client, err := kubernetes.NewForConfig(conf)
+	if err != nil {
+		return err
+	}
+	klog.SetSlogLogger(slog.New(slog.NewTextHandler(e.ErrOut, &slog.HandlerOptions{Level: slog.LevelWarn})))
+	logf := func(f string, a ...any) { fmt.Fprintf(e.ErrOut, "sax k agent: "+f+"\n", a...) }
+	logf("node %s, engine %s, API server %s", *nodeName, sock, conf.Host)
+	return runAgent(ctx, client, agent.NewDockerEngine(sock, *pause), agent.Options{
+		NodeName: *nodeName, NodeIP: *nodeIP, PauseImage: *pause, Labels: labels, Logf: logf,
+		Version: fmt.Sprintf("v%s.%s.0-sax.%s", apiserver.KubernetesMajor, apiserver.KubernetesMinor, strings.TrimPrefix(e.Build.Version, "v")),
+	})
+}
+
+// engineSocket is the engine's socket: --engine's, else DOCKER_HOST's (a
+// unix:// one), else the default.
+func engineSocket(flagValue, dockerHost string) (string, error) {
+	v := flagValue
+	if v == "" {
+		v = dockerHost
+	}
+	if v == "" {
+		return defaultEngine, nil
+	}
+	if p, ok := strings.CutPrefix(v, "unix://"); ok {
+		return p, nil
+	}
+	if strings.Contains(v, "://") {
+		return "", fmt.Errorf("engine %q: only a unix socket is supported", v)
+	}
+	return v, nil
+}
+
+// parseLabels is KEY=VALUE,...
+func parseLabels(s string) (map[string]string, error) {
+	out := map[string]string{}
+	for _, kv := range strings.Split(s, ",") {
+		if kv = strings.TrimSpace(kv); kv == "" {
+			continue
+		}
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok || k == "" {
+			return nil, fmt.Errorf("--labels: %q isn't KEY=VALUE", kv)
+		}
+		out[k] = v
+	}
+	return out, nil
+}

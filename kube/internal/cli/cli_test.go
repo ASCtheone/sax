@@ -76,7 +76,9 @@ func TestErrors(t *testing.T) {
 	}{
 		{nil, 2, "usage: sxk version"},
 		{[]string{"bogus"}, 2, `sxk: unknown command "bogus"`},
-		{[]string{"agent"}, 1, "sxk agent: the node agent comes in milestone k1"},
+		{[]string{"agent", "--data-dir", "/nonexistent-sax-k"}, 1, "sxk agent: kubeconfig /nonexistent-sax-k/admin.kubeconfig"},
+		{[]string{"agent", "--labels", "novalue"}, 2, `"novalue" isn't KEY=VALUE`},
+		{[]string{"agent", "--engine", "tcp://10.0.0.1:2375"}, 2, "only a unix socket is supported"},
 		{[]string{"server", "--nope"}, 2, "sxk server: flag provided but not defined"},
 		{[]string{"server", "extra"}, 2, `unexpected argument "extra"`},
 		{[]string{"server", "--listen", "nohost"}, 2, `--listen "nohost"`},
