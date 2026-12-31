@@ -154,7 +154,7 @@ func New(client kubernetes.Interface, engine Engine, o Options) (*Agent, error) 
 	if o.NodeName == "" {
 		return nil, errors.New("agent: a node name is required")
 	}
-	a := &Agent{opts: o, client: client, engine: engine, objs: apiObjects{client},
+	a := &Agent{opts: o, client: client, engine: engine, objs: apiObjects{client: client, bundles: &bundleFeed{}},
 		workers: map[types.UID]chan struct{}{}, events: discardEvents}
 	ip := o.NodeIP
 	if ip == "" {
@@ -236,6 +236,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	}
 	f.Start(ctx.Done())
 	defer f.Shutdown()
+	defer a.followTrustBundles(ctx)()
 	if !cache.WaitForCacheSync(ctx.Done(), pi.HasSynced) {
 		return nil // stopped while starting
 	}
@@ -424,7 +425,11 @@ func (a *Agent) removeVolumes(ctx context.Context, uid types.UID) error {
 func labelsEverything() labels.Selector { return labels.Everything() }
 
 // apiObjects reads ConfigMaps and Secrets from the API server.
-type apiObjects struct{ client kubernetes.Interface }
+type apiObjects struct {
+	client kubernetes.Interface
+	// bundles are the ClusterTrustBundles, once Run follows them
+	bundles *bundleFeed
+}
 
 func (o apiObjects) ConfigMap(ctx context.Context, ns, name string) (*corev1.ConfigMap, error) {
 	return o.client.CoreV1().ConfigMaps(ns).Get(ctx, name, metav1.GetOptions{})

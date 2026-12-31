@@ -26,6 +26,8 @@ type volumes struct {
 	made   map[string]bool
 	// tokens are the pod's service account tokens (projected.go)
 	tokens *podTokens
+	// certs are its podCertificate sources' credentials (podcerts.go)
+	certs *podCerts
 	// alloc is the node's allocatable resources, for downward API
 	// resource fields; nil: none known
 	alloc func() corev1.ResourceList
@@ -58,7 +60,7 @@ func (v *volumes) ensure(ctx context.Context, p *corev1.Pod) error {
 		case vol.Secret != nil:
 			files, err = v.secretFiles(ctx, p.Namespace, vol.Secret)
 		case vol.Projected != nil:
-			files, err = v.projectedFiles(ctx, p, vol.Projected)
+			files, err = v.projectedFiles(ctx, p, vol.Name, vol.Projected)
 		case vol.DownwardAPI != nil:
 			files, err = downwardFiles(p, vol.DownwardAPI.Items, vol.DownwardAPI.DefaultMode, v.allocatable())
 		default:
