@@ -294,10 +294,15 @@ func (s *stsSync) unhealthyBesides(p *corev1.Pod) bool {
 }
 
 // revisionFor is the revision ordinal n's new pod gets: the current one
-// below the partition, or below the pods a rollout hasn't reached.
+// below the partition, or, without one, below the pods a rollout hasn't
+// reached. An explicit partition of 0 is not "none" (as in Kubernetes):
+// else a pod the rollout just deleted comes back at the old revision
+// while the status lags, and the rollout deletes it again.
 func (s *stsSync) revisionFor(n int) (*appsv1.ControllerRevision, *corev1.PodTemplateSpec) {
+	ru := s.set.Spec.UpdateStrategy.RollingUpdate
+	noPartition := ru == nil || ru.Partition == nil
 	if s.set.Spec.UpdateStrategy.Type == appsv1.RollingUpdateStatefulSetStrategyType && s.current != s.next &&
-		(n < s.start+s.partition() || s.partition() == 0 && n < s.start+int(s.set.Status.CurrentReplicas)) {
+		(n < s.start+s.partition() || noPartition && n < s.start+int(s.set.Status.CurrentReplicas)) {
 		return s.current, s.currentTmpl
 	}
 	return s.next, &s.set.Spec.Template
