@@ -41,6 +41,7 @@ func RegisterAllTools(s *Server, launchDaemon LaunchFunc, waitForSession func(na
 	registerCucStatus(s)
 	registerNet(s)
 	registerCM(s)
+	registerK(s)
 }
 
 func registerListSessions(s *Server) {
