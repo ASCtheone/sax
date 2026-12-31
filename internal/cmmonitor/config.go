@@ -56,7 +56,7 @@ var flagSpecs = []flagSpec{
 	{"cooldown", "SAX_MONITOR_COOLDOWN", "5m", "at most one alert per container and kind in this time; the rest are counted"},
 	{"restart-count", "SAX_MONITOR_RESTART_COUNT", "3", "dies of one container within --restart-window that make a restart loop (0: off)"},
 	{"restart-window", "SAX_MONITOR_RESTART_WINDOW", "5m", "the restart loop window"},
-	{"kubeconfig", "SAX_MONITOR_KUBECONFIG", "auto", "a sax k cluster to watch: a kubeconfig, auto (sax k's admin kubeconfig if present) or off"},
+	{"kubeconfig", "SAX_MONITOR_KUBECONFIG", "off", "a sax k cluster to watch: a kubeconfig, auto (sax k's admin kubeconfig if present) or off"},
 	{"k-pending-after", "SAX_MONITOR_K_PENDING_AFTER", "5m", "alert on a cluster pod Pending this long"},
 }
 

@@ -7,7 +7,7 @@ import (
 
 func TestClusterConfig(t *testing.T) {
 	c, err := ParseConfig(nil, lookupOf(nil))
-	if err != nil || c.Kubeconfig != "auto" || c.PendingAfter != 5*time.Minute {
+	if err != nil || c.Kubeconfig != "off" || c.PendingAfter != 5*time.Minute {
 		t.Fatalf("defaults: %v %q %s", err, c.Kubeconfig, c.PendingAfter)
 	}
 	c, err = ParseConfig([]string{"--kubeconfig", "/k", "--k-pending-after", "90s"}, lookupOf(map[string]string{"SAX_MONITOR_KUBECONFIG": "off"}))

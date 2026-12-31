@@ -26,8 +26,8 @@ const cmMonitorUsage = `usage: sax cm monitor [flags]        watch the engine: a
 Alerts: a container that exits non-zero (not after docker stop/kill/rm -f),
 runs out of memory, turns unhealthy (and healthy again) or restarts in a
 loop; the engine not answering (and back); low disk under the engine root.
-With a sax k cluster (--kubeconfig, by default sax k's admin kubeconfig if
-there is one): a node NotReady (and Ready again), a pod in CrashLoopBackOff,
+With a sax k cluster (--kubeconfig FILE, or auto for sax k's admin
+kubeconfig; off by default): a node NotReady (and Ready again), a pod in CrashLoopBackOff,
 killed for memory or Pending past --k-pending-after, and a failed Job.
 One alert per container and kind per --cooldown; the rest are counted and
 summarised. GET /health answers 503 when the engine is down, a watched

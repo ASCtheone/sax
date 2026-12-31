@@ -154,7 +154,7 @@ SAX_MONITOR_FORMAT=slack
 #SAX_MONITOR_RESTART_COUNT=3
 #SAX_MONITOR_RESTART_WINDOW=5m
 # a sax k cluster to watch: a kubeconfig, auto (sax k's admin kubeconfig) or off
-#SAX_MONITOR_KUBECONFIG=auto
+#SAX_MONITOR_KUBECONFIG=off
 #SAX_MONITOR_K_PENDING_AFTER=5m
 ```
 
