@@ -191,12 +191,27 @@ Phase 2, step by step (each its own release):
 | k4.10 | Backups of persistent volumes: `sax k volume backup CLAIM|pv/NAME FILE` streams a hostPath or local volume's files (a tar, gzipped unless FILE ends in .tar; `-` for stdout) from its node's agent through the API server (the admin only), checked whole before the file is kept; `sax k volume restore ... [--replace]` fills it back, extracted beside the volume first and swapped in only once whole, refused while a pod uses the volume. Owners, modes, times, symbolic and hard links are kept; devices and FIFOs left out. Not yet: pausing the pods during a backup, scheduled backups with rotation. |
 | k4.11 | Mac hosts as nodes, through sax machines: `sax k join` on a Mac puts the Linux sax-k (shipped in the Mac's k module) on the sax machine's data disk and joins there; the node agent runs as a machine service, which the machine's init (sax-init) starts at boot and restarts. The machine is behind the Mac's NAT, so it joins `--behind-nat`: it opens WireGuard tunnels to the other nodes (with keepalives), they keep the endpoint its packets come from instead of an address, and its node address is its tunnel's, which the API server reaches (checking the agent's certificate by node name) for logs, exec and port-forward. Not yet: two nodes behind NAT reaching each other's pods, node ports and Ingress on a Mac node from outside, a Mac in the control plane. |
 
+Phases 3 to 5 run in waves of parallel lanes, each lane its own branch
+that owns its packages; a wave is one release.
+
+| Wave | Lanes |
+|---|---|
+| 0 | k5.0, the seams the lanes need (below) |
+| 1 | A: k5.1 objects without a Go type, k5.2 CRDs. B: k5.3 RBAC, k5.4 ServiceAccount tokens. C: k5.7 one VM per pod, VM limits, snapshots. D: k6.2 NetworkPolicy. E: k6.1 metrics and HorizontalPodAutoscaler. F: k7.1–k7.4 `sax cmm` to a cluster, MCP tools, monitor alerts, views |
+| 2 | A: k5.5 server-side apply. B: k5.6 admission webhooks. Then k5.8: helm charts and Argo CD unchanged, in CI. F: k7.5 the dashboard |
+| 3 | The conformance failures, a lane per SIG, until the suite passes |
+| 4 | Upgrades between releases, hardening, the conformance results for certification |
+
+| Step | Content |
+|---|---|
+| k5.0 | The seams for parallel lanes. Requests carry their user (a client certificate's, or an Authenticator's: bearer tokens); every resource request asks the Authorizer, if one is set; every write goes through the Admitters (Mutate, then Validate; deletes Validate), so RBAC, tokens and webhooks plug in without changing the write path. Kinds and controllers register themselves from their own files. ServiceAccounts, and a default one in every namespace. The 3-node test is cluster-up.sh and a file per step (e2e.d, `STEPS=` runs some). The conformance suite (Kubernetes' e2e.test) and a helm and Argo CD smoke test run every night on a 3-node cluster (kube-conformance.yml), reporting the pass rate and the failures by SIG, never blocking. |
+
 ## 7. Testing
 
 - Unit tests with -race and 80%+ coverage for each package. The storage, watch and patch code get table tests modeled on Kubernetes' own cases.
 - API compatibility: CI runs the pinned real kubectl and helm against a server started in the test. Each row of section 3 has a test.
 - End to end: 3 Linux VMs. Locally, three OrbStack machines like the canary. In CI, three VMs or a nested-KVM runner for saxvm pods.
-- Conformance (phase 4): hydrophone/Sonobuoy runs, tracked as a pass count that only goes up.
+- Conformance (phase 4): Kubernetes' e2e.test, every night (kube-conformance.yml, from k5.0), tracked as a pass count that only goes up.
 
 ## 8. Risks
 

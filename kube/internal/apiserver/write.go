@@ -2,6 +2,7 @@ package apiserver
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -32,6 +33,18 @@ type writeOptions struct {
 	dryRun bool
 	// orphan: a delete removes dependents' references to the object
 	orphan bool
+	// ctx and user are the request's, for admission
+	ctx  context.Context
+	user User
+}
+
+// context is the request's context, or Background for a write the server
+// makes itself.
+func (o writeOptions) context() context.Context {
+	if o.ctx == nil {
+		return context.Background()
+	}
+	return o.ctx
 }
 
 func parseWriteOptions(r *http.Request) (writeOptions, error) {
@@ -40,7 +53,8 @@ func parseWriteOptions(r *http.Request) (writeOptions, error) {
 	if err != nil {
 		return writeOptions{}, err
 	}
-	o := writeOptions{fv: fv}
+	o := writeOptions{fv: fv, ctx: r.Context()}
+	o.user, _ = UserFrom(r.Context())
 	for _, d := range q["dryRun"] {
 		if d != metav1.DryRunAll {
 			return writeOptions{}, apierrors.NewBadRequest(fmt.Sprintf("dryRun must be All, not %q", d))
@@ -131,7 +145,14 @@ func (s *Server) doCreate(r *http.Request, t target) (runtime.Object, []string, 
 			return nil, nil, err
 		}
 	}
+	if obj, err = s.mutate(o, t, OpCreate, obj, nil); err != nil {
+		return nil, nil, err
+	}
+	m, _ = meta.Accessor(obj)
 	if err := validate(t.res, obj, nil); err != nil {
+		return nil, nil, err
+	}
+	if err := s.admitValidate(o, t, OpCreate, obj, nil); err != nil {
 		return nil, nil, err
 	}
 	if t.res.namespaced {
@@ -282,7 +303,13 @@ func (s *Server) update(t target, o writeOptions, mutate func(cur runtime.Object
 				return nil, err
 			}
 		}
+		if obj, err = s.mutate(o, t, OpUpdate, obj, cur); err != nil {
+			return nil, err
+		}
 		if err := validate(t.res, obj, cur); err != nil {
+			return nil, err
+		}
+		if err := s.admitValidate(o, t, OpUpdate, obj, cur); err != nil {
 			return nil, err
 		}
 		data, err := encodeStored(obj)
@@ -400,6 +427,11 @@ func (s *Server) remove(t target, ns, name string, pre *metav1.Preconditions, o 
 			return nil, apierrors.NewInternalError(err)
 		}
 		if err := checkPreconditions(t, cur, pre); err != nil {
+			return nil, err
+		}
+		dt := t
+		dt.ns, dt.name = ns, name
+		if err := s.admitValidate(o, dt, OpDelete, nil, cur); err != nil {
 			return nil, err
 		}
 		if o.dryRun {

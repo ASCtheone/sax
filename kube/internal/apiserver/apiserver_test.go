@@ -117,7 +117,8 @@ func TestHealthAndVersion(t *testing.T) {
 }
 
 func TestAuthenticated(t *testing.T) {
-	h := Authenticated(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
+	s, _ := testServer(t)
+	h := s.Authenticated(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
 	if rec := do(t, h, http.MethodGet, "/readyz", nil); rec.Code != 204 {
 		t.Errorf("readyz without a certificate: %d", rec.Code)
 	}

@@ -67,6 +67,10 @@ type Server struct {
 	serviceCIDR   netip.Prefix // the cluster IPs'
 	// tolerationSeconds is new pods' toleration of an unready node
 	tolerationSeconds int64
+	// authenticators, authorizer and admitters are set before serving
+	authenticators []Authenticator
+	authorizer     Authorizer
+	admitters      []Admitter
 }
 
 // New is a server on st.
@@ -186,6 +190,10 @@ func (s *Server) serveResource(w http.ResponseWriter, r *http.Request) {
 		writeStatus(w, err)
 		return
 	}
+	if err := s.authorize(r, t); err != nil {
+		writeStatus(w, err)
+		return
+	}
 	q := r.URL.Query()
 	switch {
 	case t.sub == "scale":
@@ -228,22 +236,6 @@ func (s *Server) serveResource(w http.ResponseWriter, r *http.Request) {
 }
 
 func isTrue(s string) bool { return s == "true" || s == "1" }
-
-// Authenticated lets only clients with a verified certificate past, but
-// for the health checks and /version.
-func Authenticated(h http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/healthz", "/livez", "/readyz", "/version":
-		default:
-			if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
-				writeStatus(w, apierrors.NewUnauthorized("a client certificate is required"))
-				return
-			}
-		}
-		h.ServeHTTP(w, r)
-	})
-}
 
 // Serve serves srv on l until ctx ends, then shuts down. With srv's
 // TLSConfig set, it serves TLS.
