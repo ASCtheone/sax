@@ -2,6 +2,7 @@ import { agentImages } from './pages/agent-images';
 import { architecture } from './pages/architecture';
 import { backupsRestore } from './pages/backups-restore';
 import { cliReference } from './pages/cli-reference';
+import { clusterDashboard } from './pages/cluster-dashboard';
 import { compose } from './pages/compose';
 import { composeRollout } from './pages/compose-rollout';
 import { composeCluster } from './pages/compose-cluster';
@@ -37,7 +38,7 @@ export const NAV: readonly NavGroup[] = [
   { title: 'Virtual networks', pages: [vnetOverview, vnetProjects, vnetGateway] },
   { title: 'Containers', pages: [containerEngine, dockerCli, volumes] },
   { title: 'Compose', pages: [compose, composeRollout, composeView, composeCluster] },
-  { title: 'Production', pages: [runInProduction, monitoring, backupsRestore] },
+  { title: 'Production', pages: [runInProduction, monitoring, clusterDashboard, backupsRestore] },
   { title: 'Isolation', pages: [sandboxes, agentImages, saxvm] },
   { title: 'AI agents', pages: [mcpServer] },
   { title: 'Reference', pages: [cliReference, architecture, troubleshooting] },
