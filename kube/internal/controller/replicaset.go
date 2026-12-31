@@ -18,6 +18,7 @@ import (
 	appslisters "k8s.io/client-go/listers/apps/v1"
 	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/tools/record"
 )
 
 var rsKind = appsv1.SchemeGroupVersion.WithKind("ReplicaSet")
@@ -32,12 +33,13 @@ type replicaSets struct {
 	pods   corelisters.PodLister
 	exp    *expectations
 	now    func() time.Time
+	events record.EventRecorder
 	*loop
 }
 
 func newReplicaSets(client kubernetes.Interface, f informers.SharedInformerFactory, now func() time.Time, logf Logf) (*replicaSets, error) {
 	c := &replicaSets{client: client, rs: f.Apps().V1().ReplicaSets().Lister(), pods: f.Core().V1().Pods().Lister(),
-		exp: newExpectations(now), now: now}
+		exp: newExpectations(now), now: now, events: discard}
 	c.loop = newLoop("replicaset", logf, c.sync)
 	if _, err := f.Apps().V1().ReplicaSets().Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc:    c.add,
@@ -142,12 +144,15 @@ func (c *replicaSets) scale(ctx context.Context, k string, rs *appsv1.ReplicaSet
 		n := min(-diff, burst)
 		c.exp.expect(k, n, 0)
 		for i := range n {
-			if _, err := c.client.CoreV1().Pods(rs.Namespace).Create(ctx, podFor(rs), metav1.CreateOptions{}); err != nil {
+			p, err := c.client.CoreV1().Pods(rs.Namespace).Create(ctx, podFor(rs), metav1.CreateOptions{})
+			if err != nil {
+				c.events.Eventf(rs, corev1.EventTypeWarning, reasonFailedCreate, "Error creating: %v", err)
 				for range n - i {
 					c.exp.observed(k, true)
 				}
 				return fmt.Errorf("create a pod: %w", err)
 			}
+			c.events.Eventf(rs, corev1.EventTypeNormal, reasonSuccessfulCreate, "Created pod: %s", p.Name)
 		}
 	case diff > 0:
 		n := min(diff, burst)
@@ -160,9 +165,12 @@ func (c *replicaSets) scale(ctx context.Context, k string, rs *appsv1.ReplicaSet
 			if err != nil {
 				c.exp.observed(k, false)
 				if !apierrors.IsNotFound(err) {
+					c.events.Eventf(rs, corev1.EventTypeWarning, reasonFailedDelete, "Error deleting: %v", err)
 					errs = append(errs, err)
 				}
+				continue
 			}
+			c.events.Eventf(rs, corev1.EventTypeNormal, reasonSuccessfulDelete, "Deleted pod: %s", p.Name)
 		}
 		if len(errs) > 0 {
 			return fmt.Errorf("delete pods: %v", errs)

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apivalidation "k8s.io/apimachinery/pkg/api/validation"
@@ -39,6 +40,16 @@ type resource struct {
 	// columns and cells are kubectl get's table, after the name.
 	columns []metav1.TableColumnDefinition
 	cells   func(obj runtime.Object) []any
+	// noName: the table's columns don't start with the name (events'
+	// have it last, as Kubernetes' do)
+	noName bool
+	// cellsAt, if set, is cells for a table that shows times since
+	// (events'): now is the server's clock
+	cellsAt func(obj runtime.Object, now time.Time) []any
+	// storagePrefix is where the kind is stored, if not where its group
+	// and plural say: one kind served in two groups (events) is stored
+	// once
+	storagePrefix string
 	// status: a status subresource; writes to the object keep its status,
 	// and writes to /status change only that.
 	status bool
@@ -117,7 +128,9 @@ func (r *resource) key(ns, name string) string {
 
 func (r *resource) prefix(ns string) string {
 	base := "/registry/" + r.plural + "/" // core/v1's, as k0.2 stored them
-	if r.gvk.Group != "" {
+	if r.storagePrefix != "" {
+		base = r.storagePrefix
+	} else if r.gvk.Group != "" {
 		base = "/registry/" + r.gvk.Group + "/" + r.plural + "/"
 	}
 	if r.namespaced && ns != "" {

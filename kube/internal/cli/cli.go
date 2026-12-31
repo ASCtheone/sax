@@ -54,7 +54,7 @@ const usage = `usage: sax k version                 this module's version
                     [--node-cidr-size N] [--service-cidr CIDR]
                     [--advertise-address IP] [--node-grace-period 40s]
                     [--acme-directory URL] [--acme-email ADDR]
-                    [--default-toleration-seconds 300]
+                    [--default-toleration-seconds 300] [--event-ttl 1h]
                     [--service-account-issuer URL] [--service-account-jwks-uri URL]
                                      run the control plane (default 127.0.0.1:6443),
                                      its controllers unless told not to; each node

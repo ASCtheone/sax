@@ -48,6 +48,9 @@ type Options struct {
 	// Dynamic is a client for any kind, for the garbage collector to
 	// collect custom resources, and what they own; nil: only built-in kinds.
 	Dynamic dynamic.Interface
+	// Recorders gives each controller its event recorder; nil: Events
+	// written through the client.
+	Recorders Recorders
 }
 
 func (o *Options) defaults() {
@@ -205,6 +208,11 @@ func runControllers(ctx context.Context, client kubernetes.Interface, o Options)
 			workers[l] = st.workers
 		}
 	}
+	rec, stopEvents := startRecorders(ctx, client, o)
+	defer stopEvents()
+	rs.events, d.events, sch.events = rec(componentReplicaSet), rec(componentDeployment), rec(componentScheduler)
+	sts.events, ds.events, jobCtl.events = rec(componentStatefulSet), rec(componentDaemonSet), rec(componentJob)
+	lifecycle.events = rec(componentNodeLifecycle)
 	f.Start(ctx.Done())
 	defer f.Shutdown()
 	for typ, ok := range f.WaitForCacheSync(ctx.Done()) {
