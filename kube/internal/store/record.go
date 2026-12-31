@@ -33,27 +33,41 @@ func (r record) encode() []byte {
 
 var errCorrupt = errors.New("corrupt record")
 
-func decodeRecord(b []byte) (record, error) {
+// header splits an encoded record: its flags, createRev, key and value
+// (b's own bytes).
+func header(b []byte) (flags byte, create uint64, key, value []byte, err error) {
 	if len(b) < 1 || b[0]&^recordDeleted != 0 {
-		return record{}, errCorrupt
+		return 0, 0, nil, nil, errCorrupt
 	}
-	r := record{deleted: b[0] == recordDeleted}
-	b = b[1:]
+	flags, b = b[0], b[1:]
 	create, n := binary.Uvarint(b)
 	if n <= 0 {
-		return record{}, errCorrupt
+		return 0, 0, nil, nil, errCorrupt
 	}
 	b = b[n:]
 	klen, n := binary.Uvarint(b)
 	if n <= 0 || klen > uint64(len(b)-n) {
-		return record{}, errCorrupt
+		return 0, 0, nil, nil, errCorrupt
 	}
 	b = b[n:]
-	r.createRev = int64(create)
-	r.key = string(b[:klen])
-	// a copy: bbolt's bytes are only valid in their transaction
-	r.value = append([]byte(nil), b[klen:]...)
-	return r, nil
+	return flags, create, b[:klen], b[klen:], nil
+}
+
+// recordKey is an encoded record's key, without decoding (or copying)
+// the rest.
+func recordKey(b []byte) ([]byte, error) {
+	_, _, key, _, err := header(b)
+	return key, err
+}
+
+func decodeRecord(b []byte) (record, error) {
+	flags, create, key, value, err := header(b)
+	if err != nil {
+		return record{}, err
+	}
+	// copies: bbolt's bytes are only valid in their transaction
+	return record{key: string(key), value: append([]byte(nil), value...),
+		createRev: int64(create), deleted: flags == recordDeleted}, nil
 }
 
 // kv is the record written at rev as a KeyValue.

@@ -35,22 +35,20 @@ type Command struct {
 	Rev    int64  `json:"rev,omitempty"`    // Compact
 }
 
-// Apply runs c as the write at log index (> 0); see write.
+// Apply runs c as the write at log index (> 0). The index is saved with
+// it, and one at or before the saved index is skipped with ErrApplied,
+// so that replaying the log changes nothing; a write refused (a
+// conflict, say) still saves its index: that is its outcome on every
+// replica.
 func (s *Store) Apply(index uint64, c Command) (KeyValue, error) {
-	if index == 0 {
-		return KeyValue{}, fmt.Errorf("apply: log index 0")
+	res, err := s.ApplyBatch([]ApplyEntry{{Index: index, Cmd: &c}})
+	if err != nil {
+		return KeyValue{}, err
 	}
-	switch c.Op {
-	case OpCreate:
-		return s.write(c.Key, index, createDecision(c.Key, c.Value))
-	case OpUpdate:
-		return s.write(c.Key, index, updateDecision(c.Key, c.Value, c.Expect))
-	case OpDelete:
-		return s.write(c.Key, index, deleteDecision(c.Key, c.Expect))
-	case OpCompact:
-		return KeyValue{}, s.compact(c.Rev, index)
+	if res[0].Err != nil && c.Op == OpCompact {
+		return KeyValue{}, fmt.Errorf("compact to %d: %w", c.Rev, res[0].Err)
 	}
-	return KeyValue{}, s.skip(index, fmt.Errorf("apply: unknown op %q", c.Op))
+	return res[0].KV, res[0].Err
 }
 
 // MarkApplied records log index as applied without a write: a replicated
@@ -58,7 +56,11 @@ func (s *Store) Apply(index uint64, c Command) (KeyValue, error) {
 // so that the store's index is the log's. An index already applied is
 // ErrApplied.
 func (s *Store) MarkApplied(index uint64) error {
-	return s.update(func(tx *bolt.Tx) error { return markApplied(tx, index) })
+	res, err := s.ApplyBatch([]ApplyEntry{{Index: index}})
+	if err != nil {
+		return err
+	}
+	return res[0].Err
 }
 
 // Applied is the log index of the last replicated write (0 if none).
@@ -92,19 +94,6 @@ func markApplied(tx *bolt.Tx, index uint64) error {
 	return tx.Bucket(metaBucket).Put(appliedKey, b)
 }
 
-// skip saves the index of a replicated write that failed (unless it was
-// already applied) and returns err: the failure is the write's outcome,
-// the same on every replica.
-func (s *Store) skip(index uint64, err error) error {
-	if index == 0 || errors.Is(err, ErrApplied) {
-		return err
-	}
-	if merr := s.update(func(tx *bolt.Tx) error { return markApplied(tx, index) }); merr != nil && !errors.Is(merr, ErrApplied) {
-		return errors.Join(err, merr)
-	}
-	return err
-}
-
 // Replace swaps the store's contents for a copy of another store (a
 // replicated snapshot, as Backup writes it), while it stays open. Watches
 // carry on from the new contents: replicas share one history, so their
@@ -119,12 +108,22 @@ func (s *Store) Replace(r io.Reader) error {
 		os.Remove(tmp)
 		return err
 	}
+	s.pubMu.Lock()
+	defer s.pubMu.Unlock()
 	s.dbMu.Lock()
 	err := s.swap(tmp)
 	s.dbMu.Unlock()
 	if err != nil {
 		return err
 	}
+	var rev, compact int64
+	if err := s.view(func(tx *bolt.Tx) error {
+		rev, compact = metaInt(tx, revKey), metaInt(tx, compactKey)
+		return nil
+	}); err != nil {
+		return fmt.Errorf("replace the store: %w", err)
+	}
+	s.cache.reset(rev, compact)
 	s.notify()
 	return nil
 }
