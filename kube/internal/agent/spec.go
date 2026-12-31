@@ -122,7 +122,19 @@ func hostname(p *corev1.Pod) string {
 	if p.Spec.Hostname != "" {
 		return p.Spec.Hostname
 	}
-	return p.Name
+	return truncateHostname(p.Name)
+}
+
+// maxHostname is the kernel's longest hostname.
+const maxHostname = 63
+
+// truncateHostname is name cut to a hostname's length, as kubelet's: no
+// trailing '-' or '.' left.
+func truncateHostname(name string) string {
+	if len(name) <= maxHostname {
+		return name
+	}
+	return strings.TrimRight(name[:maxHostname], "-.")
 }
 
 // containerSpec is one of the pod's containers, in the sandbox's network.
