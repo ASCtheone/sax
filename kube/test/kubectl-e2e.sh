@@ -164,6 +164,12 @@ check 'pod/micro created' kubectl -n demo run micro --image=nginx --overrides='{
 check '64Mi' kubectl -n demo get pod micro -o 'jsonpath={.spec.overhead.memory}'
 eventually "didn't match Pod's node affinity/selector" kubectl -n demo get pod micro -o 'jsonpath={.status.conditions[0].message}'
 check 'RuntimeClass "nope" not found' sh -c "kubectl -n demo run nope --image=nginx --overrides='{\"spec\":{\"runtimeClassName\":\"nope\"}}' 2>&1 || true"
+check metrics.k8s.io/v1beta1 kubectl api-versions
+check 'deployment.apps/auto created' kubectl -n demo create deployment auto --image=nginx
+check 'horizontalpodautoscaler.autoscaling/auto autoscaled' kubectl -n demo autoscale deploy auto --min=1 --max=3 --cpu-percent=50 # --cpu=50% from kubectl 1.34
+check 'cpu: <unknown>/50%' kubectl -n demo get hpa auto
+check '"targetCPUUtilizationPercentage": 50' kubectl -n demo get horizontalpodautoscalers.v1.autoscaling auto -o json
+eventually FailedGetResourceMetric kubectl -n demo get hpa auto -o 'jsonpath={.status.conditions[*].reason}'
 kill $kpid 2>/dev/null || true
 wait $kpid 2>/dev/null || true
 check 'namespace "demo" deleted' kubectl delete ns demo
