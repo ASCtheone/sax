@@ -55,6 +55,23 @@ commands:
                      fill a volume (compose name or full name) from a backup; refused
                      while the project runs, and into a volume with data unless --replace
 
+On a sax k cluster (--k): up, down, ps and config take --k [--kubeconfig FILE]
+[--context NAME] [-n NAMESPACE] (default: sax k's kubeconfig and its namespace).
+  up --k [--remove-orphans] [SERVICE...]
+                     convert the project and apply it: a Deployment per service
+                     (deploy.replicas, environment, command/entrypoint, healthcheck as
+                     a readiness probe, deploy.resources), a Service for its ports
+                     (NodePort when published; a published port in 30000-32767 is
+                     kept), a claim (local-path, 1Gi or x-sax-k.size) per named
+                     volume, ConfigMaps and Secrets for configs and secrets;
+                     x-sax-k.runtime: vm runs a service in micro-VMs. Bind mounts are
+                     refused (the files are not on the nodes), depends_on is ignored.
+                     An object of the same name another project owns is never taken.
+  down --k [-v]      delete the project's objects (-v: its claims, and their data, too)
+  ps --k [-q] [SERVICE...]
+                     the project's pods
+  config --k         the objects up --k applies, as YAML
+
 Objects carry docker compose's labels, so docker compose (DOCKER_HOST set
 to the machine, or sax cm context) sees the same projects.`
 
@@ -122,6 +139,9 @@ func runCMM(args []string, out, errOut io.Writer) int {
 }
 
 func cmmCommand(ctx context.Context, g cmmGlobal, cmd string, args []string, out io.Writer) error {
+	if wantsCluster(cmd, args) {
+		return cmmK(ctx, g, cmd, args, out)
+	}
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	switch cmd {

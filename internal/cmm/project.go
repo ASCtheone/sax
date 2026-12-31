@@ -18,6 +18,9 @@ type LoadOptions struct {
 	EnvFiles   []string
 	WorkingDir string
 	Services   []string // only these and their dependencies
+	// Cluster loads for a sax k cluster (sax cmm --k): the engine's
+	// limits do not apply, and the conversion checks its own.
+	Cluster bool
 }
 
 // Load reads the compose files as docker compose does: compose.yaml (and
@@ -48,6 +51,9 @@ func Load(ctx context.Context, o LoadOptions) (*types.Project, error) {
 		if p, err = p.WithSelectedServices(o.Services); err != nil {
 			return nil, err
 		}
+	}
+	if o.Cluster {
+		return p, nil
 	}
 	if err := checkSupported(p); err != nil {
 		return nil, err

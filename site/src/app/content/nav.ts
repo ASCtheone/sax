@@ -4,6 +4,7 @@ import { backupsRestore } from './pages/backups-restore';
 import { cliReference } from './pages/cli-reference';
 import { compose } from './pages/compose';
 import { composeRollout } from './pages/compose-rollout';
+import { composeCluster } from './pages/compose-cluster';
 import { composeView } from './pages/compose-view';
 import { configuration } from './pages/configuration';
 import { containerEngine } from './pages/container-engine';
@@ -35,7 +36,7 @@ export const NAV: readonly NavGroup[] = [
   { title: 'Terminal', pages: [sessions, keybindings, configuration, scripting, nxAndCuc] },
   { title: 'Virtual networks', pages: [vnetOverview, vnetProjects, vnetGateway] },
   { title: 'Containers', pages: [containerEngine, dockerCli, volumes] },
-  { title: 'Compose', pages: [compose, composeRollout, composeView] },
+  { title: 'Compose', pages: [compose, composeRollout, composeView, composeCluster] },
   { title: 'Production', pages: [runInProduction, monitoring, backupsRestore] },
   { title: 'Isolation', pages: [sandboxes, agentImages, saxvm] },
   { title: 'AI agents', pages: [mcpServer] },

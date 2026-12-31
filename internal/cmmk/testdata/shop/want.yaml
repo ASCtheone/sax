@@ -1,0 +1,275 @@
+# note: service web: depends_on is ignored; pods start together and must retry until what they need is up
+# note: service web: port 80 is published on a node port the cluster picks (8080 is outside 30000-32767); see sax k get svc web
+# note: service worker: restart "no" becomes Always; a Deployment's pods always restart
+# note: service worker has no ports or expose: no Service, so the others cannot reach it by name
+apiVersion: v1
+data:
+  content: |
+    workers = 4
+kind: ConfigMap
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: sax-cmm
+    sax-cmm/project: shop
+  name: app-conf
+---
+apiVersion: v1
+data:
+  content: czNjcmV0Cg==
+kind: Secret
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: sax-cmm
+    sax-cmm/project: shop
+  name: db-password
+type: Opaque
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: sax-cmm
+    sax-cmm/project: shop
+  name: data
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+  storageClassName: local-path
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: sax-cmm
+    app.kubernetes.io/name: db
+    sax-cmm/project: shop
+    sax-cmm/service: db
+  name: db
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      sax-cmm/project: shop
+      sax-cmm/service: db
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/managed-by: sax-cmm
+        app.kubernetes.io/name: db
+        sax-cmm/project: shop
+        sax-cmm/service: db
+    spec:
+      containers:
+        - image: postgres:17
+          name: db
+          ports:
+            - containerPort: 5432
+              protocol: TCP
+          readinessProbe:
+            exec:
+              command:
+                - pg_isready
+          securityContext:
+            runAsGroup: 999
+            runAsUser: 999
+          volumeMounts:
+            - mountPath: /var/lib/postgresql/data
+              name: v0
+            - mountPath: /run/secrets/db_password
+              name: v1
+              readOnly: true
+              subPath: content
+      runtimeClassName: saxvm
+      terminationGracePeriodSeconds: 30
+      volumes:
+        - name: v0
+          persistentVolumeClaim:
+            claimName: data
+        - name: v1
+          secret:
+            items:
+              - key: content
+                path: content
+            secretName: db-password
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: sax-cmm
+    app.kubernetes.io/name: db
+    sax-cmm/project: shop
+    sax-cmm/service: db
+  name: db
+spec:
+  ports:
+    - name: tcp-5432
+      port: 5432
+      protocol: TCP
+      targetPort: 5432
+  selector:
+    sax-cmm/project: shop
+    sax-cmm/service: db
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: sax-cmm
+    app.kubernetes.io/name: web
+    sax-cmm/project: shop
+    sax-cmm/service: web
+  name: web
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      sax-cmm/project: shop
+      sax-cmm/service: web
+  template:
+    metadata:
+      annotations:
+        com.example.tier: front
+      labels:
+        app.kubernetes.io/managed-by: sax-cmm
+        app.kubernetes.io/name: web
+        sax-cmm/project: shop
+        sax-cmm/service: web
+    spec:
+      containers:
+        - env:
+            - name: DB_HOST
+              value: db
+            - name: LOG_LEVEL
+              value: info
+          image: nginx:1.27
+          imagePullPolicy: Always
+          name: web
+          ports:
+            - containerPort: 80
+              protocol: TCP
+            - containerPort: 443
+              protocol: TCP
+            - containerPort: 9000
+              protocol: TCP
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - curl -fs http://localhost/ || exit 1
+            failureThreshold: 3
+            initialDelaySeconds: 2
+            periodSeconds: 10
+            timeoutSeconds: 3
+          resources:
+            limits:
+              cpu: 500m
+              memory: "268435456"
+            requests:
+              memory: "134217728"
+      hostAliases:
+        - hostnames:
+            - api.example.com
+          ip: 10.0.0.5
+---
+apiVersion: v1
+kind: Service
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: sax-cmm
+    app.kubernetes.io/name: web
+    sax-cmm/project: shop
+    sax-cmm/service: web
+  name: web
+spec:
+  ports:
+    - name: tcp-80
+      port: 80
+      protocol: TCP
+      targetPort: 80
+    - name: tcp-443
+      nodePort: 30443
+      port: 443
+      protocol: TCP
+      targetPort: 443
+    - name: tcp-9000
+      port: 9000
+      protocol: TCP
+      targetPort: 9000
+  selector:
+    sax-cmm/project: shop
+    sax-cmm/service: web
+  type: NodePort
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: sax-cmm
+    app.kubernetes.io/name: worker
+    sax-cmm/project: shop
+    sax-cmm/service: worker
+  name: worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      sax-cmm/project: shop
+      sax-cmm/service: worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/managed-by: sax-cmm
+        app.kubernetes.io/name: worker
+        sax-cmm/project: shop
+        sax-cmm/service: worker
+    spec:
+      containers:
+        - args:
+            - --queue
+            - jobs
+          command:
+            - /bin/worker
+          image: example.com/shop/worker:2
+          name: worker
+          securityContext:
+            capabilities:
+              drop:
+                - ALL
+            readOnlyRootFilesystem: true
+          volumeMounts:
+            - mountPath: /cache
+              name: v0
+            - mountPath: /shared
+              name: v1
+              readOnly: true
+            - mountPath: /tmp
+              name: v2
+            - mountPath: /etc/app.conf
+              name: v3
+              readOnly: true
+              subPath: content
+      volumes:
+        - emptyDir: {}
+          name: v0
+        - name: v1
+          persistentVolumeClaim:
+            claimName: shared-cache
+            readOnly: true
+        - emptyDir:
+            medium: Memory
+          name: v2
+        - configMap:
+            items:
+              - key: content
+                mode: 288
+                path: content
+            name: app-conf
+          name: v3

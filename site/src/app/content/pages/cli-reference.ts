@@ -228,11 +228,13 @@ export const cliReference: Page = {
         ['`systemd [--user] [-o DIR] [--backup SCHEDULE [--backup-dir DIR] [--keep N]]`', 'A systemd unit that brings the project up at boot, plus an optional backup service and timer.'],
         ['`backup [-o DIR] [--keep N] [--no-pause]`', 'Every named volume to `DIR/<project>/<volume>-<UTC time>.tar.gz`.'],
         ['`restore [--replace] VOLUME FILE`', 'Fill a volume from a backup.'],
+        ['`up --k [--remove-orphans] [SERVICE...]`', 'Convert the project and apply it to a sax k cluster. Every `--k` command takes `--kubeconfig FILE`, `--context NAME`, `-n NAMESPACE`.'],
+        ['`down --k [-v]`, `ps --k [-q]`, `config --k`', 'Delete the project from the cluster (`-v`: its claims too), list its pods, print the objects.'],
       ],
     },
     {
       kind: 'p',
-      text: 'Details: [Compose](/guide/compose), [Rollouts](/guide/compose-rollout), [Compose view](/guide/compose-view), [Backups and restore](/guide/backups-restore).',
+      text: 'Details: [Compose](/guide/compose), [Rollouts](/guide/compose-rollout), [Compose view](/guide/compose-view), [Compose on a sax k cluster](/guide/compose-cluster), [Backups and restore](/guide/backups-restore).',
     },
 
     { kind: 'h2', text: 'sax vm' },
