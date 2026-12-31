@@ -1,0 +1,61 @@
+name: Kube conformance
+
+# How far sax k is from Kubernetes (docs/plan/sax-k.md, phase 4): the
+# CNCF conformance suite (Kubernetes' e2e.test, [Conformance] tests) and a
+# helm and Argo CD smoke test against a 3-node cluster built from this
+# commit's packages (kube/test/conformance.sh). Reports, never blocks: it
+# runs every night, by hand, and on changes to itself (with a FOCUS to run some tests only), and
+# writes its summary to the run's page; the reports are its artifact.
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/kube-conformance.yml"
+      - "kube/test/conformance*"
+      - "kube/test/ecosystem-smoke.sh"
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+    inputs:
+      focus:
+        description: "A regexp of tests to run instead of every [Conformance] one"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kube-conformance
+  cancel-in-progress: true
+
+jobs:
+  conformance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # git describe names the version
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            engine/go.sum
+      - name: Build the packages
+        run: packaging/linux/build-tarball.sh --packages amd64 dist
+      - uses: azure/setup-helm@v4
+      - name: Conformance
+        env:
+          FOCUS: ${{ inputs.focus }}
+        run: |
+          docker logout || true
+          kubectl version --client
+          kube/test/conformance.sh dist "$RUNNER_TEMP/conformance"
+          cat "$RUNNER_TEMP/conformance/summary.md" >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: conformance
+          path: ${{ runner.temp }}/conformance
+          retention-days: 30
