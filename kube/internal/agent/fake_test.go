@@ -32,6 +32,23 @@ type fakeEngine struct {
 	updateErr  error  // Update fails with it
 }
 
+// FillVolumeFromImage puts the image's one file, "from", in the volume,
+// unless it has files.
+func (f *fakeEngine) FillVolumeFromImage(_ context.Context, name, image string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	v, ok := f.volumes[name]
+	switch {
+	case !ok:
+		return fmt.Errorf("%w: volume %s", ErrNotFound, name)
+	case !f.images[image]:
+		return fmt.Errorf("%w: image %s", ErrNotFound, image)
+	case len(v.files) == 0:
+		v.files = map[string]string{"from": image}
+	}
+	return nil
+}
+
 // Update merges r's set fields into the container's resources, as docker
 // update does; updateErr, if set, refuses it.
 func (f *fakeEngine) Update(_ context.Context, id string, r Resources) error {

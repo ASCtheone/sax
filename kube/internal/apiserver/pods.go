@@ -113,6 +113,14 @@ func defaultPodSpec(s *corev1.PodSpec) {
 		on := corev1.DefaultEnableServiceLinks
 		s.EnableServiceLinks = &on
 	}
+	for i := range s.Volumes {
+		if v := s.Volumes[i].Image; v != nil && v.PullPolicy == "" {
+			v.PullPolicy = corev1.PullIfNotPresent
+			if latest(v.Reference) {
+				v.PullPolicy = corev1.PullAlways
+			}
+		}
+	}
 	for _, cs := range [][]corev1.Container{s.InitContainers, s.Containers} {
 		for i := range cs {
 			defaultContainer(&cs[i])

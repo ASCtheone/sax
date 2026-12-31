@@ -134,6 +134,21 @@ func TestPodRequestsDefaultToLimits(t *testing.T) {
 	}
 }
 
+// An image volume's pull policy defaults as a container image's.
+func TestImageVolumePullPolicyDefault(t *testing.T) {
+	_, h := testServer(t)
+	p := pod("p", map[string]any{"name": "c1", "image": "busybox"})
+	p["spec"].(map[string]any)["volumes"] = []any{
+		map[string]any{"name": "a", "image": map[string]any{"reference": "kitten"}},
+		map[string]any{"name": "b", "image": map[string]any{"reference": "kitten:1.0"}},
+	}
+	expect(t, do(t, h, http.MethodPost, podsPath, p), 201, "")
+	got := getPod(t, h, podsPath+"/p")
+	if a, b := got.Spec.Volumes[0].Image.PullPolicy, got.Spec.Volumes[1].Image.PullPolicy; a != corev1.PullAlways || b != corev1.PullIfNotPresent {
+		t.Errorf("pull policies %s %s", a, b)
+	}
+}
+
 func TestValidateResizePolicy(t *testing.T) {
 	never := corev1.RestartPolicyNever
 	tests := []struct {

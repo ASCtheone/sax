@@ -63,8 +63,13 @@ type worker struct {
 }
 
 func newWorker(a *Agent, uid types.UID) *worker {
-	return &worker{a: a, uid: uid, vol: newVolumes(a.engine, a.objs, a.allocatable), inits: map[string]*run{}, main: map[string]*run{}, eph: map[string]*run{},
+	w := &worker{a: a, uid: uid, vol: newVolumes(a.engine, a.objs, a.allocatable), inits: map[string]*run{}, main: map[string]*run{}, eph: map[string]*run{},
 		waiting: map[string]corev1.ContainerStateWaiting{}, backoff: map[string]time.Time{}, alloc: map[string]corev1.ResourceRequirements{}}
+	w.vol.pull = func(ctx context.Context, image string, policy corev1.PullPolicy) error {
+		_, err := a.ensureImage(ctx, image, policy, nil)
+		return err
+	}
+	return w
 }
 
 // adopt takes over the pod's containers the engine has (after the agent

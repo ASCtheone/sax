@@ -78,6 +78,8 @@ func (d *dockerEngine) do(ctx context.Context, method, path string, q url.Values
 	case nil:
 	case []byte:
 		r = bytes.NewReader(b)
+	case io.Reader:
+		r = b
 	default:
 		data, err := json.Marshal(b)
 		if err != nil {

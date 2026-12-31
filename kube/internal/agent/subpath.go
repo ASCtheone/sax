@@ -105,7 +105,7 @@ func engineVolume(v *corev1.Volume) bool {
 	switch {
 	case v.EmptyDir != nil:
 		return v.EmptyDir.Medium != corev1.StorageMediumMemory
-	case v.ConfigMap != nil, v.Secret != nil, v.Projected != nil, v.DownwardAPI != nil:
+	case v.ConfigMap != nil, v.Secret != nil, v.Projected != nil, v.DownwardAPI != nil, v.Image != nil:
 		return true
 	}
 	return false

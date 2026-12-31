@@ -171,6 +171,8 @@ func (d *dockerAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"Config":          map[string]any{"Labels": map[string]string{ManagedLabel: "true"}},
 			"State":           map[string]any{"Status": "running", "Running": true, "StartedAt": "2026-01-02T03:04:05.5Z", "FinishedAt": "0001-01-01T00:00:00Z"},
 			"NetworkSettings": map[string]any{"Networks": map[string]any{"bridge": map[string]string{"IPAddress": "10.88.0.2"}}}})
+	case key == "GET /containers/c1/export":
+		_, _ = io.WriteString(w, "IMAGE TAR")
 	case key == "POST /containers/c1/exec":
 		w.WriteHeader(201)
 		reply(map[string]string{"Id": "e1"})
