@@ -38,7 +38,7 @@ func (w *worker) containerStatus(p *corev1.Pod, c *corev1.Container, r *run, ini
 	cs := corev1.ContainerStatus{Name: c.Name, Image: c.Image}
 	if r == nil {
 		reason := "ContainerCreating"
-		if !init && len(p.Spec.InitContainers) > 0 && !w.initsDone(p) {
+		if len(p.Spec.InitContainers) > 0 && (init || !w.initsDone(p)) { // kubelet's default with init containers
 			reason = "PodInitializing"
 		}
 		cs.State.Waiting = &corev1.ContainerStateWaiting{Reason: reason}
