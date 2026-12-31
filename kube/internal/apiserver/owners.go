@@ -47,7 +47,7 @@ func leases() *resource {
 // that has one: deletion with propagationPolicy Orphan, which the garbage
 // collector then leaves alone.
 func (s *Server) orphanDependents(ns string, uid types.UID) error {
-	for _, res := range s.order {
+	for _, res := range s.stored() {
 		if !res.namespaced && ns != "" {
 			continue
 		}
@@ -91,8 +91,11 @@ func (s *Server) dropOwner(res *resource, kv store.KeyValue, uid types.UID) erro
 		if len(kept) == len(refs) {
 			return nil
 		}
+		if len(kept) == 0 {
+			kept = nil // none: no empty list on an unstructured object
+		}
 		m.SetOwnerReferences(kept)
-		data, err := encodeStored(obj)
+		data, err := res.encode(obj)
 		if err != nil {
 			return apierrors.NewInternalError(err)
 		}

@@ -36,7 +36,7 @@ func TestImpersonation(t *testing.T) {
 	imp := rbacv1.PolicyRule{Verbs: []string{"impersonate"}, APIGroups: []string{""}, Resources: []string{"users"}, ResourceNames: []string{"alice"}}
 	expect(t, do(t, admin, http.MethodPost, rbacPath+"/clusterroles", roleBody("imp", imp)), 201, "")
 	expect(t, do(t, admin, http.MethodPost, rbacPath+"/clusterrolebindings", bindingBody("imp", "ClusterRole", "imp", user("bob"))), 201, "")
-	eventually(t, "bob impersonates alice", func() bool {
+	eventuallyRBAC(t, "bob impersonates alice", func() bool {
 		return do(t, bob, http.MethodGet, "/api", nil, "Impersonate-User", "alice").Code == 200
 	})
 	expect(t, do(t, bob, http.MethodGet, "/api", nil, "Impersonate-User", "alice", "Impersonate-Group", GroupMasters), 403, metav1.StatusReasonForbidden)

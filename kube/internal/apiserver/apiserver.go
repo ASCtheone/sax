@@ -58,10 +58,13 @@ type Server struct {
 	// isLeader is whether this server leads, on a replicated store
 	isLeader func() bool
 	ready    func() error // /readyz's check
-	byGV     map[schema.GroupVersion]map[string]*resource
-	order    []*resource
+	// byGV, order and groupVersions are the built-in kinds: set by New,
+	// never changed after (CRDs' kinds are in custom, which may)
+	byGV  map[schema.GroupVersion]map[string]*resource
+	order []*resource
 	// groupVersions is the API groups' versions after core/v1, in order.
 	groupVersions []schema.GroupVersion
+	custom        *customKinds
 	namespaces    *resource
 	nodeTLS       *tls.Config
 	serviceCIDR   netip.Prefix // the cluster IPs'
@@ -79,7 +82,7 @@ type Server struct {
 // New is a server on st.
 func New(st store.KV, b Build) *Server {
 	s := &Server{st: st, build: b, now: time.Now, byGV: map[schema.GroupVersion]map[string]*resource{},
-		serviceCIDR: netip.MustParsePrefix(DefaultServiceCIDR), tolerationSeconds: DefaultTolerationSeconds}
+		custom: newCustomKinds(), serviceCIDR: netip.MustParsePrefix(DefaultServiceCIDR), tolerationSeconds: DefaultTolerationSeconds}
 	for _, r := range resources() {
 		gv := r.gvk.GroupVersion()
 		if s.byGV[gv] == nil {
@@ -157,12 +160,17 @@ func (s *Server) route(path string) (target, error) {
 	} else if parts := strings.SplitN(strings.TrimPrefix(path, "/apis/"), "/", 3); len(parts) == 3 {
 		gv, rest = schema.GroupVersion{Group: parts[0], Version: parts[1]}, parts[2]
 	}
-	byPlural := s.byGV[gv]
+	byPlural := func(plural string) *resource {
+		if plural == "" {
+			return nil
+		}
+		return s.lookup(gv, plural)
+	}
 	parts := strings.Split(strings.Trim(rest, "/"), "/")
 	var t target
 	plural := ""
 	switch n := len(parts); {
-	case n >= 3 && n <= 5 && parts[0] == "namespaces" && byPlural[parts[2]] != nil && byPlural[parts[2]].namespaced:
+	case n >= 3 && n <= 5 && parts[0] == "namespaces" && byPlural(parts[2]) != nil && byPlural(parts[2]).namespaced:
 		t.ns, plural = parts[1], parts[2]
 		if n >= 4 {
 			t.name = parts[3]
@@ -179,7 +187,7 @@ func (s *Server) route(path string) (target, error) {
 			t.sub = parts[2]
 		}
 	}
-	t.res = byPlural[plural]
+	t.res = byPlural(plural)
 	if t.res == nil || plural == "" || (t.ns != "" && !t.res.namespaced) || (t.name != "" && t.res.namespaced && t.ns == "") ||
 		(t.sub != "" && !slices.Contains(t.res.subresources(), t.sub)) {
 		return target{}, apierrors.NewNotFound(schema.GroupResource{Group: gv.Group, Resource: plural}, "")

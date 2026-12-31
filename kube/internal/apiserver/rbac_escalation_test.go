@@ -28,7 +28,7 @@ func TestEscalation(t *testing.T) {
 	pods := rbacRule([]string{"get"}, "", []string{"pods"})
 	grantRole(t, admin, "default", "manager", "dev", manage, pods)
 	roles := rbacPath + "/namespaces/default/roles"
-	eventually(t, "dev manages roles", func() bool {
+	eventuallyRBAC(t, "dev manages roles", func() bool {
 		return do(t, dev, http.MethodPost, roles, roleBody("mine", pods)).Code == 201
 	})
 	m := expect(t, do(t, dev, http.MethodPost, roles, roleBody("more", rbacRule([]string{"delete"}, "", []string{"pods"}))), 403, metav1.StatusReasonForbidden)
@@ -46,13 +46,13 @@ func TestEscalation(t *testing.T) {
 	expect(t, do(t, dev, http.MethodPost, bindings, bindingBody("b3", "Role", "missing", user("other"))), 403, metav1.StatusReasonForbidden)
 	// bind lets dev bind to that one role
 	grantRole(t, admin, "default", "binder", "dev", rbacRule([]string{"bind"}, rbacv1.GroupName, []string{"clusterroles"}, "edit"))
-	eventually(t, "dev binds edit", func() bool {
+	eventuallyRBAC(t, "dev binds edit", func() bool {
 		return do(t, dev, http.MethodPost, bindings, bindingBody("b4", "ClusterRole", "edit", user("other"))).Code == 201
 	})
 	expect(t, do(t, dev, http.MethodPost, bindings, bindingBody("b5", "ClusterRole", "system:aggregate-to-admin", user("other"))), 403, metav1.StatusReasonForbidden)
 	// escalate lets dev write roles beyond its own
 	grantRole(t, admin, "default", "escalator", "dev", rbacRule([]string{"escalate"}, rbacv1.GroupName, []string{"roles"}))
-	eventually(t, "dev escalates", func() bool {
+	eventuallyRBAC(t, "dev escalates", func() bool {
 		return do(t, dev, http.MethodPost, roles, roleBody("big", rbacRule([]string{"*"}, "*", []string{"*"}))).Code == 201
 	})
 	// deletes are never checked
@@ -66,7 +66,7 @@ func TestEscalationClusterRoles(t *testing.T) {
 	manage := rbacv1.PolicyRule{Verbs: []string{"create"}, APIGroups: []string{rbacv1.GroupName}, Resources: []string{"clusterroles", "clusterrolebindings"}}
 	expect(t, do(t, admin, http.MethodPost, cr, roleBody("manager", manage)), 201, "")
 	expect(t, do(t, admin, http.MethodPost, rbacPath+"/clusterrolebindings", bindingBody("manager", "ClusterRole", "manager", user("ops"))), 201, "")
-	eventually(t, "ops makes a role it holds", func() bool { return do(t, ops, http.MethodPost, cr, roleBody("small", manage)).Code == 201 })
+	eventuallyRBAC(t, "ops makes a role it holds", func() bool { return do(t, ops, http.MethodPost, cr, roleBody("small", manage)).Code == 201 })
 	agg := roleBody("agg")
 	agg["aggregationRule"] = map[string]any{"clusterRoleSelectors": []any{map[string]any{"matchLabels": map[string]any{"x": "y"}}}}
 	m := expect(t, do(t, ops, http.MethodPost, cr, agg), 403, metav1.StatusReasonForbidden)

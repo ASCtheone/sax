@@ -69,6 +69,12 @@ type resource struct {
 	// kind's, if not every one.
 	subKinds map[string]metav1.APIResource
 	verbs    metav1.Verbs
+	// custom is set for a kind without a Go type (a CRD's): its objects
+	// are unstructured
+	custom *customKind
+	// noAge: the table's columns are only these (a CRD's printer
+	// columns), without the Age column that ends the others
+	noAge bool
 }
 
 // handler serves a request for a kind or subresource of its own.

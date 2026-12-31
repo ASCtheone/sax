@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/util/rand"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/asc/sax/kube/internal/apiserver"
@@ -210,6 +211,8 @@ func (e Env) startAPI(ctx context.Context, c apiConfig) (*apiserver.Server, erro
 	if err := srv.EnableServiceAccountTokens(apiserver.ServiceAccountTokens{Key: saKey}); err != nil {
 		return nil, err
 	}
+	// every server serves the CRDs in the store, whichever made them
+	go srv.SyncCRDs(ctx, c.logf)
 	advertise := c.advertise
 	if !c.advertised {
 		advertise = netip.AddrPort{}
@@ -242,6 +245,13 @@ func startControllers(ctx context.Context, srv *apiserver.Server, o controller.O
 	}()
 	client, err := kubernetes.NewForConfig(controller.Config(pipe.DialContext))
 	if err != nil {
+		cancel()
+		stopServing()
+		<-served
+		return nil, err
+	}
+	// for the garbage collector, which collects custom resources too
+	if o.Dynamic, err = dynamic.NewForConfig(controller.Config(pipe.DialContext)); err != nil {
 		cancel()
 		stopServing()
 		<-served

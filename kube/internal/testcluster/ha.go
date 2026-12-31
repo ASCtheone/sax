@@ -57,10 +57,12 @@ func StartHA(t testing.TB, n int) []kubernetes.Interface {
 			}
 		}
 		ctx, cancel := context.WithCancel(context.Background())
+		synced := make(chan struct{})
+		go func() { srv.SyncCRDs(ctx, func(string, ...any) {}); close(synced) }()
 		l := apiserver.NewPipeListener()
 		served := make(chan error, 1)
 		go func() { served <- apiserver.Serve(ctx, l, &http.Server{Handler: srv.Handler()}) }()
-		t.Cleanup(func() { cancel(); <-served })
+		t.Cleanup(func() { cancel(); <-served; <-synced })
 		c, err := kubernetes.NewForConfig(controller.Config(l.DialContext))
 		if err != nil {
 			t.Fatal(err)

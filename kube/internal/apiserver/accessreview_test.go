@@ -20,7 +20,7 @@ func TestSelfSubjectAccessReview(t *testing.T) {
 	alice := as("alice")
 	grantRole(t, admin, "default", "reader", "alice", rbacRule([]string{"get"}, "", []string{"pods", "pods/log"}))
 	ssar := authzPath + "/selfsubjectaccessreviews"
-	eventually(t, "alice may get pods", func() bool {
+	eventuallyRBAC(t, "alice may get pods", func() bool {
 		rec := do(t, alice, http.MethodPost, ssar, canI(map[string]any{"verb": "get", "resource": "pods", "namespace": "default"}))
 		return rec.Code == 201 && dig(decode(t, rec), "status", "allowed") == true
 	})
@@ -74,7 +74,7 @@ func TestSelfSubjectRulesReview(t *testing.T) {
 	grantRole(t, admin, "default", "reader", "alice", rbacRule([]string{"list"}, "apps", []string{"deployments"}))
 	alice := as("alice")
 	path := authzPath + "/selfsubjectrulesreviews"
-	eventually(t, "alice's rules list deployments", func() bool {
+	eventuallyRBAC(t, "alice's rules list deployments", func() bool {
 		m := expect(t, do(t, alice, http.MethodPost, path, map[string]any{"spec": map[string]any{"namespace": "default"}}), 201, "")
 		return strings.Contains(fmt.Sprint(dig(m, "status", "resourceRules")), "deployments") &&
 			strings.Contains(fmt.Sprint(dig(m, "status", "nonResourceRules")), "/apis/*")

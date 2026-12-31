@@ -29,7 +29,7 @@ func rbacServer(t *testing.T) (s *Server, admin http.Handler, as func(name strin
 
 // eventually retries check until it holds (the cache follows the store's
 // watch).
-func eventually(t *testing.T, what string, check func() bool) {
+func eventuallyRBAC(t *testing.T, what string, check func() bool) {
 	t.Helper()
 	for i := 0; i < 200; i++ {
 		if check() {
@@ -65,7 +65,7 @@ func TestRBACAuthorizer(t *testing.T) {
 	read := rbacv1.PolicyRule{Verbs: []string{"get", "list"}, APIGroups: []string{""}, Resources: []string{"configmaps"}}
 	expect(t, do(t, admin, http.MethodPost, rbacPath+"/namespaces/default/roles", roleBody("reader", read)), 201, "")
 	expect(t, do(t, admin, http.MethodPost, rbacPath+"/namespaces/default/rolebindings", bindingBody("read", "Role", "reader", user("alice"))), 201, "")
-	eventually(t, "alice lists configmaps", func() bool { return do(t, alice, http.MethodGet, cms, nil).Code == 200 })
+	eventuallyRBAC(t, "alice lists configmaps", func() bool { return do(t, alice, http.MethodGet, cms, nil).Code == 200 })
 	expect(t, do(t, alice, http.MethodPost, cms, map[string]any{"metadata": map[string]any{"name": "x"}}), 403, metav1.StatusReasonForbidden)
 	expect(t, do(t, alice, http.MethodGet, "/api/v1/namespaces/kube-system/configmaps", nil), 403, metav1.StatusReasonForbidden)
 	// a ClusterRole bound in a namespace, to a group
@@ -74,18 +74,18 @@ func TestRBACAuthorizer(t *testing.T) {
 	devs := rbacv1.Subject{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: "devs"}
 	expect(t, do(t, admin, http.MethodPost, rbacPath+"/namespaces/kube-system/rolebindings", bindingBody("pods", "ClusterRole", "pods", devs)), 201, "")
 	bob := as("bob", "devs")
-	eventually(t, "devs list kube-system's pods", func() bool {
+	eventuallyRBAC(t, "devs list kube-system's pods", func() bool {
 		return do(t, bob, http.MethodGet, "/api/v1/namespaces/kube-system/pods", nil).Code == 200
 	})
 	expect(t, do(t, bob, http.MethodGet, "/api/v1/namespaces/default/pods", nil), 403, metav1.StatusReasonForbidden)
 	// deleting the binding takes it back
 	expect(t, do(t, admin, http.MethodDelete, rbacPath+"/namespaces/default/rolebindings/read", nil), 200, "")
-	eventually(t, "alice loses configmaps", func() bool { return do(t, alice, http.MethodGet, cms, nil).Code == 403 })
+	eventuallyRBAC(t, "alice loses configmaps", func() bool { return do(t, alice, http.MethodGet, cms, nil).Code == 403 })
 	// a ClusterRoleBinding to a service account
 	robot := rbacv1.Subject{Kind: rbacv1.ServiceAccountKind, Name: "robot", Namespace: "default"}
 	expect(t, do(t, admin, http.MethodPost, rbacPath+"/clusterrolebindings", bindingBody("robot", "ClusterRole", "pods", robot)), 201, "")
 	sa := as("system:serviceaccount:default:robot", "system:serviceaccounts")
-	eventually(t, "the robot lists every pod", func() bool { return do(t, sa, http.MethodGet, "/api/v1/pods", nil).Code == 200 })
+	eventuallyRBAC(t, "the robot lists every pod", func() bool { return do(t, sa, http.MethodGet, "/api/v1/pods", nil).Code == 200 })
 }
 
 func TestRBACAuthorizerBootstrap(t *testing.T) {
