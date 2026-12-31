@@ -180,6 +180,8 @@ func (rs routeSet) subresource(item, sub string, obj any) []routeSpec {
 		return connect("PodAttachOptions", &corev1.PodAttachOptions{})
 	case "portforward":
 		return connect("PodPortForwardOptions", &corev1.PodPortForwardOptions{})
+	case "proxy":
+		return rs.proxyRoutes(path)
 	}
 	if k, ok := rs.res.subKinds[sub]; ok && slices.Contains(k.Verbs, "create") {
 		gvk := schema.GroupVersionKind{Group: k.Group, Version: k.Version, Kind: k.Kind}
@@ -201,6 +203,8 @@ func (rs routeSet) build(sp routeSpec) *restful.RouteBuilder {
 	}
 	op := sp.op + ns + r.gvk.Kind + title(sp.sub)
 	switch {
+	case sp.connect && strings.HasSuffix(sp.path, "/{path}"):
+		op = sp.op + title(strings.ToLower(sp.method)) + ns + r.gvk.Kind + title(sp.sub) + "WithPath"
 	case sp.connect:
 		op = sp.op + title(strings.ToLower(sp.method)) + ns + r.gvk.Kind + title(sp.sub)
 	case r.namespaced && ns == "":
@@ -223,6 +227,9 @@ func (rs routeSet) build(sp routeSpec) *restful.RouteBuilder {
 	}
 	if strings.Contains(sp.path, "{name}") {
 		route.Param(rs.ws.PathParameter("name", "name of the "+sp.gvk.Kind).DataType("string"))
+	}
+	if strings.HasSuffix(sp.path, "/{path}") {
+		route.Param(rs.ws.PathParameter("path", "path to the resource").DataType("string"))
 	}
 	if sp.method == http.MethodPatch {
 		route.Consumes(string(types.JSONPatchType), string(types.MergePatchType), string(types.StrategicMergePatchType), string(types.ApplyPatchType), string(types.ApplyCBORPatchType))
@@ -291,4 +298,29 @@ func title(s string) string {
 		return ""
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// proxyRoutes are a proxy subresource's routes: every proxy method, to
+// NAME/proxy and to NAME/proxy/{path}.
+func (rs routeSet) proxyRoutes(path string) []routeSpec {
+	kind := proxyOptionsKind(rs.res.groupResource())
+	var out []routeSpec
+	for _, p := range []string{path, path + "/{path}"} {
+		for _, m := range proxyMethods {
+			var options any
+			switch {
+			case strings.HasSuffix(p, "/{path}"):
+				// the path is the route's
+			case kind == "PodProxyOptions":
+				options = &corev1.PodProxyOptions{}
+			case kind == "ServiceProxyOptions":
+				options = &corev1.ServiceProxyOptions{}
+			default:
+				options = &corev1.NodeProxyOptions{}
+			}
+			out = append(out, routeSpec{path: p, method: m, action: "connect", op: "connect", sub: "proxy",
+				gvk: corev1.SchemeGroupVersion.WithKind(kind), sample: "", options: options, connect: true})
+		}
+	}
+	return out
 }

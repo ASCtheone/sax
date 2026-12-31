@@ -38,7 +38,8 @@ func nodes() *resource {
 		validName: apivalidation.NameIsDNSSubdomain,
 		// the agent creates its node with its status
 		status: true, statusOnCreate: true,
-		prepare: func(runtime.Object, runtime.Object) {},
+		handlers: map[string]handler{"proxy": serveProxy},
+		prepare:  func(runtime.Object, runtime.Object) {},
 		validate: func(obj, old runtime.Object) field.ErrorList {
 			var errs field.ErrorList
 			n := obj.(*corev1.Node)
