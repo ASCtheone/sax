@@ -17,6 +17,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/tools/record"
 	corev1helpers "k8s.io/component-helpers/scheduling/corev1"
 	"k8s.io/component-helpers/scheduling/corev1/nodeaffinity"
 	"k8s.io/klog/v2"
@@ -49,6 +50,7 @@ type scheduler struct {
 	assumed map[types.UID]*corev1.Pod
 	// waiting are the pods that fit nowhere, tried again on any change
 	waiting map[string]bool
+	events  record.EventRecorder
 	*loop
 }
 
@@ -63,7 +65,7 @@ func newScheduler(client kubernetes.Interface, f informers.SharedInformerFactory
 		return nil, err
 	}
 	c := &scheduler{client: client, pods: f.Core().V1().Pods().Lister(), nodes: f.Core().V1().Nodes().Lister(),
-		byNode: pi.GetIndexer(), assumed: map[types.UID]*corev1.Pod{}, waiting: map[string]bool{}}
+		byNode: pi.GetIndexer(), assumed: map[types.UID]*corev1.Pod{}, waiting: map[string]bool{}, events: discard}
 	c.loop = newLoop("scheduler", logf, c.sync)
 	var err error
 	if c.vols, err = newSchedulerVolumes(f, c.retry); err != nil {
@@ -187,6 +189,7 @@ func (c *scheduler) bind(ctx context.Context, p *corev1.Pod, node string) error 
 	case err != nil:
 		return fmt.Errorf("bind to %s: %w", node, err)
 	}
+	c.events.Eventf(p, corev1.EventTypeNormal, reasonScheduled, "Successfully assigned %s/%s to %s", p.Namespace, p.Name, node)
 	bound := p.DeepCopy()
 	bound.Spec.NodeName = node
 	c.mu.Lock()
@@ -202,6 +205,7 @@ func (c *scheduler) unschedulable(ctx context.Context, p *corev1.Pod, why string
 			return nil
 		}
 	}
+	c.events.Event(p, corev1.EventTypeWarning, reasonFailedScheduling, why)
 	p = p.DeepCopy()
 	cond := corev1.PodCondition{Type: corev1.PodScheduled, Status: corev1.ConditionFalse, Reason: corev1.PodReasonUnschedulable,
 		Message: why, LastTransitionTime: metav1.Now()}
