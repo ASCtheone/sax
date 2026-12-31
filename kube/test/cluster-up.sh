@@ -107,8 +107,9 @@ done
 say "3 machines with sax installed"
 
 # 1. init on node-1: short grace periods, for steps 13 and 14 (every
-# server gets them: any may run the controllers)
-grace='--node-grace-period=20s --default-toleration-seconds=20'
+# server gets them: any may run the controllers); GRACE= keeps the
+# defaults (upgrade.sh: its restarts are no lost nodes)
+grace=${GRACE-'--node-grace-period=20s --default-toleration-seconds=20'}
 on 1 "sax k init --node-ip $(ip_of 1) --server-args '$grace'" >"$work/init" ||
 	dump "sax k init"
 cat "$work/init" | sed -E 's/--token [a-z0-9.]+/--token <token>/'
