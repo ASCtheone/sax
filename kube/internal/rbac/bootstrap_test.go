@@ -86,6 +86,8 @@ func TestNodeRole(t *testing.T) {
 		res("watch", "discovery.k8s.io", "endpointslices", "", ""), res("list", "", "persistentvolumes", "", ""),
 		res("get", "node.k8s.io", "runtimeclasses", "", ""), res("watch", "networking.k8s.io", "networkpolicies", "", ""),
 		res("watch", "networking.k8s.io", "ingresses", "", ""), res("watch", "networking.k8s.io", "ingressclasses", "", ""),
+		res("create", "", "events", "", "ns"), res("patch", "", "events", "", "kube-system"),
+		res("create", "events.k8s.io", "events", "", "ns"), res("patch", "events.k8s.io", "events", "", "default"),
 	} {
 		if !allows(node.Rules, r) {
 			t.Errorf("the node role can't %+v", r)

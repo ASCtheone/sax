@@ -2,7 +2,6 @@ package apiserver
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
@@ -25,16 +24,6 @@ func openAPIName(gvk schema.GroupVersionKind) string {
 		parts[i], parts[j] = parts[j], parts[i]
 	}
 	return strings.Join(parts, ".") + "." + gvk.Version + "." + gvk.Kind
-}
-
-// openAPISchema is a version's schema as OpenAPI, tagged with its kind.
-func openAPISchema(gvk schema.GroupVersionKind, s *apiextensionsv1.JSONSchemaProps) map[string]any {
-	var m map[string]any
-	if err := json.Unmarshal(mustJSON(s), &m); err != nil {
-		return nil
-	}
-	m["x-kubernetes-group-version-kind"] = []map[string]string{{"group": gvk.Group, "version": gvk.Version, "kind": gvk.Kind}}
-	return m
 }
 
 // setColumns makes r's table the CRD's printer columns (with priority 0

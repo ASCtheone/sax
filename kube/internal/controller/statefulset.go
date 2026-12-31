@@ -20,6 +20,7 @@ import (
 	appslisters "k8s.io/client-go/listers/apps/v1"
 	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/tools/record"
 )
 
 var stsKind = appsv1.SchemeGroupVersion.WithKind("StatefulSet")
@@ -36,12 +37,13 @@ type statefulSets struct {
 	exp     *expectations
 	now     func() time.Time
 	logf    Logf
+	events  record.EventRecorder
 	*loop
 }
 
 func newStatefulSets(client kubernetes.Interface, f informers.SharedInformerFactory, now func() time.Time, logf Logf) (*statefulSets, error) {
 	c := &statefulSets{client: client, sets: f.Apps().V1().StatefulSets().Lister(), pods: f.Core().V1().Pods().Lister(),
-		history: history{client, f.Apps().V1().ControllerRevisions().Lister()}, exp: newExpectations(now), now: now, logf: logf}
+		history: history{client, f.Apps().V1().ControllerRevisions().Lister()}, exp: newExpectations(now), now: now, logf: logf, events: discard}
 	c.loop = newLoop("statefulset", logf, c.sync)
 	if _, err := f.Apps().V1().StatefulSets().Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc:    c.add,
@@ -321,8 +323,10 @@ func (s *stsSync) create(ctx context.Context, n int) error {
 		if apierrors.IsAlreadyExists(err) {
 			return nil // the old one is still going
 		}
+		s.c.events.Eventf(s.set, corev1.EventTypeWarning, reasonFailedCreate, "create Pod %s in StatefulSet %s failed error: %v", p.Name, s.set.Name, err)
 		return fmt.Errorf("create pod %s: %w", p.Name, err)
 	}
+	s.c.events.Eventf(s.set, corev1.EventTypeNormal, reasonSuccessfulCreate, "create Pod %s in StatefulSet %s successful", p.Name, s.set.Name)
 	return nil
 }
 
@@ -333,9 +337,12 @@ func (s *stsSync) delete(ctx context.Context, p *corev1.Pod) error {
 	if err != nil {
 		s.c.exp.observed(s.key, false)
 		if !apierrors.IsNotFound(err) {
+			s.c.events.Eventf(s.set, corev1.EventTypeWarning, reasonFailedDelete, "delete Pod %s in StatefulSet %s failed error: %v", p.Name, s.set.Name, err)
 			return fmt.Errorf("delete pod %s: %w", p.Name, err)
 		}
+		return nil
 	}
+	s.c.events.Eventf(s.set, corev1.EventTypeNormal, reasonSuccessfulDelete, "delete Pod %s in StatefulSet %s successful", p.Name, s.set.Name)
 	return nil
 }
 

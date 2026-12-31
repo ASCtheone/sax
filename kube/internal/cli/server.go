@@ -49,6 +49,7 @@ func server(ctx context.Context, args []string, e Env) error {
 	acmeEmail := fs.String("acme-email", "", "")
 	saIssuer := fs.String("service-account-issuer", apiserver.DefaultIssuer, "")
 	saJWKS := fs.String("service-account-jwks-uri", "", "")
+	eventTTL := fs.Duration("event-ttl", apiserver.DefaultEventTTL, "")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -61,6 +62,9 @@ func server(ctx context.Context, args []string, e Env) error {
 	}
 	if err := os.MkdirAll(*dir, 0o700); err != nil {
 		return err
+	}
+	if *eventTTL < time.Second {
+		return usageError{fmt.Errorf("--event-ttl %s: must be at least 1s", *eventTTL)}
 	}
 	if *tolerate < 0 || *nodeGrace < time.Second {
 		return usageError{fmt.Errorf("--default-toleration-seconds %d and --node-grace-period %s: must be 0 or more, and at least 1s", *tolerate, *nodeGrace)}
@@ -141,6 +145,7 @@ func server(ctx context.Context, args []string, e Env) error {
 		return err
 	}
 	go srv.Compact(ctx, compactEvery, logf)
+	go srv.ExpireEvents(ctx, *eventTTL, 0, logf)
 	go srv.ScrapeMetrics(ctx, apiserver.MetricsResolution, logf)
 	if *controllers {
 		rootCA, err := certs.CAPEM()
@@ -202,7 +207,7 @@ func (e Env) startAPI(ctx context.Context, c apiConfig) (*apiserver.Server, erro
 		return nil, usageError{err}
 	}
 	srv.SetTolerationSeconds(c.tolerate)
-	for _, ensure := range []func() error{srv.Init, srv.EnsureStorageClass, srv.EnsureIngressClass} {
+	for _, ensure := range []func() error{srv.Init, srv.EnsureBuiltinObjects, srv.EnsureStorageClass, srv.EnsureIngressClass} {
 		if err := ensure(); err != nil {
 			return nil, err
 		}

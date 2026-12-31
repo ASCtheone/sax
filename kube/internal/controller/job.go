@@ -21,6 +21,7 @@ import (
 	batchlisters "k8s.io/client-go/listers/batch/v1"
 	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/tools/record"
 
 	"github.com/asc/sax/kube/internal/apiserver"
 )
@@ -48,12 +49,13 @@ type jobs struct {
 	exp    *expectations
 	now    func() time.Time
 	logf   Logf
+	events record.EventRecorder
 	*loop
 }
 
 func newJobs(client kubernetes.Interface, f informers.SharedInformerFactory, now func() time.Time, logf Logf) (*jobs, error) {
 	c := &jobs{client: client, jobs: f.Batch().V1().Jobs().Lister(), pods: f.Core().V1().Pods().Lister(),
-		exp: newExpectations(now), now: now, logf: logf}
+		exp: newExpectations(now), now: now, logf: logf, events: discard}
 	c.loop = newLoop("job", logf, c.sync)
 	if _, err := f.Batch().V1().Jobs().Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc:    c.add,
@@ -188,10 +190,12 @@ func (c *jobs) sync(ctx context.Context, k string) error {
 		setJobCondition(st, batchv1.JobComplete, true, reason, msg, now)
 		st.CompletionTime = &now
 		c.logf("job %s: complete", k)
+		c.events.Event(j, corev1.EventTypeNormal, reasonCompleted, "Job completed")
 	case batchv1.JobFailed:
 		setJobCondition(st, batchv1.JobFailureTarget, true, reason, msg, now)
 		setJobCondition(st, batchv1.JobFailed, true, reason, msg, now)
 		c.logf("job %s: failed: %s", k, msg)
+		c.events.Event(j, corev1.EventTypeWarning, reason, msg)
 	}
 	if ads := j.Spec.ActiveDeadlineSeconds; finish == "" && ads != nil && st.StartTime != nil {
 		c.q.AddAfter(k, st.StartTime.Add(time.Duration(*ads)*time.Second).Sub(c.now())+time.Second)
@@ -272,12 +276,15 @@ func (c *jobs) manage(ctx context.Context, k string, j *batchv1.Job, jp jobPods,
 	toCreate = toCreate[:min(len(toCreate), burst)]
 	c.exp.expect(k, len(toCreate), 0)
 	for n, i := range toCreate {
-		if _, err := c.client.CoreV1().Pods(j.Namespace).Create(ctx, jobPod(j, i), metav1.CreateOptions{}); err != nil {
+		p, err := c.client.CoreV1().Pods(j.Namespace).Create(ctx, jobPod(j, i), metav1.CreateOptions{})
+		if err != nil {
 			for range len(toCreate) - n {
 				c.exp.observed(k, true)
 			}
+			c.events.Eventf(j, corev1.EventTypeWarning, reasonFailedCreate, "Error creating: %v", err)
 			return 0, fmt.Errorf("create a pod: %w", err)
 		}
+		c.events.Eventf(j, corev1.EventTypeNormal, reasonSuccessfulCreate, "Created pod: %s", p.Name)
 	}
 	return 0, nil
 }
@@ -324,7 +331,9 @@ func (c *jobs) deletePods(ctx context.Context, k string, j *batchv1.Job, pods []
 			if !apierrors.IsNotFound(err) {
 				errs = append(errs, err)
 			}
+			continue
 		}
+		c.events.Eventf(j, corev1.EventTypeNormal, reasonSuccessfulDelete, "Deleted pod: %s", p.Name)
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("delete pods: %v", errs)

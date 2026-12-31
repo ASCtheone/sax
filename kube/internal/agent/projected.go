@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -94,7 +95,7 @@ func (v *volumes) projection(ctx context.Context, p *corev1.Pod, s corev1.Volume
 		return v.secretFiles(ctx, p.Namespace, &corev1.SecretVolumeSource{SecretName: s.Secret.Name,
 			Items: s.Secret.Items, DefaultMode: mode, Optional: s.Secret.Optional})
 	case s.DownwardAPI != nil:
-		return downwardFiles(p, s.DownwardAPI.Items, mode)
+		return downwardFiles(p, s.DownwardAPI.Items, mode, v.allocatable())
 	case s.ServiceAccountToken != nil:
 		tok, err := v.token(ctx, p, s.ServiceAccountToken)
 		if err != nil {
@@ -136,19 +137,25 @@ func (v *volumes) token(ctx context.Context, p *corev1.Pod, src *corev1.ServiceA
 	return got.Status.Token, nil
 }
 
-// downwardFiles is a downward API volume's files: fields of the pod
-// (resource fields aren't supported yet).
-func downwardFiles(p *corev1.Pod, items []corev1.DownwardAPIVolumeFile, defaultMode *int32) (map[string]file, error) {
+// downwardFiles is a downward API volume's files: fields of the pod and
+// its containers' resources (alloc: the node's allocatable ones).
+func downwardFiles(p *corev1.Pod, items []corev1.DownwardAPIVolumeFile, defaultMode *int32, alloc corev1.ResourceList) (map[string]file, error) {
 	mode := int64(0o644)
 	if defaultMode != nil {
 		mode = int64(*defaultMode)
 	}
 	out := map[string]file{}
 	for _, it := range items {
-		if it.FieldRef == nil {
-			return nil, fmt.Errorf("downward API %s: only fieldRef is supported yet", it.Path)
+		var val string
+		var err error
+		switch {
+		case it.FieldRef != nil:
+			val, err = volumeField(p, it.FieldRef.FieldPath)
+		case it.ResourceFieldRef != nil:
+			val, err = resourceField(p, nil, it.ResourceFieldRef, alloc)
+		default:
+			err = errors.New("neither a fieldRef nor a resourceFieldRef")
 		}
-		val, err := podField(p, it.FieldRef.FieldPath, p.Status.PodIP)
 		if err != nil {
 			return nil, fmt.Errorf("downward API %s: %w", it.Path, err)
 		}
@@ -163,4 +170,31 @@ func downwardFiles(p *corev1.Pod, items []corev1.DownwardAPIVolumeFile, defaultM
 		out[pth] = file{data: []byte(val), mode: m}
 	}
 	return out, nil
+}
+
+// volumeField is a downward API volume's field: a pod field, or all its
+// labels or annotations, which only volumes have.
+func volumeField(p *corev1.Pod, field string) (string, error) {
+	switch field {
+	case "metadata.labels":
+		return formatMap(p.Labels), nil
+	case "metadata.annotations":
+		return formatMap(p.Annotations), nil
+	}
+	return podField(p, field, p.Status.PodIP)
+}
+
+// formatMap is kubelet's form of a map in a downward API file: a
+// key="value" line each, by key, values quoted as Go strings.
+func formatMap(m map[string]string) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	lines := make([]string, 0, len(keys))
+	for _, k := range keys {
+		lines = append(lines, fmt.Sprintf("%v=%q", k, m[k]))
+	}
+	return strings.Join(lines, "\n")
 }

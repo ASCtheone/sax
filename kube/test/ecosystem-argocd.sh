@@ -8,10 +8,8 @@ argo_cd() {
 	kubectl create namespace argocd >/dev/null 2>&1
 	# As Argo CD's docs say: client-side apply's last-applied annotation
 	# is too big for the ApplicationSet CRD
-	if ! check "Argo CD: kubectl apply --server-side" "$xfail_ssa" \
-		kubectl apply -n argocd --server-side --force-conflicts -f "$work/argocd.yaml"; then
-		check "Argo CD: kubectl create (instead)" "" argo_create || return 0
-	fi
+	check "Argo CD: kubectl apply --server-side" "" \
+		kubectl apply -n argocd --server-side --force-conflicts -f "$work/argocd.yaml" || return 0
 	check "Argo CD: its workloads ready" "" argo_ready || return 0
 	check "Argo CD: log in through its API" "" argo_login || return 0
 	check "Argo CD: an Application created through its API" "" argo_create_app || return 0
@@ -31,12 +29,6 @@ argo_synced() {
 	case $state in "Synced Healthy"*) return 0 ;; esac
 	echo "guestbook: $state" | cut -c1-300
 	return 1
-}
-
-# argo_create: what server-side apply left out created, then all there
-argo_create() {
-	kubectl create -n argocd -f "$work/argocd.yaml" 2>&1 | grep -v AlreadyExists
-	kubectl get -n argocd -f "$work/argocd.yaml" >/dev/null
 }
 
 argo_ready() {

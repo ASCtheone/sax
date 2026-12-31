@@ -3,6 +3,7 @@ package apiserver
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -105,4 +106,16 @@ func (s *Server) emptyNamespace(ns string) error {
 		}
 	}
 	return nil
+}
+
+// finalizeNamespace is a write to a namespace's finalize subresource: the
+// live namespace with the request's spec.finalizers, as Kubernetes'.
+func finalizeNamespace(cur, obj runtime.Object) (runtime.Object, error) {
+	in, ok := obj.(*corev1.Namespace)
+	if !ok {
+		return nil, fmt.Errorf("finalize: %T is not a Namespace", obj)
+	}
+	out := cur.(*corev1.Namespace).DeepCopy()
+	out.Spec.Finalizers = slices.Clone(in.Spec.Finalizers)
+	return out, nil
 }

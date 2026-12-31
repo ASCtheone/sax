@@ -21,22 +21,28 @@ func pods() *resource {
 		plural: "pods", singular: "pod", namespaced: true, shortNames: []string{"po"}, categories: []string{"all"},
 		newObj:    func() runtime.Object { return &corev1.Pod{} },
 		validName: apivalidation.NameIsDNSSubdomain,
+		handlers:  map[string]handler{"proxy": serveProxy},
 		status:    true, hasSpec: true, binding: true,
 		admit: func(s *Server, obj, old runtime.Object) error {
 			if old != nil {
 				return nil // a pod's runtime class is fixed
 			}
 			defaultTolerations(obj.(*corev1.Pod), s.tolerationSeconds)
+			if err := s.admitPodPriority(obj.(*corev1.Pod)); err != nil {
+				return err
+			}
 			return s.admitPod(obj)
 		},
 		prepare: func(obj, old runtime.Object) {
 			p := obj.(*corev1.Pod)
 			defaultPodSpec(&p.Spec)
+			defaultEphemeral(&p.Spec)
 			if old == nil {
 				p.Status = corev1.PodStatus{Phase: corev1.PodPending, QOSClass: qosClass(&p.Spec)}
 			}
 		},
-		validate: validatePod,
+		validate:  validatePod,
+		subWrites: map[string]func(cur, obj runtime.Object) (runtime.Object, error){ephemeralSub: writeEphemeral},
 		fields: func(obj runtime.Object) fields.Set {
 			p := obj.(*corev1.Pod)
 			return fields.Set{"spec.nodeName": p.Spec.NodeName, "status.phase": string(p.Status.Phase),
@@ -188,6 +194,12 @@ func validatePod(obj, old runtime.Object) field.ErrorList {
 				allowed.InitContainers[i].Image = p.Spec.InitContainers[i].Image
 			}
 		}
+		if ephemeralAdded(o.Spec.EphemeralContainers, p.Spec.EphemeralContainers) {
+			allowed.EphemeralContainers = p.Spec.EphemeralContainers
+		} else {
+			errs = append(errs, field.Forbidden(field.NewPath("spec", "ephemeralContainers"), "existing ephemeral containers may not be changed"))
+			allowed.EphemeralContainers = p.Spec.EphemeralContainers
+		}
 		allowed.ActiveDeadlineSeconds = p.Spec.ActiveDeadlineSeconds
 		allowed.Tolerations = p.Spec.Tolerations
 		if !apiequality.Semantic.DeepEqual(allowed, &p.Spec) {
@@ -216,12 +228,14 @@ func validatePodSpec(s *corev1.PodSpec, path *field.Path) field.ErrorList {
 			errs = append(errs, validateContainer(&c, path.Child(kind).Index(i), names)...)
 		}
 	}
+	errs = append(errs, validateEphemeral(s, path, names)...)
 	if !restartPolicies.Has(s.RestartPolicy) {
 		errs = append(errs, field.NotSupported(path.Child("restartPolicy"), s.RestartPolicy, sets.List(restartPolicies)))
 	}
 	if !dnsPolicies.Has(s.DNSPolicy) {
 		errs = append(errs, field.NotSupported(path.Child("dnsPolicy"), s.DNSPolicy, sets.List(dnsPolicies)))
 	}
+	errs = append(errs, validateSysctls(s.SecurityContext, s.HostNetwork, path.Child("securityContext", "sysctls"))...)
 	return errs
 }
 

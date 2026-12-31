@@ -25,7 +25,8 @@ func TestGracefulPodDelete(t *testing.T) {
 		t.Fatalf("a dry run marked it: %v", m)
 	}
 	m := expect(t, do(t, h, http.MethodDelete, podsPath+"/bound", nil), 200, "")
-	if m["kind"] != "Pod" || dig(m, "metadata", "deletionGracePeriodSeconds") != 20.0 || dig(m, "metadata", "deletionTimestamp") != "2026-12-29T12:00:20Z" {
+	if m["kind"] != "Pod" || dig(m, "metadata", "deletionGracePeriodSeconds") != 20.0 || dig(m, "metadata", "deletionTimestamp") != "2026-12-29T12:00:20Z" ||
+		dig(m, "metadata", "generation") != 2.0 {
 		t.Fatalf("terminating %v", m)
 	}
 	tbl := expect(t, do(t, h, http.MethodGet, podsPath+"/bound", nil, "Accept", tableAccept), 200, "")

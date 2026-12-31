@@ -1,6 +1,7 @@
 package apiserver
 
 import (
+	"bufio"
 	"crypto/tls"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/util/proxy"
+	"k8s.io/streaming/pkg/httpstream/wsstream"
 )
 
 // defaultAgentPort is a node agent's port when its Node doesn't say.
@@ -101,6 +103,9 @@ func podContainer(p *corev1.Pod, name string) (string, error) {
 			names = append(names, c.Name)
 		}
 	}
+	for _, c := range p.Spec.EphemeralContainers {
+		names = append(names, c.Name)
+	}
 	switch {
 	case name != "":
 		for _, n := range names {
@@ -163,6 +168,13 @@ func (s *Server) podLog(w http.ResponseWriter, r *http.Request, t target) {
 		return
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusOK && wsstream.IsWebSocketRequest(r) {
+		// as kube-apiserver: the log as WebSocket frames (binary.k8s.io,
+		// base64.binary.k8s.io); buffered, as wsstream drops what a read
+		// returns along with io.EOF
+		_ = wsstream.NewReader(bufio.NewReader(resp.Body), true, wsstream.NewDefaultReaderProtocols()).Copy(w, r)
+		return
+	}
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
 		w.Header().Set("Content-Type", ct)
 	}

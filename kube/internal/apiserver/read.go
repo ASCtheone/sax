@@ -168,6 +168,15 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, t target) {
 		writeJSON(w, http.StatusOK, tbl)
 		return
 	}
+	if wantsMetadata(r) {
+		l, err := partialMetadataList(page.items, lm)
+		if err != nil {
+			writeStatus(w, apierrors.NewInternalError(err))
+			return
+		}
+		writeJSON(w, http.StatusOK, l)
+		return
+	}
 	items := make([]json.RawMessage, 0, len(page.items))
 	for _, obj := range page.items {
 		b, err := json.Marshal(obj)
@@ -234,6 +243,15 @@ func wantsTable(r *http.Request) bool {
 // writeObject answers with obj, or with it as a Table.
 func (s *Server) writeObject(w http.ResponseWriter, r *http.Request, res *resource, code int, obj runtime.Object) {
 	if !wantsTable(r) {
+		if wantsMetadata(r) {
+			pom, err := partialMetadata(obj)
+			if err != nil {
+				writeStatus(w, apierrors.NewInternalError(err))
+				return
+			}
+			writeJSON(w, code, pom)
+			return
+		}
 		writeJSON(w, code, obj)
 		return
 	}

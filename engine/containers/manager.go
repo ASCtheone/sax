@@ -324,8 +324,9 @@ func (m *Manager) createSpec(r Record) (CreateSpec, error) {
 		WorkingDir: r.Config.WorkingDir, User: r.Config.User, Hostname: r.Config.Hostname, Domainname: r.Config.Domainname,
 		TTY: r.Config.Tty, OpenStdin: r.Config.OpenStdin, Privileged: r.HostConfig.Privileged,
 		ReadOnly: r.HostConfig.ReadonlyRootfs,
-		CapAdd:   r.HostConfig.CapAdd, CapDrop: r.HostConfig.CapDrop, Labels: r.Config.Labels,
-		HostPID: r.HostConfig.PidMode.IsHost(), HostCgroupns: r.HostConfig.CgroupnsMode.IsHost(),
+		CapAdd:   r.HostConfig.CapAdd, CapDrop: r.HostConfig.CapDrop, Labels: r.Config.Labels, Sysctls: r.HostConfig.Sysctls,
+		GroupAdd: r.HostConfig.GroupAdd,
+		HostPID:  r.HostConfig.PidMode.IsHost(), HostCgroupns: r.HostConfig.CgroupnsMode.IsHost(),
 	}
 	m.netSpec(r, &s)
 	s.Mounts = m.mountSpecs(r)

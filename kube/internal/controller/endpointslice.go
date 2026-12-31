@@ -22,8 +22,19 @@ import (
 	"k8s.io/client-go/tools/cache"
 )
 
-// SliceManager is the managed-by label of the EndpointSlices sax k makes.
-const SliceManager = "endpointslice-controller.k.sax.dev"
+// SliceManager is the managed-by label of the EndpointSlices sax k makes:
+// upstream's, as conformance (and tools) look for it.
+const SliceManager = "endpointslice-controller.k8s.io"
+
+// legacySliceManager is the label earlier versions gave them: still
+// theirs, replaced on the next sync.
+const legacySliceManager = "endpointslice-controller.k.sax.dev"
+
+// ownSlice is whether es is one the controller made.
+func ownSlice(es *discoveryv1.EndpointSlice) bool {
+	m := es.Labels[discoveryv1.LabelManagedBy]
+	return m == SliceManager || m == legacySliceManager
+}
 
 // endpointSlices keeps each service's EndpointSlices: its pods' addresses
 // and ports, as Kubernetes' EndpointSlice controller does.
@@ -85,7 +96,7 @@ func (c *endpointSlices) slice(obj any) {
 			es, _ = t.Obj.(*discoveryv1.EndpointSlice)
 		}
 	}
-	if es != nil && es.Labels[discoveryv1.LabelManagedBy] == SliceManager {
+	if es != nil && ownSlice(es) {
 		c.q.Add(es.Namespace + "/" + es.Labels[discoveryv1.LabelServiceName])
 	}
 }
@@ -95,11 +106,12 @@ func (c *endpointSlices) sync(ctx context.Context, key string) error {
 	if err != nil {
 		return nil
 	}
-	have, err := c.slices.EndpointSlices(ns).List(labels.SelectorFromSet(labels.Set{
-		discoveryv1.LabelServiceName: name, discoveryv1.LabelManagedBy: SliceManager}))
+	all, err := c.slices.EndpointSlices(ns).List(labels.SelectorFromSet(labels.Set{
+		discoveryv1.LabelServiceName: name}))
 	if err != nil {
 		return err
 	}
+	have := slices.DeleteFunc(all, func(es *discoveryv1.EndpointSlice) bool { return !ownSlice(es) })
 	var want []*discoveryv1.EndpointSlice
 	svc, err := c.svcs.Services(ns).Get(name)
 	switch {
@@ -113,12 +125,12 @@ func (c *endpointSlices) sync(ctx context.Context, key string) error {
 		}
 		want = desiredSlices(svc, pods)
 	}
-	return c.apply(ctx, ns, have, want)
+	return applySlices(ctx, c.client, ns, have, want)
 }
 
-// apply makes the service's slices want.
-func (c *endpointSlices) apply(ctx context.Context, ns string, have, want []*discoveryv1.EndpointSlice) error {
-	api := c.client.DiscoveryV1().EndpointSlices(ns)
+// applySlices makes a service's slices want, of those it has.
+func applySlices(ctx context.Context, client kubernetes.Interface, ns string, have, want []*discoveryv1.EndpointSlice) error {
+	api := client.DiscoveryV1().EndpointSlices(ns)
 	byName := map[string]*discoveryv1.EndpointSlice{}
 	for _, es := range have {
 		byName[es.Name] = es

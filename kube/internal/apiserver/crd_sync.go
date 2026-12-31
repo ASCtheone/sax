@@ -54,6 +54,7 @@ func (s *Server) syncCRDs(ctx context.Context, logf func(string, ...any)) error 
 		byName[name] = rs
 	}
 	s.custom.replace(byName, page.Revision)
+	s.syncAPIServicesLogged(logf)
 	events, err := s.st.Watch(ctx, crdPrefix, page.Revision)
 	if err != nil {
 		return err
@@ -68,6 +69,7 @@ func (s *Server) syncCRDs(ctx context.Context, logf func(string, ...any)) error 
 		}
 		s.custom.set(name, rs, ev.KV.ModRevision)
 		s.custom.applied(ev.KV.ModRevision)
+		s.syncAPIServicesLogged(logf)
 	}
 	return errors.New("the watch ended")
 }

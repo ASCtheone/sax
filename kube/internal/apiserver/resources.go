@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	apivalidation "k8s.io/apimachinery/pkg/api/validation"
@@ -39,6 +40,16 @@ type resource struct {
 	// columns and cells are kubectl get's table, after the name.
 	columns []metav1.TableColumnDefinition
 	cells   func(obj runtime.Object) []any
+	// noName: the table's columns don't start with the name (events'
+	// have it last, as Kubernetes' do)
+	noName bool
+	// cellsAt, if set, is cells for a table that shows times since
+	// (events'): now is the server's clock
+	cellsAt func(obj runtime.Object, now time.Time) []any
+	// storagePrefix is where the kind is stored, if not where its group
+	// and plural say: one kind served in two groups (events) is stored
+	// once
+	storagePrefix string
 	// status: a status subresource; writes to the object keep its status,
 	// and writes to /status change only that.
 	status bool
@@ -75,6 +86,19 @@ type resource struct {
 	// noAge: the table's columns are only these (a CRD's printer
 	// columns), without the Age column that ends the others
 	noAge bool
+	// subWrites are subresources written like status (GET, PUT, PATCH),
+	// by name: each makes the object to store from the current one and
+	// the one written (a CSR's /approval takes only its conditions). One
+	// named status replaces status's own rule.
+	subWrites map[string]func(cur, obj runtime.Object) (runtime.Object, error)
+	// finalSubs are the subWrites whose result is final: prepare, which
+	// keeps the server's fields, doesn't run after them (a namespace's
+	// finalize subresource writes the spec prepare otherwise keeps)
+	finalSubs map[string]bool
+	// admitDelete refuses to delete an object (a system priority class).
+	admitDelete func(obj runtime.Object) error
+	// creator records who creates an object (a CSR's requestor).
+	creator func(u User, obj runtime.Object)
 }
 
 // handler serves a request for a kind or subresource of its own.
@@ -103,6 +127,11 @@ func (r *resource) subresources() []string {
 			subs = append(subs, sub)
 		}
 	}
+	for _, sub := range slices.Sorted(maps.Keys(r.subWrites)) {
+		if !slices.Contains(subs, sub) {
+			subs = append(subs, sub)
+		}
+	}
 	return subs
 }
 
@@ -117,7 +146,9 @@ func (r *resource) key(ns, name string) string {
 
 func (r *resource) prefix(ns string) string {
 	base := "/registry/" + r.plural + "/" // core/v1's, as k0.2 stored them
-	if r.gvk.Group != "" {
+	if r.storagePrefix != "" {
+		base = r.storagePrefix
+	} else if r.gvk.Group != "" {
 		base = "/registry/" + r.gvk.Group + "/" + r.plural + "/"
 	}
 	if r.namespaced && ns != "" {
@@ -170,9 +201,11 @@ func namespaces() *resource {
 			// the spec (finalizers) is the server's: the finalize subresource
 			ns.Spec = old.(*corev1.Namespace).Spec
 		},
-		validate: func(runtime.Object, runtime.Object) field.ErrorList { return nil },
-		columns:  []metav1.TableColumnDefinition{{Name: "Status", Type: "string", Description: "The phase of the namespace."}},
-		cells:    func(obj runtime.Object) []any { return []any{string(obj.(*corev1.Namespace).Status.Phase)} },
+		subWrites: map[string]func(cur, obj runtime.Object) (runtime.Object, error){"finalize": finalizeNamespace},
+		finalSubs: map[string]bool{"finalize": true},
+		validate:  func(runtime.Object, runtime.Object) field.ErrorList { return nil },
+		columns:   []metav1.TableColumnDefinition{{Name: "Status", Type: "string", Description: "The phase of the namespace."}},
+		cells:     func(obj runtime.Object) []any { return []any{string(obj.(*corev1.Namespace).Status.Phase)} },
 	}
 }
 
@@ -232,7 +265,7 @@ func secrets() *resource {
 			if o, ok := old.(*corev1.Secret); ok && o.Type != sec.Type {
 				errs = append(errs, field.Invalid(field.NewPath("type"), sec.Type, "field is immutable"))
 			}
-			return errs
+			return append(errs, immutableSecret(sec, old)...)
 		},
 		fields: func(obj runtime.Object) fields.Set {
 			return fields.Set{"type": string(obj.(*corev1.Secret).Type)}
@@ -278,6 +311,23 @@ func validateConfigMap(obj, old runtime.Object) field.ErrorList {
 		if !equalStrings(cm.Data, o.Data) || !equalBytes(cm.BinaryData, o.BinaryData) {
 			errs = append(errs, field.Forbidden(field.NewPath("data"), "field is immutable when `immutable` is set"))
 		}
+	}
+	return errs
+}
+
+// immutableSecret refuses changing an immutable Secret's data, or making
+// it mutable again.
+func immutableSecret(sec *corev1.Secret, old runtime.Object) field.ErrorList {
+	o, ok := old.(*corev1.Secret)
+	if !ok || o.Immutable == nil || !*o.Immutable {
+		return nil
+	}
+	var errs field.ErrorList
+	if sec.Immutable == nil || !*sec.Immutable {
+		errs = append(errs, field.Forbidden(field.NewPath("immutable"), "field is immutable when `immutable` is set"))
+	}
+	if !equalBytes(sec.Data, o.Data) {
+		errs = append(errs, field.Forbidden(field.NewPath("data"), "field is immutable when `immutable` is set"))
 	}
 	return errs
 }

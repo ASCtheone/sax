@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +27,7 @@ type fakeEngine struct {
 	down       bool
 	vm         bool // it has a micro-VM runtime
 	networks   map[string]NetworkSpec
+	volRoot    string // VolumePath's directories' parent; "": none
 }
 
 type fakeContainer struct {
@@ -129,6 +131,8 @@ func (f *fakeEngine) Start(_ context.Context, id string) error {
 	c.state.Created, c.state.Running, c.state.StartedAt = false, true, now
 	c.logs = append(c.logs, "started "+c.spec.Image, "attempt "+c.state.Labels[restartLabel])
 	switch {
+	case c.spec.NetworkMode == hostNetworkMode:
+		c.state.IP = ""
 	case c.spec.NetworkMode == "":
 		c.state.IP = fmt.Sprintf("10.88.0.%d", f.nextID)
 	case strings.HasPrefix(c.spec.NetworkMode, "container:"):
@@ -278,6 +282,17 @@ func (f *fakeEngine) RemoveVolume(_ context.Context, name string) error {
 	defer f.mu.Unlock()
 	delete(f.volumes, name)
 	return nil
+}
+
+// VolumePath is a directory under volRoot (made at first use).
+func (f *fakeEngine) VolumePath(_ context.Context, name string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if _, ok := f.volumes[name]; !ok || f.volRoot == "" {
+		return "", fmt.Errorf("%w: volume %s", ErrNotFound, name)
+	}
+	dir := f.volRoot + "/" + name
+	return dir, os.MkdirAll(dir, 0o777)
 }
 
 func (f *fakeEngine) RemovePodVolumes(_ context.Context, uid string) error {

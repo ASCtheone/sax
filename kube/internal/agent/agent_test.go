@@ -43,6 +43,7 @@ func startWith(t *testing.T, setup func(*env)) *env {
 	e := &env{t: t, client: testcluster.Start(t), engine: newFakeEngine(), ctx: context.Background()}
 	e.engine.images[PauseImage] = true
 	e.dataDir = t.TempDir()
+	t.Cleanup(func() { unmountAll(t, e.dataDir) }) // after the agent stops
 	e.resolvConf = filepath.Join(e.dataDir, "host-resolv.conf")
 	if err := os.WriteFile(e.resolvConf, []byte("nameserver 127.0.0.53\nnameserver 192.0.2.53\nsearch corp.example.com\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -319,8 +320,8 @@ func TestInitContainers(t *testing.T) {
 	e.create(p)
 	got := e.waitPod("init", "running", phase(corev1.PodRunning))
 	for _, cs := range got.Status.InitContainerStatuses {
-		if cs.State.Terminated == nil || cs.State.Terminated.Reason != "Completed" {
-			t.Errorf("init %s: %+v", cs.Name, cs.State)
+		if cs.State.Terminated == nil || cs.State.Terminated.Reason != "Completed" || !cs.Ready {
+			t.Errorf("init %s: ready %v, %+v", cs.Name, cs.Ready, cs.State)
 		}
 	}
 	// a failing init container fails a pod that never restarts

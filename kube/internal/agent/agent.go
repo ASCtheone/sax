@@ -23,6 +23,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/tools/record"
 
 	"github.com/asc/sax/kube/internal/clusterdns"
 )
@@ -87,6 +88,9 @@ type Options struct {
 	// how often the node's status is written (1m); BackoffBase the first
 	// crash back-off (10s).
 	SyncPeriod, HeartbeatPeriod, StatusPeriod, BackoffBase time.Duration
+	// Events records the agent's events; nil: Events written through the
+	// client, as the kubelet of NodeName.
+	Events record.EventRecorder
 }
 
 func (o *Options) defaults() {
@@ -129,17 +133,19 @@ type Agent struct {
 	engine  Engine
 	objs    Objects
 	nodeIP  atomic.Pointer[string]
-	port    int32          // the agent's server's
-	vm      bool           // the engine has a micro-VM runtime
-	podNet  string         // the engine network pods join, once it is up
-	podCIDR netip.Prefix   // its addresses
-	dnsAddr netip.AddrPort // the cluster DNS's, once it serves
+	alloc   atomic.Pointer[corev1.ResourceList] // the node's allocatable, once known
+	port    int32                               // the agent's server's
+	vm      bool                                // the engine has a micro-VM runtime
+	podNet  string                              // the engine network pods join, once it is up
+	podCIDR netip.Prefix                        // its addresses
+	dnsAddr netip.AddrPort                      // the cluster DNS's, once it serves
 	pods    corelisters.PodLister
 
 	mu      sync.Mutex
 	workers map[types.UID]chan struct{} // each pod's wake-up
 	pullMu  sync.Mutex                  // one image pull at a time
 	usage   usageCache                  // /metrics/resource's last collection
+	events  record.EventRecorder
 }
 
 // New is an agent for client's cluster, running pods on engine.
@@ -149,7 +155,7 @@ func New(client kubernetes.Interface, engine Engine, o Options) (*Agent, error) 
 		return nil, errors.New("agent: a node name is required")
 	}
 	a := &Agent{opts: o, client: client, engine: engine, objs: apiObjects{client},
-		workers: map[types.UID]chan struct{}{}}
+		workers: map[types.UID]chan struct{}{}, events: discardEvents}
 	ip := o.NodeIP
 	if ip == "" {
 		ip = primaryIP()
@@ -178,6 +184,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 	}
 	a.vm = info.VM
+	defer a.startEvents(ctx)() // last: after the workers
 	if err := a.register(ctx, info); err != nil {
 		return fmt.Errorf("register node %s: %w", a.opts.NodeName, err)
 	}
@@ -339,23 +346,30 @@ func (a *Agent) podFor(key string, uid types.UID) *corev1.Pod {
 
 var errNeverPull = errors.New("the image isn't on the node and its pull policy is Never")
 
-// ensureImage pulls image as its pull policy says.
-func (a *Agent) ensureImage(ctx context.Context, image string, policy corev1.PullPolicy) error {
+// ensureImage pulls image as its pull policy says (calling pulling, if
+// not nil, first), and is whether it pulled it.
+func (a *Agent) ensureImage(ctx context.Context, image string, policy corev1.PullPolicy, pulling func()) (bool, error) {
 	a.pullMu.Lock()
 	defer a.pullMu.Unlock()
 	if policy != corev1.PullAlways {
 		have, err := a.engine.HasImage(ctx, image)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if have {
-			return nil
+			return false, nil
 		}
 		if policy == corev1.PullNever {
-			return errNeverPull
+			return false, errNeverPull
 		}
 	}
-	return a.engine.Pull(ctx, image)
+	if pulling != nil {
+		pulling()
+	}
+	if err := a.engine.Pull(ctx, image); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // probe is how c's probes run, in container id.
@@ -397,6 +411,9 @@ func (a *Agent) finishDelete(ctx context.Context, p *corev1.Pod) error {
 // its UID (it isn't known which it had).
 func (a *Agent) removeVolumes(ctx context.Context, uid types.UID) error {
 	if a.opts.DataDir != "" {
+		if err := a.unmountMemory(uid); err != nil {
+			return err
+		}
 		if err := os.RemoveAll(a.podDir(uid)); err != nil {
 			return err
 		}

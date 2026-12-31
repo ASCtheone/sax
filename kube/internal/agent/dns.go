@@ -134,6 +134,9 @@ func (a *Agent) resolvConf(p *corev1.Pod) string {
 		}
 	}
 	for _, line := range strings.Split(a.hostResolvConf(), "\n") {
+		if policy == corev1.DNSNone {
+			break // its DNSConfig alone, as kubelet's
+		}
 		if f := strings.Fields(line); len(f) > 1 && (f[0] == "search" || f[0] == "domain") {
 			for _, d := range f[1:] {
 				if d = strings.TrimSuffix(d, "."); d != "" { // systemd-resolved's "search ." is the root
@@ -164,6 +167,19 @@ func (a *Agent) resolvConf(p *corev1.Pod) string {
 		fmt.Fprintf(&b, "options %s\n", strings.Join(options, " "))
 	}
 	return b.String()
+}
+
+// podDomain is the domain of a pod's hostname: with a subdomain,
+// SUBDOMAIN.NS.svc.DOMAIN, so that /etc/hosts has its FQDN as kubelet
+// writes it; "" without one, or on the node's network.
+func podDomain(p *corev1.Pod, clusterDomain string) string {
+	if p.Spec.Subdomain == "" || p.Spec.HostNetwork {
+		return ""
+	}
+	if clusterDomain == "" {
+		clusterDomain = clusterdns.DefaultDomain
+	}
+	return p.Spec.Subdomain + "." + p.Namespace + ".svc." + clusterDomain
 }
 
 // mergeOption sets an option, replacing one of its name.

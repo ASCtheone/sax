@@ -77,6 +77,7 @@ type Server struct {
 	metrics        metricsStore // the nodes' and pods' usage, scraped
 	// saTokens issues and checks service account tokens, once enabled
 	saTokens *ServiceAccountTokens
+	openapi  openAPIServices // /openapi/v2 and /openapi/v3
 }
 
 // New is a server on st.
@@ -173,20 +174,21 @@ func (s *Server) route(path string) (target, error) {
 	var t target
 	plural := ""
 	switch n := len(parts); {
-	case n >= 3 && n <= 5 && parts[0] == "namespaces" && byPlural(parts[2]) != nil && byPlural(parts[2]).namespaced:
+	// NAME/proxy/PATH...: the proxy's path is the request's (proxy.go)
+	case n >= 3 && (n <= 5 || parts[4] == "proxy") && parts[0] == "namespaces" && byPlural(parts[2]) != nil && byPlural(parts[2]).namespaced:
 		t.ns, plural = parts[1], parts[2]
 		if n >= 4 {
 			t.name = parts[3]
 		}
-		if n == 5 {
+		if n >= 5 {
 			t.sub = parts[4]
 		}
-	case n <= 3:
+	case n <= 3 || parts[2] == "proxy":
 		plural = parts[0]
 		if n >= 2 {
 			t.name = parts[1]
 		}
-		if n == 3 {
+		if n >= 3 {
 			t.sub = parts[2]
 		}
 	}
@@ -253,6 +255,8 @@ func (s *Server) serveResource(w http.ResponseWriter, r *http.Request) {
 		s.patch(w, r, t)
 	case t.name != "" && r.Method == http.MethodDelete:
 		s.delete(w, r, t)
+	case t.name == "" && t.sub == "" && r.Method == http.MethodDelete:
+		s.deleteCollection(w, r, t)
 	default:
 		writeStatus(w, apierrors.NewMethodNotSupported(t.res.groupResource(), strings.ToLower(r.Method)))
 	}

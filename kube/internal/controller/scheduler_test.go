@@ -11,6 +11,35 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+// A runtime class goes by its handler: test-handler (runc) runs anywhere,
+// one whose handler is saxvm only where a node offers it.
+func TestSchedulerRuntimeHandlers(t *testing.T) {
+	c := newCluster(t)
+	c.node("vm", map[string]string{RuntimeLabelPrefix + "saxvm": "true"}, "")
+	c.node("plain", map[string]string{"kind": "plain"}, "")
+	for name, handler := range map[string]string{"preconfigured": "test-handler", "fast": "saxvm"} {
+		if _, err := c.client.NodeV1().RuntimeClasses().Create(c.ctx, &nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: name}, Handler: handler}, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.run("one")
+	pre, fast := "preconfigured", "fast"
+	c.create(podWith("pre", func(p *corev1.Pod) {
+		p.Spec.RuntimeClassName = &pre
+		p.Spec.NodeSelector = map[string]string{"kind": "plain"}
+	}))
+	c.create(podWith("fast", func(p *corev1.Pod) { p.Spec.RuntimeClassName = &fast }))
+	c.create(podWith("fast2", func(p *corev1.Pod) {
+		p.Spec.RuntimeClassName = &fast
+		p.Spec.NodeSelector = map[string]string{"kind": "plain"}
+	}))
+	c.eventually("placed by handler", func() (bool, string) {
+		where, why := c.placement("pre", "fast", "fast2")
+		return where["pre"] == "plain" && where["fast"] == "vm" && where["fast2"] == "" &&
+			strings.Contains(why["fast2"], "didn't offer runtime class fast"), fmt.Sprint(where, why)
+	})
+}
+
 func podWith(name string, edit func(*corev1.Pod)) *corev1.Pod {
 	p := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: name}, Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Image: "i"}}}}
 	if edit != nil {

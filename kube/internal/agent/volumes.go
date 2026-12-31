@@ -26,10 +26,13 @@ type volumes struct {
 	made   map[string]bool
 	// tokens are the pod's service account tokens (projected.go)
 	tokens *podTokens
+	// alloc is the node's allocatable resources, for downward API
+	// resource fields; nil: none known
+	alloc func() corev1.ResourceList
 }
 
-func newVolumes(e Engine, objs Objects) *volumes {
-	return &volumes{engine: e, objs: objs, filled: map[string]string{}, made: map[string]bool{}}
+func newVolumes(e Engine, objs Objects, alloc func() corev1.ResourceList) *volumes {
+	return &volumes{engine: e, objs: objs, filled: map[string]string{}, made: map[string]bool{}, alloc: alloc}
 }
 
 // ensure makes the pod's volumes and fills the ConfigMap and Secret ones.
@@ -50,7 +53,7 @@ func (v *volumes) ensure(ctx context.Context, p *corev1.Pod) error {
 		case vol.Projected != nil:
 			files, err = v.projectedFiles(ctx, p, vol.Projected)
 		case vol.DownwardAPI != nil:
-			files, err = downwardFiles(p, vol.DownwardAPI.Items, vol.DownwardAPI.DefaultMode)
+			files, err = downwardFiles(p, vol.DownwardAPI.Items, vol.DownwardAPI.DefaultMode, v.allocatable())
 		default:
 			continue // containerSpec says it isn't supported
 		}
@@ -79,12 +82,32 @@ func (v *volumes) ensure(ctx context.Context, p *corev1.Pod) error {
 		if v.filled[name] == sum {
 			continue
 		}
-		if err := v.engine.FillVolume(ctx, name, data); err != nil {
+		if err := v.fill(ctx, p, name, files, data); err != nil {
 			return fmt.Errorf("volume %s: %w", vol.Name, err)
 		}
 		v.filled[name] = sum
 	}
 	return nil
+}
+
+// fill writes a volume's files: atomically in its directory on the node,
+// where the engine says where that is (running containers see updates,
+// as kubelet's), else through the engine's import (a volume no running
+// container mounts).
+func (v *volumes) fill(ctx context.Context, p *corev1.Pod, name string, files map[string]file, data []byte) error {
+	dir, err := v.engine.VolumePath(ctx, name)
+	if err != nil {
+		return v.engine.FillVolume(ctx, name, data)
+	}
+	return writeAtomic(dir, files, fsGroup(p))
+}
+
+// fsGroup is the pod's fsGroup, or -1.
+func fsGroup(p *corev1.Pod) int {
+	if sc := p.Spec.SecurityContext; sc != nil && sc.FSGroup != nil {
+		return int(*sc.FSGroup)
+	}
+	return -1
 }
 
 func (v *volumes) configMapFiles(ctx context.Context, ns string, src *corev1.ConfigMapVolumeSource) (map[string]file, error) {
@@ -168,4 +191,12 @@ func tarOf(files map[string]file) ([]byte, string, error) {
 	}
 	sum := sha256.Sum256(buf.Bytes())
 	return buf.Bytes(), fmt.Sprintf("%x", sum), nil
+}
+
+// allocatable is the node's allocatable resources, if known.
+func (v *volumes) allocatable() corev1.ResourceList {
+	if v.alloc == nil {
+		return nil
+	}
+	return v.alloc()
 }

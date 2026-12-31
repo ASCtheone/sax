@@ -130,7 +130,8 @@ func editRules() []rbacv1.PolicyRule {
 // nodeRules are what a node's agent does cluster-wide: nodes (writes to
 // its own only, by NodeRestriction), the pods (as Kubernetes lets nodes
 // list and watch them all; NetworkPolicy needs every pod) and their
-// status, volumes (its reclaim of local volumes lists them), and what
+// status, volumes (its reclaim of local volumes lists them), events
+// (in any namespace, as kubelets write them; both APIs), and what
 // its proxy, DNS, Ingress and network policies follow. What a node
 // reads only for its own pods (secrets, config maps, claims, tokens)
 // and its lease, the Node authorizer allows, not this role.
@@ -142,6 +143,7 @@ func nodeRules() []rbacv1.PolicyRule {
 		rules(read, "", "services", "endpoints", "namespaces"),
 		rules(read, "", "persistentvolumes"),
 		rules([]string{"create", "patch", "update"}, "", "events"),
+		rules([]string{"create", "patch", "update"}, "events.k8s.io", "events"),
 		rules(read, "discovery.k8s.io", "endpointslices"),
 		rules(read, "node.k8s.io", "runtimeclasses"),
 		rules(read, "networking.k8s.io", "ingresses", "ingressclasses", "networkpolicies"),

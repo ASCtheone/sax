@@ -30,9 +30,9 @@ func TestResolvConf(t *testing.T) {
 		"default with config": {corev1.PodSpec{DNSPolicy: corev1.DNSDefault, DNSConfig: &corev1.PodDNSConfig{Searches: []string{"x.example"}}},
 			"nameserver 192.0.2.53\nsearch corp.example.com x.example\n"},
 		"none": {corev1.PodSpec{DNSPolicy: corev1.DNSNone, DNSConfig: &corev1.PodDNSConfig{
-			Nameservers: []string{"198.51.100.1", "198.51.100.2", "198.51.100.3", "198.51.100.4"},
-			Options:     []corev1.PodDNSConfigOption{{Name: "ndots", Value: &two}, {Name: "rotate"}}}},
-			"nameserver 198.51.100.1\nnameserver 198.51.100.2\nnameserver 198.51.100.3\nsearch corp.example.com\noptions ndots:2 rotate\n"},
+			Nameservers: []string{"198.51.100.1", "198.51.100.2", "198.51.100.3", "198.51.100.4"}, Searches: []string{"resolv.conf.local"},
+			Options: []corev1.PodDNSConfigOption{{Name: "ndots", Value: &two}, {Name: "rotate"}}}},
+			"nameserver 198.51.100.1\nnameserver 198.51.100.2\nnameserver 198.51.100.3\nsearch resolv.conf.local\noptions ndots:2 rotate\n"}, // only its own: not the host's search
 		"cluster first, options": {corev1.PodSpec{DNSConfig: &corev1.PodDNSConfig{Options: []corev1.PodDNSConfigOption{{Name: "ndots", Value: &two}}}},
 			"nameserver 10.244.0.0\nsearch ns.svc.cluster.local svc.cluster.local cluster.local corp.example.com\noptions ndots:2\n"},
 	} {
@@ -47,6 +47,28 @@ func TestResolvConf(t *testing.T) {
 	}
 	if !mountsResolvConf(&corev1.Container{VolumeMounts: []corev1.VolumeMount{{MountPath: "/etc//resolv.conf"}}}) {
 		t.Error("mountsResolvConf")
+	}
+}
+
+// A pod with a hostname and subdomain has its FQDN in /etc/hosts, as
+// kubelet writes it: the sandbox's domain.
+func TestPodDomain(t *testing.T) {
+	for _, c := range []struct {
+		spec corev1.PodSpec
+		want string
+	}{
+		{corev1.PodSpec{Hostname: "q", Subdomain: "svc-a"}, "svc-a.ns.svc.cluster.local"},
+		{corev1.PodSpec{Subdomain: "svc-a"}, "svc-a.ns.svc.cluster.local"}, // the pod's name is its hostname
+		{corev1.PodSpec{Hostname: "q"}, ""},
+		{corev1.PodSpec{Hostname: "q", Subdomain: "svc-a", HostNetwork: true}, ""}, // the node's names
+	} {
+		p := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "ns"}, Spec: c.spec}
+		if got := podDomain(p, "cluster.local"); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.spec, got, c.want)
+		}
+	}
+	if got := podDomain(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ns"}, Spec: corev1.PodSpec{Subdomain: "s"}}, ""); got != "s.ns.svc.cluster.local" {
+		t.Errorf("default domain: %q", got)
 	}
 }
 

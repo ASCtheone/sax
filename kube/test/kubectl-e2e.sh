@@ -43,7 +43,20 @@ eventually() { # eventually WANT CMD...: CMD's output comes to contain WANT
 # as the node would
 kubelet() {
 	ip=2
+	beat=0
 	while :; do
+		# node-1's heartbeat, as a kubelet renews its lease: else the node
+		# goes NotReady 40s in, however long the steps before take
+		if [ "$beat" -le 0 ]; then
+			kubectl apply -f - >/dev/null 2>&1 <<LEASE || true
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata: {name: node-1, namespace: kube-node-lease}
+spec: {holderIdentity: node-1, leaseDurationSeconds: 40, renewTime: "$(date -u +%Y-%m-%dT%H:%M:%S.000000Z)"}
+LEASE
+			beat=30
+		fi
+		beat=$((beat - 1))
 		for p in $(kubectl -n "$1" get pods -o 'jsonpath={range .items[?(@.metadata.deletionTimestamp)]}{.metadata.name}{" "}{end}' 2>/dev/null); do
 			kubectl -n "$1" delete pod "$p" --grace-period=0 --force >/dev/null 2>&1 || true
 		done
@@ -84,6 +97,11 @@ check 'configmap/app patched' kubectl -n demo patch cm app --type=json -p '[{"op
 check '{"b":"2","c":"3"}' kubectl -n demo get cm app -o 'jsonpath={.data}'
 check 'web    1' kubectl -n demo get cm -l tier=front
 check 'unknown field "bogus"' sh -c "printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: s, namespace: demo}\nbogus: 1\n' | kubectl apply -f - 2>&1 || true"
+# kubectl explain reads /openapi/v3: a built-in kind's nested fields
+check 'FIELD: containers <[]Container>' kubectl explain pod.spec.containers
+check 'imagePullPolicy	<string>' kubectl explain pod.spec.containers
+check 'GROUP:      apps' kubectl explain deployments.spec.strategy
+check 'ConfigMap holds configuration data' kubectl explain configmap
 check '(server dry run)' kubectl -n demo create cm dry --dry-run=server
 check 'not found' sh -c 'kubectl -n demo get cm dry 2>&1 || true'
 kubectl -n demo get cm -w --output-watch-events -o json >"$work/watch.txt" 2>&1 &
@@ -129,6 +147,20 @@ check 'deployment.apps/web scaled' kubectl -n demo scale deploy web --replicas=3
 check 'successfully rolled out' kubectl -n demo rollout status deploy/web --timeout=60s
 check '3/3' kubectl -n demo get deploy web
 check 'node-1' kubectl -n demo get pods -o wide
+# events (k8.1): the scheduler's and the controllers', in kubectl get
+# events, describe and events --for, and through events.k8s.io/v1
+eventually 'Scheduled' kubectl -n demo get events
+check 'LAST SEEN' sh -c 'kubectl -n demo get events | head -n 1'
+eventually 'ScalingReplicaSet' kubectl -n demo get events
+eventually 'SuccessfulCreate' kubectl -n demo get events
+check 'replicaset/web-' kubectl -n demo get events --field-selector reason=SuccessfulCreate
+evpod=$(kubectl -n demo get pods -l app=web -o 'jsonpath={.items[0].metadata.name}')
+eventually "Successfully assigned demo/$evpod to node-1" kubectl -n demo describe pod "$evpod"
+check 'default-scheduler' kubectl -n demo describe pod "$evpod"
+check 'Scheduled' kubectl -n demo events --for "pod/$evpod"
+check 'ScalingReplicaSet' kubectl -n demo events --for deployment/web
+check 'default-scheduler' kubectl -n demo get events.v1.events.k8s.io --field-selector "regarding.name=$evpod,reason=Scheduled" -o 'jsonpath={.items[0].reportingController}'
+check "Successfully assigned demo/$evpod" kubectl -n demo get events.v1.events.k8s.io --field-selector "regarding.name=$evpod" -o 'jsonpath={.items[*].note}'
 check 'deployment.apps/web image updated' kubectl -n demo set image deploy/web nginx=nginx:1.28
 check 'successfully rolled out' kubectl -n demo rollout status deploy/web --timeout=60s
 check '3 nginx:1.28' kubectl -n demo get deploy web -o 'jsonpath={.spec.replicas} {.spec.template.spec.containers[0].image}'
@@ -294,6 +326,13 @@ YAML
 check 'customresourcedefinition.apiextensions.k8s.io/widgets.example.com created' kubectl apply -f "$work/crd.yaml"
 check 'condition met' kubectl wait --for condition=established crd/widgets.example.com --timeout=30s
 check 'widgets.example.com' kubectl get crd
+# kubectl explain reads the CRD's schema from /openapi/v3 (and /openapi/v2
+# carries it), and --validate=strict has the server refuse unknown fields
+eventually 'FIELD: spec <Object>' kubectl explain widgets.spec
+check 'replicas	<integer>' kubectl explain widgets.spec
+check 'com.example.v1.Widget' sh -c "kubectl get --raw /openapi/v2 | grep -o com.example.v1.Widget | head -1"
+check 'unknown field "spec.bogus"' sh -c "printf 'apiVersion: example.com/v1\nkind: Widget\nmetadata: {name: strict}\nspec: {bogus: 1}\n' | kubectl -n demo apply --validate=strict -f - 2>&1 || true"
+eventually 'v1.example.com' kubectl get apiservices
 cat >"$work/widget.yaml" <<'YAML'
 apiVersion: example.com/v1
 kind: Widget
@@ -343,6 +382,7 @@ check 'deployment.apps/ssa-web serverside-applied' kubectl apply --server-side -
 eventually 'status' kubectl -n demo get deploy ssa-web -o 'jsonpath={.metadata.managedFields[*].subresource}'
 check 'customresourcedefinition.apiextensions.k8s.io "widgets.example.com" deleted' kubectl delete crd widgets.example.com
 check 'NotFound' sh -c 'kubectl -n demo get widgets 2>&1 || true'
+eventually 'gone' sh -c 'kubectl get --raw /openapi/v3 | grep -q example.com && echo there || echo gone'
 # a ValidatingAdmissionPolicy and its binding refuse a deployment of
 # more than 5 replicas
 cat >"$work/vap.yaml" <<'YAML'
@@ -415,6 +455,36 @@ YAML
 else
 	echo "kubectl-e2e: no go or openssl: skipping the admission webhook"
 fi
+# the rest of kube-apiserver's built-in API surface (k8.2), discovered
+# through aggregated discovery
+api=$(kubectl api-resources 2>&1) || fail "api-resources: $api"
+for r in volumeattachments priorityclasses resourceslices certificatesigningrequests flowschemas servicecidrs \
+	replicationcontrollers apiservices; do
+	case $api in *"$r"*) ;; *) fail "api-resources lacks $r: $api" ;; esac
+done
+cat >"$work/surface.yaml" <<EOF
+apiVersion: storage.k8s.io/v1
+kind: VolumeAttachment
+metadata: {name: va-e2e}
+spec: {attacher: csi.example.com, nodeName: node-1, source: {persistentVolumeName: pv-e2e}}
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata: {name: high-e2e}
+value: 1000
+---
+apiVersion: resource.k8s.io/v1
+kind: ResourceSlice
+metadata: {name: slice-e2e}
+spec: {driver: gpu.example.com, nodeName: node-1, pool: {name: node-1, resourceSliceCount: 1}, devices: [{name: gpu-0}]}
+EOF
+check 'volumeattachment.storage.k8s.io/va-e2e created' kubectl create -f "$work/surface.yaml"
+check 'csi.example.com' kubectl get volumeattachment va-e2e
+check '1000' kubectl get priorityclass high-e2e -o 'jsonpath={.value}'
+check 'system-node-critical' kubectl get priorityclass
+check 'gpu.example.com' kubectl get resourceslice slice-e2e
+check 'deleted' kubectl delete -f "$work/surface.yaml"
+check 'Local' kubectl get apiservices v1.apps
 kill $kpid 2>/dev/null || true
 wait $kpid 2>/dev/null || true
 check 'namespace "demo" deleted' kubectl delete ns demo

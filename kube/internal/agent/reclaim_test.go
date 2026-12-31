@@ -123,7 +123,7 @@ func TestClaimMounts(t *testing.T) {
 	}
 	e.waitPod("db", "running", phase(corev1.PodRunning))
 	specs := e.engine.running("c0")
-	if len(specs) != 1 || !slices.Equal(specs[0].Binds, []string{data + ":/var/lib/db", data + ":/ro:ro"}) {
+	if len(specs) != 1 || !slices.Equal(withoutAgentFiles(specs[0].Binds), []string{data + ":/var/lib/db", data + ":/ro:ro"}) {
 		t.Fatalf("binds %+v", specs)
 	}
 	// a local-path volume's directory is open to the pod's user

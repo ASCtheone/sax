@@ -13,6 +13,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	coordinationlisters "k8s.io/client-go/listers/coordination/v1"
 	corelisters "k8s.io/client-go/listers/core/v1"
+	"k8s.io/client-go/tools/record"
 	"k8s.io/klog/v2"
 )
 
@@ -39,6 +40,9 @@ type nodeLifecycle struct {
 	now    func() time.Time
 	grace  time.Duration
 	logf   Logf
+	events record.EventRecorder
+	// seen are the nodes RegisteredNode was recorded for
+	seen map[string]bool
 }
 
 func newNodeLifecycle(client kubernetes.Interface, f informers.SharedInformerFactory, o Options) *nodeLifecycle {
@@ -47,7 +51,8 @@ func newNodeLifecycle(client kubernetes.Interface, f informers.SharedInformerFac
 	f.Core().V1().Pods().Informer()
 	f.Coordination().V1().Leases().Informer()
 	return &nodeLifecycle{client: client, nodes: f.Core().V1().Nodes().Lister(), leases: f.Coordination().V1().Leases().Lister(),
-		pods: f.Core().V1().Pods().Lister(), now: o.Now, grace: o.NodeGracePeriod, logf: o.Logf}
+		pods: f.Core().V1().Pods().Lister(), now: o.Now, grace: o.NodeGracePeriod, logf: o.Logf,
+		events: discard, seen: map[string]bool{}}
 }
 
 // run checks the nodes every period until ctx ends.
@@ -72,6 +77,7 @@ func (c *nodeLifecycle) check(ctx context.Context) {
 	exists := map[string]bool{}
 	for _, n := range nodes {
 		exists[n.Name] = true
+		c.registered(n)
 		if err := c.monitor(ctx, n); err != nil && ctx.Err() == nil && !apierrors.IsConflict(err) {
 			c.logf("node %s: %v", n.Name, err)
 		}
@@ -80,6 +86,7 @@ func (c *nodeLifecycle) check(ctx context.Context) {
 	if err != nil {
 		return
 	}
+	c.forget(exists)
 	for _, p := range pods {
 		if err := c.evict(ctx, p, exists); err != nil && ctx.Err() == nil && !apierrors.IsNotFound(err) {
 			c.logf("pod %s/%s: %v", p.Namespace, p.Name, err)
@@ -106,6 +113,7 @@ func (c *nodeLifecycle) monitor(ctx context.Context, n *corev1.Node) error {
 			return err
 		}
 		c.logf("node %s: not heard from for %s: NotReady", n.Name, c.grace)
+		c.events.Eventf(updated, corev1.EventTypeNormal, reasonNodeNotReady, "Node %s status is now: NodeNotReady", n.Name)
 		n, ready = updated, readyCondition(updated)
 	}
 	if ready != nil && ready.Status != corev1.ConditionTrue {
@@ -151,8 +159,28 @@ func (c *nodeLifecycle) markPodsNotReady(ctx context.Context, node string) error
 		if _, err := c.client.CoreV1().Pods(p.Namespace).UpdateStatus(ctx, upd, metav1.UpdateOptions{}); err != nil && !apierrors.IsNotFound(err) {
 			return err
 		}
+		c.events.Event(p, corev1.EventTypeWarning, reasonNodeNotReady, "Node is not ready")
 	}
 	return nil
+}
+
+// registered records a RegisteredNode event the first time this leader
+// sees n, as Kubernetes' node controller does.
+func (c *nodeLifecycle) registered(n *corev1.Node) {
+	if c.seen[n.Name] {
+		return
+	}
+	c.seen[n.Name] = true
+	c.events.Eventf(n, corev1.EventTypeNormal, reasonRegisteredNode, "Node %s event: Registered Node %s in Controller", n.Name, n.Name)
+}
+
+// forget drops the nodes that are gone from seen.
+func (c *nodeLifecycle) forget(exists map[string]bool) {
+	for name := range c.seen {
+		if !exists[name] {
+			delete(c.seen, name)
+		}
+	}
 }
 
 // lastHeartbeat is when the node was last heard from: its lease's

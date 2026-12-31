@@ -32,9 +32,8 @@ argo_version=${ARGOCD_VERSION:-v3.6.7}
 examples=https://github.com/argoproj/argocd-example-apps.git
 examples_rev=8088f4c0d970abb09e250248cc97e35623447cb5
 
-# The marks: why a step cannot pass yet (another lane's work)
-xfail_webhooks="admission webhooks (k5.6): no admissionregistration.k8s.io"
-xfail_ssa="server-side apply (k5.5)"
+# The marks: why a step cannot pass yet (another lane's work), as
+# xfail_NAME="reason" here and check's MARK there. None now.
 
 failed=0
 : >"$log"

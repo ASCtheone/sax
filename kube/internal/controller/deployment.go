@@ -10,6 +10,7 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -18,6 +19,7 @@ import (
 	"k8s.io/client-go/kubernetes"
 	appslisters "k8s.io/client-go/listers/apps/v1"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/tools/record"
 )
 
 var deployKind = appsv1.SchemeGroupVersion.WithKind("Deployment")
@@ -29,11 +31,12 @@ type deployments struct {
 	d      appslisters.DeploymentLister
 	rs     appslisters.ReplicaSetLister
 	now    func() time.Time
+	events record.EventRecorder
 	*loop
 }
 
 func newDeployments(client kubernetes.Interface, f informers.SharedInformerFactory, now func() time.Time, logf Logf) (*deployments, error) {
-	c := &deployments{client: client, d: f.Apps().V1().Deployments().Lister(), rs: f.Apps().V1().ReplicaSets().Lister(), now: now}
+	c := &deployments{client: client, d: f.Apps().V1().Deployments().Lister(), rs: f.Apps().V1().ReplicaSets().Lister(), now: now, events: discard}
 	c.loop = newLoop("deployment", logf, c.sync)
 	if _, err := f.Apps().V1().Deployments().Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc: c.add, UpdateFunc: func(_, obj any) { c.add(obj) }, DeleteFunc: c.add,
@@ -231,6 +234,7 @@ func (r *rollout) scalePaused(ctx context.Context) error {
 // scale sets rs's replicas, and the annotations Kubernetes keeps on it.
 func (r *rollout) scale(ctx context.Context, rs *appsv1.ReplicaSet, n int32) error {
 	surge, _ := fenceposts(r.d)
+	from := *rs.Spec.Replicas
 	rs.Spec.Replicas = &n
 	setAnnotations(rs, map[string]string{
 		desiredAnnotation: strconv.Itoa(int(*r.d.Spec.Replicas)),
@@ -241,10 +245,24 @@ func (r *rollout) scale(ctx context.Context, rs *appsv1.ReplicaSet, n int32) err
 		return fmt.Errorf("scale %s to %d: %w", rs.Name, n, err)
 	}
 	*rs = *updated
+	r.scaled(rs.Name, from, n)
 	if r.progress == "" {
 		r.progress = "ReplicaSetUpdated"
 	}
 	return nil
+}
+
+// scaled records the deployment's ScalingReplicaSet event, as Kubernetes'
+// deployment controller does.
+func (r *rollout) scaled(rs string, from, to int32) {
+	if from == to {
+		return
+	}
+	dir := "up"
+	if to < from {
+		dir = "down"
+	}
+	r.c.events.Eventf(r.d, corev1.EventTypeNormal, reasonScalingReplicaSet, "Scaled %s replica set %s from %d to %d", dir, rs, from, to)
 }
 
 func setAnnotations(rs *appsv1.ReplicaSet, a map[string]string) {
@@ -325,6 +343,9 @@ func (r *rollout) create(ctx context.Context, rev int64) (*appsv1.ReplicaSet, er
 	surge, _ := fenceposts(r.d)
 	setAnnotations(rs, map[string]string{desiredAnnotation: strconv.Itoa(int(*r.d.Spec.Replicas)), maxAnnotation: strconv.Itoa(int(*r.d.Spec.Replicas + surge))})
 	created, err := r.c.client.AppsV1().ReplicaSets(r.d.Namespace).Create(ctx, rs, metav1.CreateOptions{})
+	if err == nil && n > 0 {
+		r.scaled(rs.Name, 0, n)
+	}
 	if !apierrors.IsAlreadyExists(err) {
 		return created, err
 	}

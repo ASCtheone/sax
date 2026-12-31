@@ -16,43 +16,42 @@ helm_create_chart() {
 }
 
 # cert-manager from its Helm repo: CRDs, RBAC, three deployments, and
-# its webhook's configurations (k5.6). Without those (a post-renderer
-# drops them), the CA injector (which watches them) and the startup check
-# (which wants the webhook to mutate), the rest should work: a
-# certificate issued
+# its webhook's configurations (k5.6), into which its CA injector writes
+# the webhook's CA (it watches APIServices too); its startup check waits
+# until the webhook answers. Then a certificate issued, and one its
+# webhook refuses
 cert_manager() {
 	set -- jetstack/cert-manager --version "$cm_version" --namespace cert-manager --create-namespace \
 		--set crds.enabled=true --wait --timeout 5m
 	check "cert-manager $cm_version: helm repo add" "" \
 		helm repo add jetstack https://charts.jetstack.io --force-update || return 0
-	if ! check "cert-manager $cm_version: install, with its webhooks" "$xfail_webhooks" \
-		helm install cert-manager "$@"; then
-		helm uninstall cert-manager --namespace cert-manager --wait >/dev/null 2>&1
-		drop_webhooks >"$work/drop-webhooks"
-		chmod +x "$work/drop-webhooks"
-		check "cert-manager $cm_version: install, without its webhooks, CA injector and startup check" "" \
-			helm install cert-manager "$@" --post-renderer "$work/drop-webhooks" \
-			--set cainjector.enabled=false --set startupapicheck.enabled=false || return 0
-	fi
-	# (its controller first waits out the lease the first install took)
+	check "cert-manager $cm_version: install, with its webhooks" "" \
+		helm install cert-manager "$@" || return 0
 	check "cert-manager: a certificate request approved and signed" "" cert_manager_signs
-	check "cert-manager: the certificate's Secret written" "$xfail_ssa: cert-manager applies its Secrets so" \
+	check "cert-manager: the certificate's Secret written" "" \
 		cert_manager_writes
+	check "cert-manager: its webhook refuses a certificate without names" "" \
+		cert_manager_refuses
 	kubectl delete namespace cm-test --wait=false >/dev/null 2>&1
 	check "cert-manager: uninstall" "" helm uninstall cert-manager --namespace cert-manager --wait --timeout 3m
 }
 
-# drop_webhooks: a helm post-renderer that leaves out webhook configurations
-drop_webhooks() {
-	cat <<'EOF'
-#!/bin/sh
-exec python3 -c '
-import re, sys
-docs = re.split(r"(?m)^---[ \t]*$", sys.stdin.read())
-keep = [d for d in docs if not re.search(r"(?m)^kind:[ \t]*(Mutating|Validating)WebhookConfiguration[ \t]*$", d)]
-print("\n---\n".join(keep))
-'
+# cert_manager_refuses: the validating webhook (not the CRD's schema)
+# refuses a certificate with no name to issue it for
+cert_manager_refuses() {
+	if kubectl apply -f - >"$work/refused" 2>&1 <<'EOF'; then
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: {name: nameless, namespace: cm-test}
+spec:
+  secretName: nameless-tls
+  issuerRef: {name: selfsigned, kind: Issuer}
 EOF
+		echo "created, not refused"
+		return 1
+	fi
+	cat "$work/refused"
+	grep -q 'admission webhook "webhook.cert-manager.io" denied' "$work/refused"
 }
 
 cert_manager_signs() {

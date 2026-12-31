@@ -230,12 +230,12 @@ func (d *dockerEngine) Create(ctx context.Context, name string, s ContainerSpec)
 	}
 	body := map[string]any{
 		"Image": s.Image, "Entrypoint": s.Entrypoint, "Cmd": s.Cmd, "Env": s.Env, "WorkingDir": s.WorkingDir,
-		"User": s.User, "Labels": s.Labels, "Hostname": s.Hostname, "ExposedPorts": ports, "Tty": s.Tty,
+		"User": s.User, "Labels": s.Labels, "Hostname": s.Hostname, "Domainname": s.Domainname, "ExposedPorts": ports, "Tty": s.Tty,
 		"OpenStdin": s.Stdin, "StdinOnce": s.StdinOnce, "AttachStdin": false,
 		"HostConfig": map[string]any{
 			"NetworkMode": s.NetworkMode, "IpcMode": s.IpcMode, "Binds": s.Binds, "Tmpfs": s.Tmpfs,
 			"PortBindings": bindings, "NanoCpus": s.NanoCPUs, "Memory": s.Memory, "Privileged": s.Privileged,
-			"ReadonlyRootfs": s.ReadOnly, "Isolation": s.Isolation,
+			"ReadonlyRootfs": s.ReadOnly, "Isolation": s.Isolation, "Sysctls": s.Sysctls, "SecurityOpt": s.SecurityOpt, "GroupAdd": s.GroupAdd,
 		},
 	}
 	var out struct{ ID string }
@@ -421,6 +421,17 @@ func (d *dockerEngine) RemoveVolume(ctx context.Context, name string) error {
 		return nil
 	}
 	return err
+}
+
+func (d *dockerEngine) VolumePath(ctx context.Context, name string) (string, error) {
+	var out struct{ Mountpoint string }
+	if err := d.call(ctx, http.MethodGet, "/volumes/"+url.PathEscape(name), nil, nil, &out); err != nil {
+		return "", err
+	}
+	if out.Mountpoint == "" {
+		return "", fmt.Errorf("volume %s has no mountpoint", name)
+	}
+	return out.Mountpoint, nil
 }
 
 func (d *dockerEngine) RemovePodVolumes(ctx context.Context, uid string) error {

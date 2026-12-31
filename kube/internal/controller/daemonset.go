@@ -19,6 +19,7 @@ import (
 	appslisters "k8s.io/client-go/listers/apps/v1"
 	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/tools/record"
 )
 
 // daemonSets run a DaemonSet's pod on each node it selects, as
@@ -33,12 +34,13 @@ type daemonSets struct {
 	exp     *expectations
 	now     func() time.Time
 	logf    Logf
+	events  record.EventRecorder
 	*loop
 }
 
 func newDaemonSets(client kubernetes.Interface, f informers.SharedInformerFactory, now func() time.Time, logf Logf) (*daemonSets, error) {
 	c := &daemonSets{client: client, sets: f.Apps().V1().DaemonSets().Lister(), pods: f.Core().V1().Pods().Lister(),
-		nodes: f.Core().V1().Nodes().Lister(), history: history{client, f.Apps().V1().ControllerRevisions().Lister()}, exp: newExpectations(now), now: now, logf: logf}
+		nodes: f.Core().V1().Nodes().Lister(), history: history{client, f.Apps().V1().ControllerRevisions().Lister()}, exp: newExpectations(now), now: now, logf: logf, events: discard}
 	c.loop = newLoop("daemonset", logf, c.sync)
 	if _, err := f.Apps().V1().DaemonSets().Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc:    c.add,
@@ -301,10 +303,14 @@ func (c *daemonSets) apply(ctx context.Context, k string, ds *appsv1.DaemonSet, 
 	c.exp.expect(k, len(create), len(del))
 	var errs []error
 	for _, node := range create {
-		if _, err := c.client.CoreV1().Pods(ds.Namespace).Create(ctx, daemonPod(ds, node, hash), metav1.CreateOptions{}); err != nil {
+		p, err := c.client.CoreV1().Pods(ds.Namespace).Create(ctx, daemonPod(ds, node, hash), metav1.CreateOptions{})
+		if err != nil {
 			c.exp.observed(k, true)
+			c.events.Eventf(ds, corev1.EventTypeWarning, reasonFailedCreate, "Error creating: %v", err)
 			errs = append(errs, fmt.Errorf("create a pod for %s: %w", node, err))
+			continue
 		}
+		c.events.Eventf(ds, corev1.EventTypeNormal, reasonSuccessfulCreate, "Created pod: %s", p.Name)
 	}
 	for _, p := range del {
 		uid := p.UID
@@ -313,7 +319,9 @@ func (c *daemonSets) apply(ctx context.Context, k string, ds *appsv1.DaemonSet, 
 			if !apierrors.IsNotFound(err) {
 				errs = append(errs, fmt.Errorf("delete pod %s: %w", p.Name, err))
 			}
+			continue
 		}
+		c.events.Eventf(ds, corev1.EventTypeNormal, reasonSuccessfulDelete, "Deleted pod: %s", p.Name)
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("daemonset %s: %v", k, errs)

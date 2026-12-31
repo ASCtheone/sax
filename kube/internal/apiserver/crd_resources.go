@@ -68,11 +68,8 @@ func versionResource(crd *apiextensionsv1.CustomResourceDefinition, v apiextensi
 	}
 	names := crd.Status.AcceptedNames
 	gvk := schema.GroupVersionKind{Group: crd.Spec.Group, Version: v.Name, Kind: names.Kind}
-	ck := &customKind{crd: crd.Name, storage: storage, schema: sch, terminating: crd.DeletionTimestamp != nil,
+	ck := &customKind{crd: crd.Name, def: crd, storage: storage, schema: sch, terminating: crd.DeletionTimestamp != nil,
 		webhook: crd.Spec.Conversion != nil && crd.Spec.Conversion.Strategy == apiextensionsv1.WebhookConverter}
-	if v.Schema != nil && v.Schema.OpenAPIV3Schema != nil {
-		ck.openAPI = openAPISchema(gvk, v.Schema.OpenAPIV3Schema)
-	}
 	r := &resource{
 		gvk: gvk, plural: names.Plural, singular: names.Singular, shortNames: names.ShortNames, categories: names.Categories,
 		namespaced: crd.Spec.Scope == apiextensionsv1.NamespaceScoped,
