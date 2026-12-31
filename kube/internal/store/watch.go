@@ -1,9 +1,9 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"fmt"
-	"strings"
 
 	bolt "go.etcd.io/bbolt"
 )
@@ -91,7 +91,7 @@ func (s *Store) follow(ctx context.Context, prefix string, last int64, ch chan<-
 	}
 	for {
 		woke := s.changes() // before reading: a write after the read wakes us
-		evs, scanned, err := s.eventsAfter(prefix, last)
+		evs, scanned, err := s.eventsSince(prefix, last)
 		if err != nil {
 			send(Event{Err: fmt.Errorf("watch %s: %w", prefix, err)})
 			return
@@ -116,6 +116,20 @@ func (s *Store) follow(ctx context.Context, prefix string, last int64, ch chan<-
 	}
 }
 
+// eventsSince returns the matching events after revision last, at most
+// watchBatch, and the last revision read: from the watch cache, or from
+// the log if the cache no longer holds every revision after last.
+func (s *Store) eventsSince(prefix string, last int64) ([]Event, int64, error) {
+	c := s.cache.after(prefix, last, watchBatch)
+	switch {
+	case c.compacted > 0:
+		return nil, last, fmt.Errorf("%w: %d (compacted to %d)", ErrCompacted, last, c.compacted)
+	case c.hit:
+		return c.evs, c.last, nil
+	}
+	return s.eventsAfter(prefix, last)
+}
+
 // eventsAfter reads up to watchBatch log records after last and returns
 // the matching ones as events, and the last revision read.
 func (s *Store) eventsAfter(prefix string, last int64) ([]Event, int64, error) {
@@ -134,12 +148,14 @@ func (s *Store) eventsAfter(prefix string, last int64) ([]Event, int64, error) {
 				return err
 			}
 			scanned = rev
+			if key, err := recordKey(v); err != nil {
+				return fmt.Errorf("revision %d: %w", rev, err)
+			} else if !bytes.HasPrefix(key, []byte(prefix)) {
+				continue // before copying the value
+			}
 			r, err := decodeAt(v, rev)
 			if err != nil {
 				return err
-			}
-			if !strings.HasPrefix(r.key, prefix) {
-				continue
 			}
 			evs = append(evs, Event{Type: eventType(r, rev), KV: r.kv(rev)})
 		}

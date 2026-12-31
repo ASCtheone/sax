@@ -132,6 +132,8 @@ func TestWatchCompacted(t *testing.T) {
 func TestWatchCorrupt(t *testing.T) {
 	s := history(t)
 	corrupt(t, s, 3)
+	rev, _ := s.Revision()
+	s.cache.reset(rev, 0) // as after a restart: the watch reads the log
 	ch, err := s.Watch(context.Background(), "/", 2)
 	if err != nil {
 		t.Fatal(err)

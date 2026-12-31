@@ -10,6 +10,9 @@
 //	log    revision -> record: every write since the last compaction
 //	index  key -> revision of its live record (deleted keys are absent)
 //	meta   the current and the compacted revisions
+//
+// Writes commit in groups (commit.go), one fsync for every write waiting,
+// and watches read the latest events from memory (cache.go), not the log.
 package store
 
 import (
@@ -68,6 +71,12 @@ type Store struct {
 	done    chan struct{} // closed by Close
 	closed  bool
 	watches sync.WaitGroup
+
+	groups    chan *group   // writes waiting for commitLoop
+	committed chan struct{} // closed when commitLoop ends
+	// pubMu orders a commit and its events' publication against Replace
+	pubMu sync.Mutex
+	cache *watchCache
 }
 
 // Open opens the store in file path, creating it if needed.
@@ -76,22 +85,28 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open store %s: %w", path, err)
 	}
+	var rev, compact int64
 	err = db.Update(func(tx *bolt.Tx) error {
 		for _, b := range [][]byte{logBucket, indexBucket, metaBucket} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}
 		}
+		rev, compact = metaInt(tx, revKey), metaInt(tx, compactKey)
 		return nil
 	})
 	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("open store %s: %w", path, err)
 	}
-	return &Store{path: path, db: db, changed: make(chan struct{}), done: make(chan struct{})}, nil
+	s := &Store{path: path, db: db, changed: make(chan struct{}), done: make(chan struct{}),
+		groups: make(chan *group), committed: make(chan struct{}),
+		cache: newWatchCache(rev, compact, cacheEvents, cacheBytes)}
+	go s.commitLoop()
+	return s, nil
 }
 
-// Close ends the watches and closes the file.
+// Close ends the watches and the writes, and closes the file.
 func (s *Store) Close() error {
 	s.mu.Lock()
 	if s.closed {
@@ -102,6 +117,7 @@ func (s *Store) Close() error {
 	close(s.done)
 	s.mu.Unlock()
 	s.watches.Wait()
+	<-s.committed
 	s.dbMu.Lock()
 	defer s.dbMu.Unlock()
 	return s.db.Close()
@@ -138,6 +154,12 @@ func (s *Store) update(fn func(*bolt.Tx) error) error {
 	s.dbMu.RLock()
 	defer s.dbMu.RUnlock()
 	return s.db.Update(fn)
+}
+
+// publish hands a commit's events to the watches.
+func (s *Store) publish(evs []Event, compacted int64) {
+	s.cache.add(evs, compacted)
+	s.notify()
 }
 
 // notify wakes the watches after a write.
