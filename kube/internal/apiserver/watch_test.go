@@ -213,7 +213,12 @@ func TestDiscovery(t *testing.T) {
 		"nodes Node false [no] <nil>;nodes/status Node false <nil> <nil>;secrets Secret true <nil> <nil>;"+
 		"persistentvolumes PersistentVolume false [pv] <nil>;persistentvolumes/status PersistentVolume false <nil> <nil>;"+
 		"persistentvolumeclaims PersistentVolumeClaim true [pvc] <nil>;persistentvolumeclaims/status PersistentVolumeClaim true <nil> <nil>;"+
-		"services Service true [svc] [all];services/status Service true <nil> <nil>;events Event true [ev] <nil>;serviceaccounts ServiceAccount true [sa] <nil>;serviceaccounts/token TokenRequest true <nil> <nil>" {
+		"services Service true [svc] [all];services/status Service true <nil> <nil>;"+
+		"endpoints Endpoints true [ep] <nil>;componentstatuses ComponentStatus false [cs] <nil>;podtemplates PodTemplate true <nil> <nil>;"+
+		"replicationcontrollers ReplicationController true [rc] [all];replicationcontrollers/status ReplicationController true <nil> <nil>;"+
+		"replicationcontrollers/scale Scale true <nil> <nil>;limitranges LimitRange true [limits] <nil>;resourcequotas ResourceQuota true [quota] <nil>;"+
+		"resourcequotas/status ResourceQuota true <nil> <nil>;events Event true [ev] <nil>;"+
+		"serviceaccounts ServiceAccount true [sa] <nil>;serviceaccounts/token TokenRequest true <nil> <nil>" {
 		t.Fatalf("/api/v1 %v", got)
 	}
 	if got := resources("/apis/apps/v1"); got != "deployments Deployment true [deploy] [all];deployments/status Deployment true <nil> <nil>;deployments/scale Scale true <nil> <nil>;"+

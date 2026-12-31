@@ -254,6 +254,8 @@ func (s *Server) serveResource(w http.ResponseWriter, r *http.Request) {
 		s.patch(w, r, t)
 	case t.name != "" && r.Method == http.MethodDelete:
 		s.delete(w, r, t)
+	case t.name == "" && t.sub == "" && r.Method == http.MethodDelete:
+		s.deleteCollection(w, r, t)
 	default:
 		writeStatus(w, apierrors.NewMethodNotSupported(t.res.groupResource(), strings.ToLower(r.Method)))
 	}

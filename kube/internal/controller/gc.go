@@ -142,7 +142,7 @@ func newGC(client kubernetes.Interface, f informers.SharedInformerFactory, logf 
 	}
 	for _, owner := range []cache.SharedIndexInformer{f.Apps().V1().Deployments().Informer(), f.Core().V1().Services().Informer(),
 		f.Batch().V1().CronJobs().Informer(), f.Apps().V1().DaemonSets().Informer(),
-		f.Apps().V1().StatefulSets().Informer()} {
+		f.Apps().V1().StatefulSets().Informer(), f.Core().V1().ReplicationControllers().Informer()} {
 		if _, err := owner.AddEventHandler(cache.ResourceEventHandlerFuncs{DeleteFunc: c.ownerGone}); err != nil {
 			return nil, err
 		}
@@ -202,6 +202,11 @@ func ownerKinds(client kubernetes.Interface, f informers.SharedInformerFactory) 
 			cached: func(ns, name string) (metav1.Object, error) { return pods.Pods(ns).Get(name) },
 			get: func(ctx context.Context, ns, name string) (metav1.Object, error) {
 				return client.CoreV1().Pods(ns).Get(ctx, name, metav1.GetOptions{})
+			},
+		},
+		"v1/ReplicationController": {
+			get: func(ctx context.Context, ns, name string) (metav1.Object, error) {
+				return client.CoreV1().ReplicationControllers(ns).Get(ctx, name, metav1.GetOptions{})
 			},
 		},
 		"v1/ConfigMap": {

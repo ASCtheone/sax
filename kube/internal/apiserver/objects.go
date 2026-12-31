@@ -113,6 +113,11 @@ var codecs = func() serializer.CodecFactory {
 			panic(err)
 		}
 	}
+	for _, add := range surfaceSchemes {
+		if err := add(scheme); err != nil {
+			panic(err)
+		}
+	}
 	return serializer.NewCodecFactory(scheme)
 }()
 

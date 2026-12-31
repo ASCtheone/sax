@@ -15,7 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/apiserver/pkg/endpoints"
+	apiendpoints "k8s.io/apiserver/pkg/endpoints"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	metricsv1beta1 "k8s.io/metrics/pkg/apis/metrics/v1beta1"
 )
@@ -210,8 +210,8 @@ func (rs routeSet) build(sp routeSpec) *restful.RouteBuilder {
 		To(func(*restful.Request, *restful.Response) {}).
 		Doc(describe(sp, r.gvk.Kind)).
 		Operation(op).
-		Metadata(endpoints.RouteMetaGVK, metav1.GroupVersionKind{Group: sp.gvk.Group, Version: sp.gvk.Version, Kind: sp.gvk.Kind}).
-		Metadata(endpoints.RouteMetaAction, sp.action).
+		Metadata(apiendpoints.RouteMetaGVK, metav1.GroupVersionKind{Group: sp.gvk.Group, Version: sp.gvk.Version, Kind: sp.gvk.Kind}).
+		Metadata(apiendpoints.RouteMetaAction, sp.action).
 		Produces(rs.produces(sp)...).
 		Returns(http.StatusOK, "OK", sp.sample).
 		Writes(sp.sample)
@@ -233,7 +233,7 @@ func (rs routeSet) build(sp routeSpec) *restful.RouteBuilder {
 		route.Reads(sp.body)
 	}
 	if sp.options != nil {
-		if err := endpoints.AddObjectParams(rs.ws, route, sp.options); err != nil {
+		if err := apiendpoints.AddObjectParams(rs.ws, route, sp.options); err != nil {
 			panic(fmt.Sprintf("openapi: %s's parameters: %v", sp.path, err)) // options that aren't pointers
 		}
 	}
@@ -272,7 +272,7 @@ func describe(sp routeSpec, kind string) string {
 	case "list":
 		return "list or watch objects of kind " + kind
 	case "create", "delete":
-		return sp.op + of + endpoints.GetArticleForNoun(kind, " ") + kind
+		return sp.op + of + apiendpoints.GetArticleForNoun(kind, " ") + kind
 	case "read", "replace":
 		return sp.op + of + " the specified " + kind
 	case "patch":

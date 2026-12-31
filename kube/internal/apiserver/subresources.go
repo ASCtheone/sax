@@ -83,6 +83,8 @@ func specChanged(res *resource, a, b runtime.Object) (bool, error) {
 func keepServerFields(t target, obj, cur runtime.Object) (runtime.Object, error) {
 	var err error
 	switch {
+	case t.sub != "" && t.res.subWrites[t.sub] != nil:
+		obj, err = t.res.subWrites[t.sub](cur, obj)
 	case t.sub == "status":
 		obj, err = withStatus(t.res, cur, obj)
 	case t.res.status:
