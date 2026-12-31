@@ -86,6 +86,17 @@ func sysctls(p *corev1.Pod) map[string]string {
 	return out
 }
 
+// withHostIP is p with its node's IP in its status, for the downward
+// API, before the agent has written it there.
+func withHostIP(p *corev1.Pod, ip string) *corev1.Pod {
+	if p.Status.HostIP != "" || ip == "" {
+		return p
+	}
+	cp := *p
+	cp.Status.HostIP, cp.Status.HostIPs = ip, []corev1.HostIP{{IP: ip}}
+	return &cp
+}
+
 // hostNetSandbox is a sandbox on the node's network: the node's name
 // and addresses, nothing to publish.
 func hostNetSandbox(sb ContainerSpec) ContainerSpec {
@@ -262,6 +273,8 @@ func mounts(p *corev1.Pod, c *corev1.Container, nodeDirs, vars map[string]string
 		}
 		src := volumeName(p, v.Name)
 		switch {
+		case v.EmptyDir != nil && v.EmptyDir.Medium == corev1.StorageMediumMemory && nodeDirs[v.Name] != "":
+			src = nodeDirs[v.Name] // the pod's tmpfs on the node
 		case v.EmptyDir != nil && v.EmptyDir.Medium == corev1.StorageMediumMemory:
 			if sub != "" {
 				return nil, nil, fmt.Errorf("volume mount %q: a subPath of a memory-backed emptyDir isn't supported", m.Name)

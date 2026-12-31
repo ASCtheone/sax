@@ -107,7 +107,7 @@ func TestVolumeRootsWithoutEngineDir(t *testing.T) {
 	e := start(t) // the fake engine has no volume directories
 	e.engine.images["app"] = true
 	p := simple("noroot", "app")
-	p.Spec.Volumes = []corev1.Volume{{Name: "work", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory}}}}
+	p.Spec.Volumes = []corev1.Volume{{Name: "work", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
 	p.Spec.Containers[0].VolumeMounts = []corev1.VolumeMount{{Name: "work", MountPath: "/x", SubPath: "a"}}
 	e.create(p)
 	e.waitPod("noroot", "a config error", func(p *corev1.Pod) error {

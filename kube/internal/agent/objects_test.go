@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -54,7 +55,7 @@ func TestConfigAndSecrets(t *testing.T) {
 	}
 	conf, sec := volumeName(pod, "conf"), volumeName(pod, "sec")
 	wantBinds := []string{conf + ":/conf:ro", sec + ":/sec:ro", "/srv/data:/data:ro"}
-	if strings.Join(withoutAgentFiles(s.Binds), " ") != strings.Join(wantBinds, " ") || s.Tmpfs["/tmp"] != "rw" {
+	if strings.Join(withoutAgentFiles(s.Binds), " ") != strings.Join(wantBinds, " ") || (s.Tmpfs["/tmp"] != "rw" && !slices.ContainsFunc(s.Binds, func(b string) bool { return strings.HasSuffix(b, "/memory/mem:/tmp") })) {
 		t.Errorf("binds %v tmpfs %v", s.Binds, s.Tmpfs)
 	}
 	files := func(vol string) map[string]string {

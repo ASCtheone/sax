@@ -411,6 +411,9 @@ func (a *Agent) finishDelete(ctx context.Context, p *corev1.Pod) error {
 // its UID (it isn't known which it had).
 func (a *Agent) removeVolumes(ctx context.Context, uid types.UID) error {
 	if a.opts.DataDir != "" {
+		if err := a.unmountMemory(uid); err != nil {
+			return err
+		}
 		if err := os.RemoveAll(a.podDir(uid)); err != nil {
 			return err
 		}

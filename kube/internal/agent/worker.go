@@ -343,7 +343,10 @@ func (w *worker) start(ctx context.Context, p *corev1.Pod, c *corev1.Container, 
 		w.waiting[c.Name] = corev1.ContainerStateWaiting{Reason: "CreateContainerConfigError", Message: err.Error()}
 		return nil
 	}
-	spec, err := containerSpec(ctx, w.a.objs, p, c, w.sandbox.id, w.podIP(), attempt, init, w.a.allocatable(), roots)
+	for name, dir := range w.a.memoryVolumes(p) {
+		roots[name] = dir
+	}
+	spec, err := containerSpec(ctx, w.a.objs, withHostIP(p, w.a.hostIP()), c, w.sandbox.id, w.podIP(), attempt, init, w.a.allocatable(), roots)
 	if w.vm {
 		spec = vmMember(spec) // in the sandbox's VM
 	}
@@ -462,6 +465,9 @@ func (w *worker) terminate(ctx context.Context, p *corev1.Pod) (bool, error) {
 		return false, err
 	}
 	if w.a.opts.DataDir != "" {
+		if err := w.a.unmountMemory(p.UID); err != nil {
+			return false, err
+		}
 		if err := os.RemoveAll(w.a.podDir(p.UID)); err != nil {
 			return false, err
 		}

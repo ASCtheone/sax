@@ -97,7 +97,7 @@ func TestWriteEtcHosts(t *testing.T) {
 func withoutAgentFiles(binds []string) []string {
 	var out []string
 	for _, b := range binds {
-		if !strings.HasSuffix(b, ":/etc/hosts") && !strings.Contains(b, "/termination/") {
+		if !strings.HasSuffix(b, ":/etc/hosts") && !strings.Contains(b, "/termination/") && !strings.Contains(b, "/memory/") {
 			out = append(out, b)
 		}
 	}

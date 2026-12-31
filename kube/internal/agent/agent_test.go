@@ -43,6 +43,7 @@ func startWith(t *testing.T, setup func(*env)) *env {
 	e := &env{t: t, client: testcluster.Start(t), engine: newFakeEngine(), ctx: context.Background()}
 	e.engine.images[PauseImage] = true
 	e.dataDir = t.TempDir()
+	t.Cleanup(func() { unmountAll(t, e.dataDir) }) // after the agent stops
 	e.resolvConf = filepath.Join(e.dataDir, "host-resolv.conf")
 	if err := os.WriteFile(e.resolvConf, []byte("nameserver 127.0.0.53\nnameserver 192.0.2.53\nsearch corp.example.com\n"), 0o644); err != nil {
 		t.Fatal(err)
