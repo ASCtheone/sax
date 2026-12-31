@@ -95,10 +95,6 @@ func agentCmd(ctx context.Context, args []string, e Env) error {
 	// on to another control-plane server when this one fails
 	servers := failover.New(filepath.Join(*dir, failover.File), seed)
 	failover.Configure(conf, servers)
-	client, err := kubernetes.NewForConfig(conf)
-	if err != nil {
-		return err
-	}
 	cas, err := clusterCAs(conf)
 	if err != nil {
 		return err
@@ -108,11 +104,21 @@ func agentCmd(ctx context.Context, args []string, e Env) error {
 	if *nodeIP == "" {
 		*nodeIP = agent.PrimaryIP()
 	}
+	// the kubeconfig's user has the node's certificate signed (a server's
+	// agent: the admin); the agent then acts as its node alone
 	serving, err := getNodeCert(ctx, conf, cas, *dir, *nodeName, *nodeIP, time.Now())
 	if err != nil {
 		return err
 	}
+	if conf, err = asNode(conf, serving); err != nil {
+		return err
+	}
+	client, err := kubernetes.NewForConfig(conf)
+	if err != nil {
+		return err
+	}
 	logf("node %s (%s), engine %s, API servers %s", *nodeName, *nodeIP, sock, strings.Join(servers.Servers(), ", "))
+	go reportIdentity(ctx, client, *nodeName, logf)
 	go failover.Follow(ctx, client, servers, logf)
 	go failover.Probe(ctx, servers, failover.ReadyCheck(conf), logf)
 	var hn agent.HostNetwork
