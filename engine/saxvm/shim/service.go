@@ -43,9 +43,10 @@ type Service struct {
 	shutdown func()
 
 	mu sync.Mutex
-	c  *container
-	// creating is set while Create boots the VM, without holding mu
-	creating bool
+	// cs: the VM's container, or a pod VM's sandbox and members
+	cs map[string]*container
+	// creating holds the IDs Create works on, without holding mu
+	creating map[string]bool
 	// oomEvery overrides oomEventGap (tests)
 	oomEvery time.Duration
 }
@@ -54,7 +55,8 @@ var empty = &emptypb.Empty{}
 
 // New returns the service; shutdown ends the shim once the container is gone.
 func New(ctx context.Context, pub Publisher, create Creator, shutdown func()) *Service {
-	s := &Service{ctx: ctx, create: create, events: make(chan events.Event, 128), shutdown: shutdown}
+	s := &Service{ctx: ctx, create: create, events: make(chan events.Event, 128), shutdown: shutdown,
+		cs: map[string]*container{}, creating: map[string]bool{}}
 	go s.forward(pub)
 	return s
 }
@@ -72,10 +74,11 @@ func (s *Service) send(e events.Event) { s.events <- e }
 func (s *Service) container(id string) (*container, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.c == nil || s.c.id != id {
+	c, ok := s.cs[id]
+	if !ok {
 		return nil, errgrpc.ToGRPC(fmt.Errorf("%s: %w", id, errdefs.ErrNotFound))
 	}
-	return s.c, nil
+	return c, nil
 }
 
 func readSpec(bundle string) (*specs.Spec, error) {
@@ -90,21 +93,9 @@ func readSpec(bundle string) (*specs.Spec, error) {
 	return &sp, nil
 }
 
-// Create boots the container's VM and prepares its root; the process starts
-// on Start.
+// Create boots the container's VM and prepares its root, or, for a pod's
+// member, adds it to its sandbox's VM; the process starts on Start.
 func (s *Service) Create(ctx context.Context, r *taskAPI.CreateTaskRequest) (*taskAPI.CreateTaskResponse, error) {
-	s.mu.Lock()
-	if s.c != nil || s.creating {
-		s.mu.Unlock()
-		return nil, errgrpc.ToGRPC(errExists("container " + r.ID))
-	}
-	s.creating = true
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		s.creating = false
-		s.mu.Unlock()
-	}()
 	if r.Checkpoint != "" || r.ParentCheckpoint != "" {
 		return nil, errgrpc.ToGRPC(fmt.Errorf("checkpoints: %w", errdefs.ErrNotImplemented))
 	}
@@ -116,16 +107,32 @@ func (s *Service) Create(ctx context.Context, r *taskAPI.CreateTaskRequest) (*ta
 	if err != nil {
 		return nil, errgrpc.ToGRPC(fmt.Errorf("%w: %v", errdefs.ErrInvalidArgument, err))
 	}
-	g, err := s.create(ctx, r, p, spec)
+	role, sandbox := plan.RoleOf(spec, r.ID)
+	pod, err := s.reserve(r.ID, role, sandbox)
+	if err != nil {
+		return nil, errgrpc.ToGRPC(err)
+	}
+	defer s.unreserve(r.ID)
+	var g guest
+	switch role {
+	case plan.Member:
+		p.Init.Container = r.ID
+		g, err = pod.Join(ctx, r, p, spec)
+	case plan.Sandbox:
+		p.Setup.Pod = true
+		g, err = s.create(ctx, r, p, spec)
+	default:
+		g, err = s.create(ctx, r, p, spec)
+	}
 	if err != nil {
 		return nil, errgrpc.ToGRPC(err)
 	}
 	c := &container{
-		id: r.ID, bundle: r.Bundle, guest: g, execs: map[string]*rproc{},
+		id: r.ID, bundle: r.Bundle, guest: g, execs: map[string]*rproc{}, member: role == plan.Member, pod: role == plan.Sandbox,
 		init: newProc("", p.Init, r.Stdin, r.Stdout, r.Stderr, r.Terminal),
 	}
 	s.mu.Lock()
-	s.c = c
+	s.cs[r.ID] = c
 	s.mu.Unlock()
 	go s.watchVM(c)
 	go s.watchOOM(c)
@@ -255,7 +262,7 @@ func (s *Service) Delete(ctx context.Context, r *taskAPI.DeleteRequest) (*taskAP
 		return nil, errgrpc.ToGRPC(fmt.Errorf("remove the VM: %w", err))
 	}
 	s.mu.Lock()
-	s.c = nil
+	delete(s.cs, c.id)
 	s.mu.Unlock()
 	s.send(&eventstypes.TaskDelete{ContainerID: c.id, Pid: pid, ExitStatus: uint32(status), ExitedAt: protobuf.ToTimestamp(at)})
 	return &taskAPI.DeleteResponse{Pid: pid, ExitStatus: uint32(status), ExitedAt: protobuf.ToTimestamp(at)}, nil
@@ -278,7 +285,11 @@ func (s *Service) Exec(ctx context.Context, r *taskAPI.ExecProcessRequest) (*emp
 	if !ok || len(proc.Args) == 0 {
 		return nil, errgrpc.ToGRPC(fmt.Errorf("%w: exec spec has no process", errdefs.ErrInvalidArgument))
 	}
-	p := newProc(r.ExecID, plan.Request(r.ExecID, proc), r.Stdin, r.Stdout, r.Stderr, r.Terminal)
+	req := plan.Request(r.ExecID, proc)
+	if c.member {
+		req.Container = c.id
+	}
+	p := newProc(r.ExecID, req, r.Stdin, r.Stdout, r.Stderr, r.Terminal)
 	if err := c.addExec(r.ExecID, p); err != nil {
 		return nil, errgrpc.ToGRPC(err)
 	}
@@ -330,7 +341,7 @@ func (s *Service) Kill(ctx context.Context, r *taskAPI.KillRequest) (*emptypb.Em
 		}
 		return empty, nil
 	}
-	if p == c.init && r.Signal == sigkill {
+	if p == c.init && r.Signal == sigkill && !c.member {
 		// everything in the container dies: end the VM from the host, so
 		// it can't depend on the guest
 		if _, _, done := p.exit(); done {
@@ -442,7 +453,7 @@ func (s *Service) Connect(ctx context.Context, r *taskAPI.ConnectRequest) (*task
 func (s *Service) Shutdown(ctx context.Context, r *taskAPI.ShutdownRequest) (*emptypb.Empty, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.c != nil || s.creating {
+	if len(s.cs) > 0 || len(s.creating) > 0 {
 		return empty, nil
 	}
 	s.shutdown()

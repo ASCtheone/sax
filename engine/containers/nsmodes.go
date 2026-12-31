@@ -63,6 +63,10 @@ func (m *Manager) joinPID(ctx context.Context, r Record) (alive func() bool, rel
 // what the machine sees of it is the VM's process and network namespace,
 // not the container's.
 func (m *Manager) checkJoins(hc container.HostConfig) error {
+	if m.runtimes.IsVM(hc.Runtime) {
+		_, err := m.podSandbox(hc)
+		return err
+	}
 	for _, j := range []struct{ what, ref string }{
 		{"PID namespace", pidTarget(hc)},
 		{"network namespace", netTarget(hc)},

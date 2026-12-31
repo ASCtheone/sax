@@ -38,6 +38,14 @@ type fakeGuest struct {
 	resized  []*specs.LinuxResources
 	dialErr  error
 	signals  []int32
+	reqs     []proto.Request
+}
+
+// requests are the process requests the guest got.
+func (g *fakeGuest) requests() []proto.Request {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]proto.Request(nil), g.reqs...)
 }
 
 func newFakeGuest() *fakeGuest {
@@ -100,6 +108,9 @@ func (g *fakeGuest) serve(c net.Conn) {
 	}
 	var req proto.Request
 	_ = proto.DecodeJSON(b, &req)
+	g.mu.Lock()
+	g.reqs = append(g.reqs, req)
+	g.mu.Unlock()
 	if req.Args[0] == "fail" {
 		_ = proto.WriteFrame(c, proto.TypeError, []byte("exec: fail: not found"))
 		return
