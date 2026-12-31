@@ -35,17 +35,23 @@ func splitAccept(accept string) []map[string]string {
 func (s *Server) table(res *resource, objs []runtime.Object, includeObject string, columns bool) (*metav1.Table, error) {
 	tbl := &metav1.Table{TypeMeta: metav1.TypeMeta{Kind: "Table", APIVersion: "meta.k8s.io/v1"}, Rows: []metav1.TableRow{}}
 	if columns {
-		tbl.ColumnDefinitions = append(append([]metav1.TableColumnDefinition{
+		tbl.ColumnDefinitions = append([]metav1.TableColumnDefinition{
 			{Name: "Name", Type: "string", Format: "name", Description: metav1.ObjectMeta{}.SwaggerDoc()["name"]}},
-			res.columns...),
-			metav1.TableColumnDefinition{Name: "Age", Type: "string", Description: metav1.ObjectMeta{}.SwaggerDoc()["creationTimestamp"]})
+			res.columns...)
+		if !res.noAge {
+			tbl.ColumnDefinitions = append(tbl.ColumnDefinitions,
+				metav1.TableColumnDefinition{Name: "Age", Type: "string", Description: metav1.ObjectMeta{}.SwaggerDoc()["creationTimestamp"]})
+		}
 	}
 	for _, obj := range objs {
 		m, err := meta.Accessor(obj)
 		if err != nil {
 			return nil, apierrors.NewInternalError(err)
 		}
-		cells := append(append([]any{m.GetName()}, res.cells(obj)...), s.age(m.GetCreationTimestamp()))
+		cells := append([]any{m.GetName()}, res.cells(obj)...)
+		if !res.noAge {
+			cells = append(cells, s.age(m.GetCreationTimestamp()))
+		}
 		row := metav1.TableRow{Cells: cells}
 		var embed any
 		switch includeObject {
@@ -55,6 +61,8 @@ func (s *Server) table(res *resource, objs []runtime.Object, includeObject strin
 				if om, ok := a.GetObjectMeta().(*metav1.ObjectMeta); ok {
 					om.DeepCopyInto(&pom.ObjectMeta)
 				}
+			} else { // unstructured
+				pom.ObjectMeta = meta.AsPartialObjectMetadata(m).ObjectMeta
 			}
 			embed = pom
 		case string(metav1.IncludeObject):

@@ -52,6 +52,12 @@ type resource struct {
 	// fields are the object's fields a fieldSelector can use, beyond
 	// metadata.name and metadata.namespace.
 	fields func(obj runtime.Object) fields.Set
+	// custom is set for a kind without a Go type (a CRD's): its objects
+	// are unstructured
+	custom *customKind
+	// noAge: the table's columns are only these (a CRD's printer
+	// columns), without the Age column that ends the others
+	noAge bool
 }
 
 // scaler reads and sets an object's replica counts, for /scale.

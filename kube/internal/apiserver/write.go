@@ -75,6 +75,15 @@ func readBody(r *http.Request) ([]byte, error) {
 	return b, nil
 }
 
+// internalErr is err as an API error: its own status, or an internal
+// error.
+func internalErr(err error) error {
+	if _, ok := err.(apierrors.APIStatus); ok {
+		return err
+	}
+	return apierrors.NewInternalError(err)
+}
+
 // storeErr is a store error as an API error about t's object.
 func storeErr(t target, name string, err error) error {
 	gr := t.res.groupResource()
@@ -115,6 +124,9 @@ func (s *Server) doCreate(r *http.Request, t target) (runtime.Object, []string, 
 	obj, warns, err := t.res.decodeObject(body, o.fv)
 	if err != nil {
 		return nil, nil, err
+	}
+	if c := t.res.custom; c != nil && c.terminating {
+		return nil, nil, apierrors.NewMethodNotSupported(t.res.groupResource(), "create")
 	}
 	m, _ := meta.Accessor(obj)
 	if err := placeIn(t, m); err != nil {
@@ -160,9 +172,9 @@ func (s *Server) doCreate(r *http.Request, t target) (runtime.Object, []string, 
 			return nil, nil, err
 		}
 	}
-	data, err := encodeStored(obj)
+	data, err := t.res.encode(obj)
 	if err != nil {
-		return nil, nil, apierrors.NewInternalError(err)
+		return nil, nil, internalErr(err)
 	}
 	if o.dryRun {
 		return obj, warns, nil
@@ -312,11 +324,11 @@ func (s *Server) update(t target, o writeOptions, mutate func(cur runtime.Object
 		if err := s.admitValidate(o, t, OpUpdate, obj, cur); err != nil {
 			return nil, err
 		}
-		data, err := encodeStored(obj)
+		data, err := t.res.encode(obj)
 		if err != nil {
-			return nil, apierrors.NewInternalError(err)
+			return nil, internalErr(err)
 		}
-		if old, _ := encodeStored(cur); bytes.Equal(data, old) || o.dryRun {
+		if old, _ := t.res.encode(cur); bytes.Equal(data, old) || o.dryRun {
 			return obj, nil // nothing changed: no new revision
 		}
 		kv, err = s.st.Update(key, data, kv.ModRevision)
@@ -342,7 +354,7 @@ func (s *Server) delete(w http.ResponseWriter, r *http.Request, t target) {
 		writeStatus(w, err)
 		return
 	}
-	if t.res.plural == "pods" {
+	if t.res.plural == "pods" && t.res.gvk.Group == "" {
 		obj, going, err := s.terminatePod(t, pre, grace, o)
 		if err != nil {
 			writeStatus(w, err)
@@ -353,7 +365,7 @@ func (s *Server) delete(w http.ResponseWriter, r *http.Request, t target) {
 			return
 		}
 	}
-	if t.res.plural == "namespaces" {
+	if t.res.plural == "namespaces" && t.res.gvk.Group == "" {
 		obj, err := s.deleteNamespace(t, pre, o)
 		if err != nil {
 			writeStatus(w, err)
@@ -471,7 +483,7 @@ func (s *Server) markDeleting(t target, key string, cur runtime.Object, rev int6
 	}
 	now := metav1.NewTime(s.now().Truncate(time.Second))
 	m.SetDeletionTimestamp(&now)
-	data, err := encodeStored(cur)
+	data, err := t.res.encode(cur)
 	if err != nil {
 		return store.KeyValue{}, apierrors.NewInternalError(err)
 	}
