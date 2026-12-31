@@ -35,7 +35,7 @@ dump() {
 	k get pods -A --no-headers 2>/dev/null | awk '$4 != "Running" && $4 != "Completed" {print $1, $2}' | head -n 5 |
 		while read -r ns pod; do
 			echo "---- describe $ns/$pod"
-			k -n "$ns" describe pod "$pod" 2>&1 | tail -n 25 || true
+			k -n "$ns" get pod "$pod" -o 'jsonpath={range .status.initContainerStatuses[*]}{.name}: {.state}{"\n"}{end}{range .status.containerStatuses[*]}{.name}: {.state}{"\n"}{end}' 2>&1 || true
 		done
 	for n in $nodes; do
 		echo "---- $(node "$n")"
