@@ -7,6 +7,7 @@
 # it reports how far the cluster is (docs/plan/sax-k.md, phase 4).
 #   kube/test/conformance.sh DIST OUT
 # OUT gets the JUnit reports, the logs and summary.md (failures by SIG).
+#   ARCH, KEEP    as cluster-up.sh's (the suite's binaries are ARCH's too)
 #   K8S_VERSION   the suite's release (default: the server's, v1.37.0)
 #   FOCUS         a regexp of tests, instead of every [Conformance] one
 #   NODES         parallel test processes (default 4)
@@ -24,7 +25,7 @@ version=${K8S_VERSION:-v1.37.0}
 timeout=${TIMEOUT:-150m}
 suite=$work/kubernetes/test/bin
 say "the $version conformance suite"
-curl -fsSL --retry 5 "https://dl.k8s.io/$version/kubernetes-test-linux-amd64.tar.gz" |
+curl -fsSL --retry 5 "https://dl.k8s.io/$version/kubernetes-test-linux-$arch.tar.gz" |
 	tar -xz -C "$work" kubernetes/test/bin/e2e.test kubernetes/test/bin/ginkgo
 
 # run PASS FOCUS SKIP NODES TIMEOUT

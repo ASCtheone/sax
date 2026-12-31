@@ -230,7 +230,7 @@ func (d *dockerEngine) Create(ctx context.Context, name string, s ContainerSpec)
 	}
 	body := map[string]any{
 		"Image": s.Image, "Entrypoint": s.Entrypoint, "Cmd": s.Cmd, "Env": s.Env, "WorkingDir": s.WorkingDir,
-		"User": s.User, "Labels": s.Labels, "Hostname": s.Hostname, "ExposedPorts": ports, "Tty": s.Tty,
+		"User": s.User, "Labels": s.Labels, "Hostname": s.Hostname, "Domainname": s.Domainname, "ExposedPorts": ports, "Tty": s.Tty,
 		"OpenStdin": s.Stdin, "StdinOnce": s.StdinOnce, "AttachStdin": false,
 		"HostConfig": map[string]any{
 			"NetworkMode": s.NetworkMode, "IpcMode": s.IpcMode, "Binds": s.Binds, "Tmpfs": s.Tmpfs,

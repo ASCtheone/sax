@@ -38,6 +38,15 @@ func TestAPIService(t *testing.T) {
 	if eps := es["endpoints"].([]any); len(eps) != 2 || eps[0].(map[string]any)["addresses"].([]any)[0] != "192.0.2.9" {
 		t.Fatalf("slice %v", es)
 	}
+	// and its Endpoints, the same, not to be mirrored
+	ep := expect(t, do(t, h, http.MethodGet, "/api/v1/namespaces/default/endpoints/kubernetes", nil), 200, "")
+	subsets := ep["subsets"].([]any)
+	addrs := subsets[0].(map[string]any)["addresses"].([]any)
+	if len(subsets) != 1 || len(addrs) != 2 || addrs[1].(map[string]any)["ip"] != "192.0.2.11" ||
+		dig(ep, "metadata", "labels", "endpointslice.kubernetes.io/skip-mirror") != "true" ||
+		subsets[0].(map[string]any)["ports"].([]any)[0].(map[string]any)["port"] != float64(6443) {
+		t.Fatalf("endpoints %v", ep)
+	}
 	if err := s.EnsureAPIService(netip.MustParseAddrPort("192.0.2.11:6443"), netip.MustParseAddr("fd00::2")); err == nil {
 		t.Error("took an IPv6 server")
 	}

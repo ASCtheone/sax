@@ -21,6 +21,7 @@ func pods() *resource {
 		plural: "pods", singular: "pod", namespaced: true, shortNames: []string{"po"}, categories: []string{"all"},
 		newObj:    func() runtime.Object { return &corev1.Pod{} },
 		validName: apivalidation.NameIsDNSSubdomain,
+		handlers:  map[string]handler{"proxy": serveProxy},
 		status:    true, hasSpec: true, binding: true,
 		admit: func(s *Server, obj, old runtime.Object) error {
 			if old != nil {

@@ -122,6 +122,8 @@ func (res *resource) subresourceInfo(sub string) metav1.APIResource {
 		ar.Kind, ar.Verbs = "PodExecOptions", metav1.Verbs{"create", "get"}
 	case "log":
 		ar.Kind, ar.Verbs = "Pod", metav1.Verbs{"get"}
+	case "proxy":
+		ar.Kind, ar.Verbs = proxyOptionsKind(res.groupResource()), metav1.Verbs{"create", "delete", "get", "patch", "update"}
 	case "scale":
 		ar.Group, ar.Version, ar.Kind = autoscalingv1.GroupName, "v1", "Scale"
 	}

@@ -86,7 +86,12 @@ func keepServerFields(t target, obj, cur runtime.Object) (runtime.Object, error)
 	case t.sub != "" && t.res.subWrites[t.sub] != nil:
 		obj, err = t.res.subWrites[t.sub](cur, obj)
 	case t.sub == "status":
-		obj, err = withStatus(t.res, cur, obj)
+		var out runtime.Object
+		out, err = withStatus(t.res, cur, obj)
+		if err == nil && t.res.custom == nil {
+			keepStatusWriteMeta(out, obj)
+		}
+		obj = out
 	case t.res.status:
 		obj, err = withStatus(t.res, obj, cur)
 	}
@@ -104,6 +109,20 @@ func keepServerFields(t target, obj, cur runtime.Object) (runtime.Object, error)
 		m.SetGeneration(cm.GetGeneration() + 1)
 	}
 	return obj, nil
+}
+
+// keepStatusWriteMeta gives out the labels and annotations a write to a
+// built-in kind's /status brought (written): upstream's status strategies
+// reset only the spec, and conformance's status lifecycle tests patch
+// both through /status. Custom resources' keep none, as upstream's.
+func keepStatusWriteMeta(out, written runtime.Object) {
+	m, err1 := meta.Accessor(out)
+	w, err2 := meta.Accessor(written)
+	if err1 != nil || err2 != nil {
+		return
+	}
+	m.SetLabels(w.GetLabels())
+	m.SetAnnotations(w.GetAnnotations())
 }
 
 // toScale is obj's autoscaling/v1 Scale.

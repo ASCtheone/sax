@@ -40,6 +40,7 @@ func services() *resource {
 		validName:  apivalidation.NameIsDNS1035Label,
 		status:     true,
 		categories: []string{"all"},
+		handlers:   map[string]handler{"proxy": serveProxy},
 		prepare:    func(obj, old runtime.Object) { prepareService(obj.(*corev1.Service), oldService(old)) },
 		admit: func(s *Server, obj, old runtime.Object) error {
 			return s.admitService(obj.(*corev1.Service), oldService(old))

@@ -84,8 +84,6 @@ func canonicalIPName(name string, _ bool) []string {
 		return []string{"must be a valid IP address"}
 	case ip.String() != name:
 		return []string{"must be in canonical form (\"" + ip.String() + "\")"}
-	case ip.IsUnspecified() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsMulticast():
-		return []string{"may not be unspecified, loopback, link-local or multicast"}
 	}
 	return nil
 }

@@ -67,9 +67,21 @@ func TestEndpointSlices(t *testing.T) {
 	if _, err := c.client.CoreV1().Services("default").Create(c.ctx, svc, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	// a slice an earlier sax k made, under its own manager label: replaced
+	legacy := &discoveryv1.EndpointSlice{ObjectMeta: metav1.ObjectMeta{Name: "web-old", Namespace: "default",
+		Labels: map[string]string{discoveryv1.LabelServiceName: "web", discoveryv1.LabelManagedBy: legacySliceManager}},
+		AddressType: discoveryv1.AddressTypeIPv4, Endpoints: []discoveryv1.Endpoint{{Addresses: []string{"10.9.9.9"}, Conditions: discoveryv1.EndpointConditions{Ready: new(bool)}}}}
+	if _, err := c.client.DiscoveryV1().EndpointSlices("default").Create(c.ctx, legacy, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	c.run("one")
 	want := "http:8080,metrics:9090=10.244.0.3/false,10.244.0.12/true"
 	c.eventually("the slice", func() (bool, string) { s := c.sliceSummary("web"); return s == want, s })
+	// upstream's manager label: conformance looks for it
+	if l, _ := c.client.DiscoveryV1().EndpointSlices("default").List(c.ctx, metav1.ListOptions{
+		LabelSelector: discoveryv1.LabelManagedBy + "=endpointslice-controller.k8s.io"}); len(l.Items) != 1 {
+		t.Fatalf("slices managed by endpointslice-controller.k8s.io: %d", len(l.Items))
+	}
 	// a pod without the named port is in a slice of its own
 	c.runningPod("c", "10.244.0.5", true, web)
 	want2 := "http:8080,metrics:9090=10.244.0.3/false,10.244.0.12/true metrics:9090=10.244.0.5/true"
