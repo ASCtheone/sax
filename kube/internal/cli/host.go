@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -37,7 +38,18 @@ type Host struct {
 	// NodeIP is the machine's address; Hostname its name.
 	NodeIP   func() string
 	Hostname func() (string, error)
+	// ServiceDir, in a sax machine (no systemd), is where its init takes
+	// services from: units go there as {"argv": [...]} instead.
+	ServiceDir string
 }
+
+// ServiceDirEnv names a sax machine's service directory: sax k join on a
+// Mac sets it for the join it runs in the machine.
+const ServiceDirEnv = "SAX_K_SERVICE_DIR"
+
+// machineEtcDir is where a sax machine keeps the units' arguments: on
+// its data disk, as /etc is not kept.
+const machineEtcDir = "/var/lib/sax/k/etc"
 
 // DefaultHost is this machine.
 func DefaultHost() *Host {
@@ -57,6 +69,25 @@ func DefaultHost() *Host {
 		},
 		NodeIP: agent.PrimaryIP, Hostname: os.Hostname}
 }
+
+// InMachine makes h a sax machine's, whose init runs the services in dir;
+// the units' arguments go in etcDir ("": machineEtcDir).
+func (h *Host) InMachine(dir, etcDir string) *Host {
+	if etcDir == "" {
+		etcDir = machineEtcDir
+	}
+	c := *h
+	c.ServiceDir, c.EtcDir = dir, etcDir
+	c.UnitState = func(_ context.Context, unit string) string {
+		if fileExists(c.serviceFile(unit)) {
+			return "active"
+		}
+		return "inactive"
+	}
+	return &c
+}
+
+func (h *Host) serviceFile(unit string) string { return filepath.Join(h.ServiceDir, unit+".json") }
 
 func (h *Host) envFile(unit string) string {
 	return filepath.Join(h.EtcDir, strings.TrimPrefix(unit, "sax-k-")+".env")
@@ -88,6 +119,16 @@ func (h *Host) install(ctx context.Context, unit, command, description string, a
 	if err := pki.WriteFile(h.envFile(unit), []byte(fmt.Sprintf("# %s's arguments, written by sax k init or join\n%s=%s\n",
 		unit, variable, strings.Join(args, " "))), 0o644); err != nil {
 		return err
+	}
+	if h.ServiceDir != "" {
+		b, err := json.Marshal(map[string][]string{"argv": append([]string{h.Executable, "k", command}, args...)})
+		if err != nil {
+			return err
+		}
+		if err := os.MkdirAll(h.ServiceDir, 0o700); err != nil {
+			return err
+		}
+		return pki.WriteFile(h.serviceFile(unit), b, 0o600)
 	}
 	if h.PackagedUnitDir == "" || !fileExists(filepath.Join(h.PackagedUnitDir, unit+".service")) {
 		if err := os.MkdirAll(h.UnitDir, 0o755); err != nil {

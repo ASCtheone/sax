@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -32,6 +33,10 @@ type Options struct {
 	NodeName string
 	// NodeIP is its address; "" finds it.
 	NodeIP string
+	// BehindNAT is a node other nodes can't reach at NodeIP (a Mac's sax
+	// machine): it reaches them, its tunnel's peers keep the address its
+	// packets come from, and its address is its tunnel's, once it has one.
+	BehindNAT bool
 	// Version is the node's kubelet version, as kubectl shows it.
 	Version string
 	// Listen is the address of the agent's server, for logs and exec
@@ -123,7 +128,7 @@ type Agent struct {
 	client  kubernetes.Interface
 	engine  Engine
 	objs    Objects
-	nodeIP  string
+	nodeIP  atomic.Pointer[string]
 	port    int32          // the agent's server's
 	vm      bool           // the engine has a micro-VM runtime
 	podNet  string         // the engine network pods join, once it is up
@@ -142,13 +147,20 @@ func New(client kubernetes.Interface, engine Engine, o Options) (*Agent, error) 
 	if o.NodeName == "" {
 		return nil, errors.New("agent: a node name is required")
 	}
-	a := &Agent{opts: o, client: client, engine: engine, objs: apiObjects{client}, nodeIP: o.NodeIP,
+	a := &Agent{opts: o, client: client, engine: engine, objs: apiObjects{client},
 		workers: map[types.UID]chan struct{}{}}
-	if a.nodeIP == "" {
-		a.nodeIP = primaryIP()
+	ip := o.NodeIP
+	if ip == "" {
+		ip = primaryIP()
 	}
+	a.setNodeIP(ip)
 	return a, nil
 }
+
+// hostIP is the node's address: NodeIP, or behind NAT its tunnel's.
+func (a *Agent) hostIP() string { return *a.nodeIP.Load() }
+
+func (a *Agent) setNodeIP(ip string) { a.nodeIP.Store(&ip) }
 
 func (a *Agent) now() time.Time                  { return a.opts.Now() }
 func (a *Agent) logf(format string, args ...any) { a.opts.Logf(format, args...) }

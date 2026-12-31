@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"runtime"
 	"syscall"
 
 	"github.com/asc/sax/kube/internal/apiserver"
@@ -40,6 +41,10 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	host := cli.DefaultHost()
+	if dir := os.Getenv(cli.ServiceDirEnv); dir != "" { // in a sax machine
+		host = host.InMachine(dir, "")
+	}
 	os.Exit(cli.Run(ctx, args, cli.Env{
 		Build:   apiserver.Build{Version: version, Commit: commit, Date: date},
 		Getenv:  os.Getenv,
@@ -48,6 +53,7 @@ func main() {
 		ErrOut:  os.Stderr,
 		In:      os.Stdin,
 		Listen:  func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
-		Host:    cli.DefaultHost(),
+		Host:    host,
+		MacHost: runtime.GOOS == "darwin",
 	}))
 }

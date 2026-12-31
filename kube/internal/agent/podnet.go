@@ -32,6 +32,9 @@ const (
 	// The node annotations peers find each other's tunnel by.
 	AnnotationTunnelKey  = "k.sax.dev/wireguard-public-key"
 	AnnotationTunnelPort = "k.sax.dev/wireguard-port"
+	// AnnotationBehindNAT marks a node other nodes can't reach at its
+	// address: they keep the address its tunnel's packets come from.
+	AnnotationBehindNAT = "k.sax.dev/behind-nat"
 	// netResync is how often the node's routes are set again.
 	netResync = 30 * time.Second
 )
@@ -87,8 +90,11 @@ func (a *Agent) startPodNetwork(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("the pod network's tunnel: %w", err)
 	}
-	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": map[string]string{
-		AnnotationTunnelKey: tun.PublicKey, AnnotationTunnelPort: strconv.Itoa(tun.Port)}}})
+	ann := map[string]any{AnnotationTunnelKey: tun.PublicKey, AnnotationTunnelPort: strconv.Itoa(tun.Port), AnnotationBehindNAT: nil}
+	if a.opts.BehindNAT {
+		ann[AnnotationBehindNAT] = "true"
+	}
+	patch, _ := json.Marshal(map[string]any{"metadata": map[string]any{"annotations": ann}})
 	if _, err := a.client.CoreV1().Nodes().Patch(ctx, a.opts.NodeName, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
 		return fmt.Errorf("publish the tunnel: %w", err)
 	}
@@ -103,6 +109,12 @@ func (a *Agent) startPodNetwork(ctx context.Context) error {
 	}
 	a.podNet, a.podCIDR = PodNetworkName, cidr
 	a.logf("pod network %s on %s, tunnel port %d", cidr, PodBridge, tun.Port)
+	if a.opts.BehindNAT {
+		// other nodes (and the API server, for logs and exec) reach this
+		// one through its tunnel
+		a.setNodeIP(TunnelAddr(cidr).String())
+		a.logf("behind NAT: the node's address is its tunnel's, %s", a.hostIP())
+	}
 	// nodes that join, leave or change their tunnel: at once; the rest
 	// (routes someone removed): every NetResync
 	changed := make(chan struct{}, 1)
@@ -143,12 +155,16 @@ func (a *Agent) startPodNetwork(ctx context.Context) error {
 	return nil
 }
 
+// TunnelAddr is a node's tunnel address: the first of its pod CIDR.
+func TunnelAddr(podCIDR netip.Prefix) netip.Addr { return podCIDR.Masked().Addr() }
+
 // netChanged is whether a node's change matters to the pod network: its
 // pod CIDR, tunnel or addresses.
 func netChanged(old, cur *corev1.Node) bool {
 	return old.Spec.PodCIDR != cur.Spec.PodCIDR ||
 		old.Annotations[AnnotationTunnelKey] != cur.Annotations[AnnotationTunnelKey] ||
 		old.Annotations[AnnotationTunnelPort] != cur.Annotations[AnnotationTunnelPort] ||
+		old.Annotations[AnnotationBehindNAT] != cur.Annotations[AnnotationBehindNAT] ||
 		!slices.Equal(old.Status.Addresses, cur.Status.Addresses)
 }
 
@@ -196,11 +212,15 @@ func netPlan(self string, cidr netip.Prefix, nodes []corev1.Node) NetPlan {
 		key := n.Annotations[AnnotationTunnelKey]
 		port, err := strconv.Atoi(n.Annotations[AnnotationTunnelPort])
 		addr, ok := nodeAddr(n)
+		ok = ok || n.Annotations[AnnotationBehindNAT] == "true"
 		if key == "" || err != nil || port <= 0 || port > 65535 || !ok {
 			continue
 		}
-		plan.Peers = append(plan.Peers, Peer{Node: n.Name, PublicKey: key, PodCIDR: p.Masked(),
-			Endpoint: netip.AddrPortFrom(addr, uint16(port))})
+		peer := Peer{Node: n.Name, PublicKey: key, PodCIDR: p.Masked(), Endpoint: netip.AddrPortFrom(addr, uint16(port))}
+		if n.Annotations[AnnotationBehindNAT] == "true" {
+			peer.Endpoint = netip.AddrPort{} // the one its packets come from
+		}
+		plan.Peers = append(plan.Peers, peer)
 	}
 	slices.SortFunc(plan.Peers, func(x, y Peer) int { return strings.Compare(x.Node, y.Node) })
 	slices.SortFunc(plan.PodNets, func(x, y netip.Prefix) int { return x.Addr().Compare(y.Addr()) })

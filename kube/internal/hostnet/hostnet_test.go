@@ -1,6 +1,7 @@
 package hostnet
 
 import (
+	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -88,5 +89,16 @@ func TestRoutes(t *testing.T) {
 	}
 	if err := CheckWireGuard("tun"); err == nil {
 		t.Error("took tun")
+	}
+}
+
+func TestStalePeers(t *testing.T) {
+	k := func(b byte) wgtypes.Key { var k wgtypes.Key; k[0] = b; return k }
+	got := stalePeers([]wgtypes.Key{k(1), k(2), k(3)}, []wgtypes.PeerConfig{{PublicKey: k(2)}, {PublicKey: k(4)}})
+	if len(got) != 2 || got[0].PublicKey != k(1) || got[1].PublicKey != k(3) || !got[0].Remove || !got[1].Remove {
+		t.Fatalf("stale %+v", got)
+	}
+	if got := stalePeers(nil, nil); got != nil {
+		t.Fatalf("none: %v", got)
 	}
 }

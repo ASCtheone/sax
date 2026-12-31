@@ -61,7 +61,7 @@ func (s *Server) volumeArchive(w http.ResponseWriter, r *http.Request) {
 			pr.Out.URL.RawPath = ""
 			pr.Out.Host = target.Host
 		},
-		Transport:     s.nodeTransport(),
+		Transport:     s.nodeTransportFor(n),
 		FlushInterval: -1,
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			writeStatus(w, apierrors.NewServiceUnavailable(fmt.Sprintf("the agent of node %s: %v", n.Name, err)))

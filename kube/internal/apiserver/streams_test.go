@@ -1,6 +1,7 @@
 package apiserver
 
 import (
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
@@ -93,5 +94,25 @@ func TestPodContainer(t *testing.T) {
 	q, err := execQuery(url.Values{"command": {"sh", "-c", "x"}, "stdin": {"true"}, "tty": {"true"}, "container": {"c"}})
 	if err != nil || q.Encode() != "command=sh&command=-c&command=x&input=1&tty=1" {
 		t.Errorf("query %v %v", q.Encode(), err)
+	}
+}
+
+func TestNodeTransportBehindNAT(t *testing.T) {
+	s, _ := testServer(t)
+	s.SetNodeTLS(&tls.Config{MinVersion: tls.VersionTLS12})
+	if c := s.nodeTransport().TLSClientConfig; c.ServerName != "" || c.NextProtos[0] != "http/1.1" {
+		t.Fatalf("plain %+v", c)
+	}
+	n := &corev1.Node{}
+	n.Name = "mac"
+	if c := s.nodeTransportFor(n).TLSClientConfig; c.ServerName != "" {
+		t.Fatalf("not behind NAT: %q", c.ServerName)
+	}
+	n.Annotations = map[string]string{behindNATAnnotation: "true"}
+	if c := s.nodeTransportFor(n).TLSClientConfig; c.ServerName != "mac" {
+		t.Fatalf("behind NAT: %q", c.ServerName)
+	}
+	if s.nodeTLS.ServerName != "" {
+		t.Fatal("changed the shared config")
 	}
 }

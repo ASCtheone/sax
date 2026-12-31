@@ -30,12 +30,17 @@ const usage = `usage: sax k version                 this module's version
                                      and prints the command that joins others
        sax k join https://SERVER:6443 --token TOKEN --ca-cert-hash sha256:HASH
                   [--node-name NAME] [--node-ip IP] [--agent-args "..."]
+                  [--behind-nat] [--machine NAME (a Mac)]
                   [--control-plane [--port 6443] [--server-args "..."]]
                                      make this machine a node of that cluster;
                                      with --control-plane (and a control-plane
                                      token) also a control-plane server, which
                                      shares the store through Raft: three
-                                     servers keep the cluster up when one fails
+                                     servers keep the cluster up when one fails.
+                                     On a Mac, its sax machine (default) is the
+                                     node: its agent runs there, behind NAT
+                                     (other nodes reach it through the tunnel
+                                     it opens to them)
        sax k token create [--ttl 24h] [--control-plane] | list | delete ID
                                      join tokens, on the control plane: those
                                      that also join servers to it get its CA
@@ -80,7 +85,7 @@ const usage = `usage: sax k version                 this module's version
                    [--listen ADDR] [--max-micro-vms N]
                    [--pod-network=false] [--tunnel-port PORT]
                    [--cluster-domain DOMAIN] [--wireguard auto|kernel|userspace]
-                   [--ingress-http ADDR] [--ingress-https ADDR]
+                   [--ingress-http ADDR] [--ingress-https ADDR] [--behind-nat]
                                      run the node agent: register this machine as
                                      a node (through any control-plane server, on
                                      to another when one fails) and run its pods
@@ -129,6 +134,10 @@ type Env struct {
 	Ready func(url string)
 	// Host is the machine init and join set up.
 	Host *Host
+	// Machine runs commands in a sax machine: a Mac joins through one.
+	Machine Machine
+	// MacHost is whether this is a Mac, which joins through a sax machine.
+	MacHost bool
 }
 
 // DefaultDataDir is where the server keeps its store and certificates:

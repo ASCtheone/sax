@@ -202,6 +202,9 @@ func pingServer(kubeconfig string) error {
 }
 
 func joinCmd(ctx context.Context, args []string, e Env) error {
+	if e.MacHost {
+		return machineJoin(ctx, args, e)
+	}
 	fs := flag.NewFlagSet("join", flag.ContinueOnError)
 	node := addNodeFlags(fs, e.Host)
 	token := fs.String("token", "", "")
@@ -210,6 +213,7 @@ func joinCmd(ctx context.Context, args []string, e Env) error {
 	controlPlane := fs.Bool("control-plane", false, "")
 	port := fs.Int("port", 6443, "")
 	serverArgs := fs.String("server-args", "", "")
+	behindNAT := fs.Bool("behind-nat", false, "")
 	var server string
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		server, args = args[0], args[1:]
@@ -232,6 +236,9 @@ func joinCmd(ctx context.Context, args []string, e Env) error {
 	if *port < 1 || *port > 65535 {
 		return usageError{fmt.Errorf("--port %d isn't a port", *port)}
 	}
+	if *controlPlane && *behindNAT {
+		return usageError{errors.New("a server behind NAT can't be in the control plane: the other servers can't reach it")}
+	}
 	if *controlPlane {
 		return e.joinControlPlane(ctx, join.Client{Server: server, Token: *token, CAHash: *hash}, node, *port, *serverArgs, *extra)
 	}
@@ -245,6 +252,9 @@ func joinCmd(ctx context.Context, args []string, e Env) error {
 	}
 	agentArgs := append([]string{"--node-name", *node.name, "--node-ip", *node.ip, "--data-dir", e.DataDir, "--kubeconfig", kc},
 		strings.Fields(*extra)...)
+	if *behindNAT {
+		agentArgs = append(agentArgs, "--behind-nat")
+	}
 	if err := e.Host.install(ctx, agentUnit, "agent", agentDescription, agentArgs); err != nil {
 		return err
 	}
