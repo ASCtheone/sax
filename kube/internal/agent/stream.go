@@ -104,6 +104,7 @@ func (a *Agent) streamHandler() http.Handler {
 	mux.HandleFunc("PUT "+volumeImportPath, a.serveVolumeImport)
 	mux.HandleFunc("GET /portForward/{ns}/{pod}", a.servePortForward)
 	mux.HandleFunc("POST /portForward/{ns}/{pod}", a.servePortForward)
+	mux.HandleFunc("GET "+ResourceMetricsPath, a.serveResourceMetrics)
 	return mux
 }
 
