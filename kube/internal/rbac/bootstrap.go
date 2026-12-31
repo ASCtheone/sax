@@ -148,6 +148,9 @@ func nodeRules() []rbacv1.PolicyRule {
 		rules(read, "node.k8s.io", "runtimeclasses"),
 		rules(read, "networking.k8s.io", "ingresses", "ingressclasses", "networkpolicies"),
 		rules(read, "storage.k8s.io", "storageclasses"),
+		// projected clusterTrustBundle and podCertificate sources
+		rules(read, "certificates.k8s.io", "clustertrustbundles"),
+		rules([]string{"create", "get", "list", "watch"}, "certificates.k8s.io", "podcertificaterequests"),
 	}
 }
 
