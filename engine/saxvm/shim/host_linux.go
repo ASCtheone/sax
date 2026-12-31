@@ -221,7 +221,8 @@ func removeState(dir string) error {
 			}
 		}
 	}
-	for _, p := range []string{filepath.Join(share, "m"), filepath.Join(share, proto.RootfsDir), share} {
+	pod := []string{filepath.Join(share, proto.MembersDir), filepath.Join(dir, membersAlias)} // a pod VM's, unmounted
+	for _, p := range append(pod, filepath.Join(share, "m"), filepath.Join(share, proto.RootfsDir), share) {
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

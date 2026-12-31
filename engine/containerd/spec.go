@@ -59,6 +59,9 @@ func specOpts(s saxc.CreateSpec) []oci.SpecOpts {
 		opts = append(opts, oci.WithPrivileged, oci.WithAllDevicesAllowed, oci.WithHostDevices)
 	}
 	opts = append(opts, withResources(s.Resources))
+	if s.VMSandbox != "" { // the VM runtime runs a pod's containers in one VM
+		opts = append(opts, oci.WithAnnotations(map[string]string{saxc.VMSandboxAnnotation: s.VMSandbox}))
+	}
 	opts = append(opts, capOpts(s.CapAdd, s.CapDrop)...)
 	// after the capabilities: the default seccomp profile allows the
 	// syscalls of the capabilities the container has

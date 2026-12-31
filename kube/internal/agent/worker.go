@@ -38,8 +38,8 @@ type worker struct {
 	backoff map[string]time.Time
 	failed  bool // an init container failed and won't run again
 	started time.Time
-	// runtime is the pod's runtime handler, once known; vm: each of its
-	// containers runs in its own micro-VM, without a sandbox
+	// runtime is the pod's runtime handler, once known; vm: the pod runs
+	// in one micro-VM, its sandbox's (vmpod.go)
 	runtime string
 	vm      bool
 }
@@ -156,13 +156,11 @@ func (w *worker) refresh(ctx context.Context) error {
 
 // step starts what should run next.
 func (w *worker) step(ctx context.Context, p *corev1.Pod) error {
-	if !w.vm {
-		if err := w.ensureSandbox(ctx, p); err != nil {
-			return err
-		}
-		if w.sandbox == nil || !w.sandbox.state.Running {
-			return nil
-		}
+	if err := w.ensureSandbox(ctx, p); err != nil {
+		return err
+	}
+	if w.sandbox == nil || !w.sandbox.state.Running {
+		return nil
 	}
 	if !w.initsDone(p) {
 		return w.stepInits(ctx, p)
@@ -195,6 +193,9 @@ func (w *worker) ensureSandbox(ctx context.Context, p *corev1.Pod) error {
 	}
 	sb := sandboxSpec(p, w.a.opts.PauseImage, attempt)
 	sb.NetworkMode = w.a.podNet
+	if w.vm {
+		sb = vmSandbox(sb, p) // the sandbox boots the pod's VM
+	}
 	id, err := w.a.engine.Create(ctx, containerName(p, sandboxName, attempt), sb)
 	if err == nil {
 		err = w.a.engine.Start(ctx, id)
@@ -299,13 +300,9 @@ func (w *worker) start(ctx context.Context, p *corev1.Pod, c *corev1.Container, 
 		w.backoff[c.Name] = w.a.now().Add(w.a.backoffFor(attempt))
 		return nil
 	}
-	sandboxID := ""
-	if !w.vm {
-		sandboxID = w.sandbox.id
-	}
-	spec, err := containerSpec(ctx, w.a.objs, p, c, sandboxID, w.podIP(), attempt, init)
+	spec, err := containerSpec(ctx, w.a.objs, p, c, w.sandbox.id, w.podIP(), attempt, init)
 	if w.vm {
-		spec.NetworkMode = w.a.podNet // its own VM, on the pods' network
+		spec = vmMember(spec) // in the sandbox's VM
 	}
 	if err == nil && !mountsResolvConf(c) {
 		var conf string
@@ -346,15 +343,9 @@ func (w *worker) start(ctx context.Context, p *corev1.Pod, c *corev1.Container, 
 	return nil
 }
 
-// network is the run that holds the pod's network: its sandbox, or a
-// micro-VM pod's container.
+// network is the run that holds the pod's network: its sandbox (a
+// micro-VM pod's VM).
 func (w *worker) network() *run {
-	if w.vm {
-		for _, r := range w.main {
-			return r // its only one
-		}
-		return nil
-	}
 	return w.sandbox
 }
 

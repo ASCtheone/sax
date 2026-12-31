@@ -49,26 +49,32 @@ func TestMicroVMPod(t *testing.T) {
 		}
 		return ready(p)
 	})
+	// one VM: the sandbox's, which the containers join
+	sbs := e.engine.running(sandboxName)
+	if len(sbs) != 1 {
+		t.Fatalf("sandboxes %v", sbs)
+	}
+	sb := sbs[0]
+	if sb.Isolation != "vm" || sb.IpcMode != ipcShareable || sb.Hostname != "micro" || len(sb.Ports) != 1 || sb.Ports[0].HostPort != 8080 {
+		t.Errorf("sandbox %+v", sb)
+	}
 	specs := e.engine.running("c0")
 	if len(specs) != 1 {
 		t.Fatalf("running %v", specs)
 	}
 	s := specs[0]
-	if s.Isolation != "vm" || s.NetworkMode != "" || s.Hostname != "micro" || len(s.Ports) != 1 || s.Ports[0].HostPort != 8080 {
+	if s.Isolation != "vm" || !strings.HasPrefix(s.NetworkMode, "container:") || s.IpcMode != s.NetworkMode || len(s.Ports) != 0 {
 		t.Errorf("spec %+v", s)
 	}
 	if got.Status.PodIP == "" {
 		t.Errorf("no pod IP: %+v", got.Status)
-	}
-	if n := len(e.engine.running(sandboxName)); n != 0 {
-		t.Errorf("%d sandboxes for a micro-VM pod", n)
 	}
 	for _, c := range got.Status.Conditions {
 		if c.Type == corev1.PodReadyToStartContainers && c.Status != corev1.ConditionTrue {
 			t.Errorf("condition %+v", c)
 		}
 	}
-	// crashes restart it, in a new VM
+	// a crash restarts the container in the same VM
 	e.engine.crash("c0", 1)
 	e.waitPod("micro", "restarted", func(p *corev1.Pod) error {
 		if cs := p.Status.ContainerStatuses[0]; cs.RestartCount != 1 || cs.State.Running == nil {

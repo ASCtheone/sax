@@ -67,7 +67,7 @@ func boot() error {
 	if err != nil {
 		return err
 	}
-	a := &agent{root: filepath.Join(shareDir, proto.RootfsDir)}
+	a := &agent{root: filepath.Join(shareDir, proto.RootfsDir), share: shareDir, cgroups: cgroupRoot}
 	go a.serveProcesses(l)
 	a.control(ctl)
 	return nil
@@ -75,11 +75,16 @@ func boot() error {
 
 type agent struct {
 	root     string
+	share    string // the shared directory
+	cgroups  string // where a pod VM's members get their cgroups
 	filter   *seccomp.Filter
 	lastCap  int
 	mu       sync.Mutex
 	ready    bool
 	initSeen bool
+	// pod: other containers join this VM (members, by ID)
+	pod     bool
+	members map[string]*member
 }
 
 // control serves the host's control channel; when it ends the VM ends.
@@ -114,6 +119,8 @@ func (a *agent) control(ctl io.ReadWriter) {
 				watching = true
 				go watchOOM(vmstat, oomInterval, func(n int64) { send(proto.TypeOOM, codeBytes(int32(min(n, 1<<31-1)))) }, stop)
 			}
+		case proto.TypeAdd, proto.TypeRemove:
+			reply(send, a.member(typ, b))
 		case proto.TypeOnline:
 			go onlineFor(onlineWindow, 50*time.Millisecond)
 		case proto.TypePowerOff:
@@ -152,6 +159,14 @@ func (a *agent) setup(b []byte) error {
 		return err
 	}
 	a.lastCap = lastCap() // the VM's /proc, before the switch
+	if s.Pod {
+		// the share stays: members join with their roots there
+		if err := mountCgroups(a.cgroups); err != nil {
+			return err
+		}
+		a.pod, a.ready = true, true
+		return nil
+	}
 	sys, err := switchRoot(a.root)
 	if err != nil {
 		return fatal{err}
@@ -188,30 +203,32 @@ func (a *agent) serveProcess(c *os.File) {
 		p.fail(err)
 		return
 	}
-	if p.root, p.filter, p.lastCap, err = a.admit(req.ID); err != nil {
+	ad, err := a.admit(req.Container, req.ID)
+	if err != nil {
 		p.fail(err)
 		return
 	}
+	p.root, p.filter, p.lastCap, p.cgroup = ad.root, ad.filter, ad.lastCap, ad.cgroup
 	p.init = req.ID == "init"
 	p.run(req)
 }
 
-// admit lets a process start once the root is ready, and the init only once.
-// admit lets a process run once the container is set up (the init only
-// once), and gives its root and seccomp filter.
-func (a *agent) admit(id string) (string, *seccomp.Filter, int, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if !a.ready {
-		return "", nil, 0, fmt.Errorf("the container is not set up")
+// member adds or removes a pod member.
+func (a *agent) member(typ byte, b []byte) error {
+	if typ == proto.TypeAdd {
+		return a.addMember(b)
 	}
-	if id == "init" {
-		if a.initSeen {
-			return "", nil, 0, fmt.Errorf("the container's process has already run")
-		}
-		a.initSeen = true
+	return a.removeMember(b)
+}
+
+// reply answers a control request.
+func reply(send func(byte, []byte), err error) {
+	if err != nil {
+		logf("%v", err)
+		send(proto.TypeError, []byte(err.Error()))
+		return
 	}
-	return a.root, a.filter, a.lastCap, nil
+	send(proto.TypeOK, nil)
 }
 
 // fatal is a setup error the VM can't recover from (a half-switched

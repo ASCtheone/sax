@@ -27,8 +27,14 @@ import (
 // a cluster that clients reach over TCP.
 func startStreaming(t *testing.T, cas *x509.CertPool, edits ...func(*Options)) (*env, *testcluster.Cluster, *Agent) {
 	t.Helper()
+	return startStreamingOn(t, newFakeEngine(), cas, edits...)
+}
+
+// startStreamingOn is startStreaming on a given engine.
+func startStreamingOn(t *testing.T, engine *fakeEngine, cas *x509.CertPool, edits ...func(*Options)) (*env, *testcluster.Cluster, *Agent) {
+	t.Helper()
 	c := testcluster.StartTCP(t)
-	e := &env{t: t, client: c.Client, engine: newFakeEngine()}
+	e := &env{t: t, client: c.Client, engine: engine}
 	e.engine.images[PauseImage] = true
 	ctx, cancel := context.WithCancel(context.Background())
 	e.ctx = ctx

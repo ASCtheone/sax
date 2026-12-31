@@ -13,13 +13,18 @@ import (
 )
 
 // readControl reads what the agent reports on the control connection until
-// it closes. The guest is untrusted: frames are size-checked by proto, and
-// only an OOM count is acted on, by counting it.
+// it closes. The guest is untrusted: frames are size-checked by proto, an
+// OOM count is acted on by counting it, and answers go to the pod request
+// waiting for one (if any).
 func (g *vmGuest) readControl() {
 	for {
 		typ, b, err := proto.ReadFrame(g.ctl)
 		if err != nil {
 			return
+		}
+		if typ == proto.TypeOK || typ == proto.TypeError {
+			routeReply(g.replies, typ, b)
+			continue
 		}
 		if typ != proto.TypeOOM {
 			continue
@@ -35,10 +40,6 @@ func (g *vmGuest) readControl() {
 		}
 	}
 }
-
-// controlWriteTimeout bounds a write on the control connection: a guest
-// that stops reading must not hang the host (PowerOff on Delete).
-const controlWriteTimeout = 2 * time.Second
 
 func (g *vmGuest) sendControl(typ byte) error {
 	g.ctlMu.Lock()
