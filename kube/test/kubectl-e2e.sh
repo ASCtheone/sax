@@ -228,6 +228,8 @@ spec:
         properties:
           spec:
             type: object
+            x-kubernetes-validations:
+            - {rule: "!has(self.replicas) || self.replicas <= 100", message: at most 100 replicas}
             properties:
               replicas: {type: integer, minimum: 0}
               size: {type: string, default: small}
@@ -265,10 +267,41 @@ check 'widget.example.com/w1 scaled' kubectl -n demo scale widget w1 --replicas=
 check '4' kubectl -n demo get widget w1 -o 'jsonpath={.spec.replicas}'
 check 'unknown field "spec.bogus"' sh -c "kubectl -n demo patch widget w1 --type=merge -p '{\"spec\":{\"bogus\":1}}' 2>&1 || true"
 check 'Invalid value' sh -c "kubectl -n demo patch widget w1 --type=merge -p '{\"spec\":{\"replicas\":-1}}' 2>&1 || true"
+# the CRD's CEL rule refuses a bad widget, and a rule that doesn't compile
+check 'at most 100 replicas' sh -c "kubectl -n demo patch widget w1 --type=merge -p '{\"spec\":{\"replicas\":101}}' 2>&1 || true"
+check 'compilation failed' sh -c "kubectl patch crd widgets.example.com --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/versions/0/schema/openAPIV3Schema/properties/spec/x-kubernetes-validations/0/rule\",\"value\":\"self.nope > 1\"}]' 2>&1 || true"
 check 'widget.example.com "w1" deleted' kubectl -n demo delete widget w1
 kubectl -n demo apply -f "$work/widget.yaml" >/dev/null
 check 'customresourcedefinition.apiextensions.k8s.io "widgets.example.com" deleted' kubectl delete crd widgets.example.com
 check 'NotFound' sh -c 'kubectl -n demo get widgets 2>&1 || true'
+# a ValidatingAdmissionPolicy and its binding refuse a deployment of
+# more than 5 replicas
+cat >"$work/vap.yaml" <<'YAML'
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: max-replicas}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [apps], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [deployments]}
+  validations:
+  - {expression: "object.spec.replicas <= 5", message: replicas must be no more than 5}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: max-replicas}
+spec:
+  policyName: max-replicas
+  validationActions: [Deny]
+YAML
+check 'validatingadmissionpolicy.admissionregistration.k8s.io/max-replicas created' kubectl apply -f "$work/vap.yaml"
+check 'max-replicas' kubectl get validatingadmissionpolicybindings
+eventually "ValidatingAdmissionPolicy 'max-replicas' with binding 'max-replicas' denied request: replicas must be no more than 5" \
+	sh -c 'kubectl -n demo create deployment big --image=nginx --replicas=6 --dry-run=server 2>&1 || true'
+check 'deployment.apps/small created' kubectl -n demo create deployment small --image=nginx --replicas=2
+check 'validatingadmissionpolicybinding.admissionregistration.k8s.io "max-replicas" deleted' kubectl delete validatingadmissionpolicybinding max-replicas
+kubectl delete validatingadmissionpolicy max-replicas >/dev/null
 kill $kpid 2>/dev/null || true
 wait $kpid 2>/dev/null || true
 check 'namespace "demo" deleted' kubectl delete ns demo
