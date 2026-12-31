@@ -13,7 +13,7 @@ import (
 
 // collectionVerbs are what a stored kind supports besides deletecollection
 // (namespaces have none: a namespace goes one at a time).
-var collectionVerbs = append(verbs[:len(verbs):len(verbs)], "deletecollection")
+var collectionVerbs = metav1.Verbs{"create", "delete", "deletecollection", "get", "list", "patch", "update", "watch"}
 
 // supportsDeleteCollection is whether res's collection can be deleted at
 // once: every stored kind but namespaces.

@@ -20,6 +20,10 @@ var subresourceVerbs = metav1.Verbs{"get", "patch", "update"}
 
 // apiVersions is /api: the core group's versions.
 func (s *Server) apiVersions(w http.ResponseWriter, r *http.Request) {
+	if wantsAggregated(r) {
+		s.serveAggregated(w, r, true)
+		return
+	}
 	writeJSON(w, http.StatusOK, &metav1.APIVersions{
 		TypeMeta:                   metav1.TypeMeta{Kind: "APIVersions"},
 		Versions:                   []string{"v1"},
@@ -45,7 +49,11 @@ func (s *Server) apiGroups() []metav1.APIGroup {
 }
 
 // groupList is /apis: the groups beyond the core one.
-func (s *Server) groupList(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) groupList(w http.ResponseWriter, r *http.Request) {
+	if wantsAggregated(r) {
+		s.serveAggregated(w, r, false)
+		return
+	}
 	list := &metav1.APIGroupList{TypeMeta: metav1.TypeMeta{Kind: "APIGroupList", APIVersion: "v1"}, Groups: []metav1.APIGroup{}}
 	list.Groups = append(list.Groups, s.apiGroups()...)
 	writeJSON(w, http.StatusOK, list)
