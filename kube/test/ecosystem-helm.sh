@@ -36,7 +36,7 @@ cert_manager() {
 	fi
 	# (its controller first waits out the lease the first install took)
 	check "cert-manager: a certificate request approved and signed" "" cert_manager_signs
-	check "cert-manager: the certificate's Secret written" "$xfail_ssa: cert-manager applies its Secrets so" \
+	check "cert-manager: the certificate's Secret written" "" \
 		cert_manager_writes
 	kubectl delete namespace cm-test --wait=false >/dev/null 2>&1
 	check "cert-manager: uninstall" "" helm uninstall cert-manager --namespace cert-manager --wait --timeout 3m
