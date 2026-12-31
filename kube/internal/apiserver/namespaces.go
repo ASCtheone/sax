@@ -33,7 +33,10 @@ func (s *Server) Init() error {
 			return fmt.Errorf("create namespace %s: %w", name, err)
 		}
 	}
-	return s.initRuntimeClasses()
+	if err := s.initRuntimeClasses(); err != nil {
+		return err
+	}
+	return s.runInits()
 }
 
 // deleteNamespace marks namespace t.name as terminating, deletes what is

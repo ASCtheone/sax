@@ -75,6 +75,11 @@ type resource struct {
 	// noAge: the table's columns are only these (a CRD's printer
 	// columns), without the Age column that ends the others
 	noAge bool
+	// subWrites are subresources written like status (GET, PUT, PATCH),
+	// by name: each makes the object to store from the current one and
+	// the one written (a CSR's /approval takes only its conditions). One
+	// named status replaces status's own rule.
+	subWrites map[string]func(cur, obj runtime.Object) (runtime.Object, error)
 }
 
 // handler serves a request for a kind or subresource of its own.
@@ -100,6 +105,11 @@ func (r *resource) subresources() []string {
 	}
 	for _, sub := range slices.Sorted(maps.Keys(r.handlers)) {
 		if sub != "" {
+			subs = append(subs, sub)
+		}
+	}
+	for _, sub := range slices.Sorted(maps.Keys(r.subWrites)) {
+		if !slices.Contains(subs, sub) {
 			subs = append(subs, sub)
 		}
 	}
