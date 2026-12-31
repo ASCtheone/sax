@@ -55,7 +55,7 @@ commands:
                      fill a volume (compose name or full name) from a backup; refused
                      while the project runs, and into a volume with data unless --replace
 
-On a sax k cluster (--k): up, down, ps and config take --k [--kubeconfig FILE]
+On a sax k cluster (--k): up, down, ps, config and view take --k [--kubeconfig FILE]
 [--context NAME] [-n NAMESPACE] (default: sax k's kubeconfig and its namespace).
   up --k [--remove-orphans] [SERVICE...]
                      convert the project and apply it: a Deployment per service
@@ -71,6 +71,8 @@ On a sax k cluster (--k): up, down, ps and config take --k [--kubeconfig FILE]
   ps --k [-q] [SERVICE...]
                      the project's pods
   config --k         the objects up --k applies, as YAML
+  view --k [--exec] [-a|-d]
+                     a sax session with a tab per pod following its logs (--exec: a shell)
 
 Objects carry docker compose's labels, so docker compose (DOCKER_HOST set
 to the machine, or sax cm context) sees the same projects.`

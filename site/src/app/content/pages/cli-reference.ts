@@ -230,11 +230,26 @@ export const cliReference: Page = {
         ['`restore [--replace] VOLUME FILE`', 'Fill a volume from a backup.'],
         ['`up --k [--remove-orphans] [SERVICE...]`', 'Convert the project and apply it to a sax k cluster. Every `--k` command takes `--kubeconfig FILE`, `--context NAME`, `-n NAMESPACE`.'],
         ['`down --k [-v]`, `ps --k [-q]`, `config --k`', 'Delete the project from the cluster (`-v`: its claims too), list its pods, print the objects.'],
+        ['`view --k [--exec]`', 'A sax session with a tab per pod of the project, following its logs (`--exec`: a shell).'],
       ],
     },
     {
       kind: 'p',
       text: 'Details: [Compose](/guide/compose), [Rollouts](/guide/compose-rollout), [Compose view](/guide/compose-view), [Compose on a sax k cluster](/guide/compose-cluster), [Backups and restore](/guide/backups-restore).',
+    },
+
+    { kind: 'h2', text: 'sax kview' },
+    {
+      kind: 'table',
+      head: ['Command', 'What it does'],
+      rows: [
+        ['`sax kview [-n NS | -A] [-l SELECTOR] [--kubeconfig F] [--context C] [--name S] [-a|-d]`', 'A sax session with one tab per pod of a sax k cluster, each following the pod\'s logs.'],
+        ['`sax kview ... --exec [-c CONTAINER] [--shell SH]`', 'The same with a shell in each running pod.'],
+      ],
+    },
+    {
+      kind: 'p',
+      text: 'Details: [Compose on a sax k cluster](/guide/compose-cluster#a-tab-per-pod).',
     },
 
     { kind: 'h2', text: 'sax vm' },

@@ -78,5 +78,28 @@ volumes:
       tone: 'note',
       text: 'Objects are applied with `sax k apply` (client-side apply). Look at them with `sax k get all -l sax-cmm/project=<project>`.',
     },
+    { kind: 'h2', text: 'A tab per pod' },
+    {
+      kind: 'p',
+      text:
+        '`sax kview` opens a sax session with one tab per pod of a namespace or a label selector. Each tab follows the pod\'s logs (`sax k logs -f`, every container, prefixed); with `--exec` each tab is a shell in the pod instead (`sax k exec -it`, running pods only). Ctrl-C in a tab leaves a shell to look further.',
+    },
+    {
+      kind: 'code',
+      lang: 'bash',
+      code: `sax kview -n shop                      # session k-shop: a tab per pod, following its logs
+sax kview -n shop -l app=web --exec    # session k-shop-app-web: a shell in each web pod
+sax kview -A -d                        # every namespace; open it, stay here
+sax cmm view --k -n shop               # the compose project's pods (session cmmk-<project>)`,
+    },
+    {
+      kind: 'list',
+      items: [
+        'The session is `k-<namespace>[-<selector>]` (`k-all` with `-A`), or `--name`. Reattach with `sax -a NAME`.',
+        'Running it again adds tabs for new pods (after a rollout, say) and leaves open tabs alone. A tab whose pod is gone ends with its logs; close it with Ctrl+S X.',
+        'It takes `--kubeconfig`, `--context`, `-c CONTAINER` and `--shell SH` (default `sh`) as `sax k` does, and attaches when run in a terminal unless `-d`.',
+        'A session of that name it did not open is left alone.',
+      ],
+    },
   ],
 };

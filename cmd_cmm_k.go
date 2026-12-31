@@ -16,7 +16,7 @@ import (
 
 // cmmKCommands are the sax cmm commands that take --k: the project goes
 // to a sax k cluster instead of a machine.
-var cmmKCommands = map[string]bool{"up": true, "down": true, "ps": true, "config": true}
+var cmmKCommands = map[string]bool{"up": true, "down": true, "ps": true, "config": true, "view": true}
 
 // cmmKRunner runs sax k for sax cmm --k; tests swap in a fake.
 var cmmKRunner kctl.Runner = kctl.Default()
@@ -46,7 +46,7 @@ func (k cmmKFlags) deployer(out io.Writer) cmmk.Deployer {
 
 // cmmK runs a sax cmm command against a cluster: up converts the project
 // and applies it, down deletes it, ps lists its pods, config prints the
-// objects.
+// objects, view opens a tab per pod.
 func cmmK(ctx context.Context, g cmmGlobal, cmd string, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -71,6 +71,8 @@ func cmmK(ctx context.Context, g cmmGlobal, cmd string, args []string, out io.Wr
 			return err
 		}
 		return withClusterProject(ctx, g, func(name string) error { return k.deployer(out).Down(ctx, name, *volumes) })
+	case "view":
+		return cmmKView(ctx, g, k, fs, args, out)
 	case "ps":
 		fs.Bool("a", false, "") // pods that ended are listed anyway
 		fs.Bool("all", false, "")
@@ -136,4 +138,21 @@ func cmmKConfig(ctx context.Context, g cmmGlobal, out io.Writer) error {
 	}
 	_, err = out.Write(b)
 	return err
+}
+
+// cmmKView is sax cmm view --k: sax kview of the project's pods, in the
+// session cmmk-<project>.
+func cmmKView(ctx context.Context, g cmmGlobal, k cmmKFlags, fs *flag.FlagSet, args []string, out io.Writer) error {
+	exec := fs.Bool("exec", false, "")
+	for _, f := range []string{"a", "attach", "d", "detach"} {
+		fs.Bool(f, false, "")
+	}
+	if err := parseNoArgs(fs, args); err != nil {
+		return err
+	}
+	return withClusterProject(ctx, g, func(name string) error {
+		o := kviewOptions{target: k.target, scope: kctl.Selector{Namespace: k.namespace, Labels: cmmk.Selector(name)},
+			exec: *exec, shell: "sh", name: "cmmk-" + name}
+		return kview(ctx, out, cmmSessions, o, wantsAttach(args))
+	})
 }
