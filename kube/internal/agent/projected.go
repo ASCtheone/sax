@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -149,7 +150,7 @@ func downwardFiles(p *corev1.Pod, items []corev1.DownwardAPIVolumeFile, defaultM
 		var err error
 		switch {
 		case it.FieldRef != nil:
-			val, err = podField(p, it.FieldRef.FieldPath, p.Status.PodIP)
+			val, err = volumeField(p, it.FieldRef.FieldPath)
 		case it.ResourceFieldRef != nil:
 			val, err = resourceField(p, nil, it.ResourceFieldRef, alloc)
 		default:
@@ -169,4 +170,31 @@ func downwardFiles(p *corev1.Pod, items []corev1.DownwardAPIVolumeFile, defaultM
 		out[pth] = file{data: []byte(val), mode: m}
 	}
 	return out, nil
+}
+
+// volumeField is a downward API volume's field: a pod field, or all its
+// labels or annotations, which only volumes have.
+func volumeField(p *corev1.Pod, field string) (string, error) {
+	switch field {
+	case "metadata.labels":
+		return formatMap(p.Labels), nil
+	case "metadata.annotations":
+		return formatMap(p.Annotations), nil
+	}
+	return podField(p, field, p.Status.PodIP)
+}
+
+// formatMap is kubelet's form of a map in a downward API file: a
+// key="value" line each, by key, values quoted as Go strings.
+func formatMap(m map[string]string) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	lines := make([]string, 0, len(keys))
+	for _, k := range keys {
+		lines = append(lines, fmt.Sprintf("%v=%q", k, m[k]))
+	}
+	return strings.Join(lines, "\n")
 }
