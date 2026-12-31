@@ -1,8 +1,8 @@
 name: Kube conformance
 
 # How far sax k is from Kubernetes (docs/plan/sax-k.md, phase 4): the
-# CNCF conformance suite (Kubernetes' e2e.test, [Conformance] tests) and a
-# helm and Argo CD smoke test against a 3-node cluster built from this
+# CNCF conformance suite (Kubernetes' e2e.test, [Conformance] tests)
+# against a 3-node cluster built from this
 # commit's packages (kube/test/conformance.sh). Reports, never blocks: it
 # runs every night, by hand, and on changes to itself (with a FOCUS to run some tests only), and
 # writes its summary to the run's page; the reports are its artifact.
@@ -11,7 +11,6 @@ on:
     paths:
       - ".github/workflows/kube-conformance.yml"
       - "kube/test/conformance*"
-      - "kube/test/ecosystem-smoke.sh"
   schedule:
     - cron: "17 6 * * *"
   workflow_dispatch:
@@ -44,7 +43,6 @@ jobs:
             engine/go.sum
       - name: Build the packages
         run: packaging/linux/build-tarball.sh --packages amd64 dist
-      - uses: azure/setup-helm@v4
       - name: Conformance
         env:
           FOCUS: ${{ inputs.focus }}

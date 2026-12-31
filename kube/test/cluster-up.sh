@@ -10,6 +10,7 @@ set -eu
 
 dist=${1:?usage: $0 DIST}
 dist=$(cd "$dist" && pwd)
+arch=${ARCH:-amd64} # the .debs' (arm64: an arm64 host, e.g. an OrbStack machine)
 net=saxk-e2e
 subnet=172.31.250
 image=saxk-e2e-node:ubuntu
@@ -73,12 +74,14 @@ for try in 1 2 3; do
 	sleep $((try * 15))
 done
 
+# a kept run's machines (and 180-behind-nat's node-4) first: they hold
+# the network
+for n in $nodes 4; do docker rm -f -v "$(node "$n")" >/dev/null 2>&1 || true; done
 docker network rm "$net" >/dev/null 2>&1 || true
 docker network create --subnet "$subnet.0/24" "$net" >/dev/null
 debs="sax sax-cm sax-k"
 [ -z "${VM:-}" ] || debs="$debs sax-vm"
 for n in $nodes; do
-	docker rm -f -v "$(node "$n")" >/dev/null 2>&1 || true
 	# containerd needs a real filesystem: its state in anonymous volumes
 	docker run -d --name "$(node "$n")" --hostname "node-$n" --network "$net" --ip "$(ip_of "$n")" \
 		--privileged --cgroupns=private --tmpfs /run --tmpfs /tmp \
@@ -87,7 +90,7 @@ for n in $nodes; do
 done
 for n in $nodes; do
 	until_ok 60 "node-$n's systemd" "docker exec $(node "$n") sh -c 'systemctl is-system-running 2>/dev/null | grep -Eq \"running|degraded\"'"
-	for d in $debs; do docker cp "$(ls "$dist"/"${d}"_*_amd64.deb)" "$(node "$n"):/root/$d.deb"; done
+	for d in $debs; do docker cp "$(ls "$dist"/"${d}"_*_"$arch".deb)" "$(node "$n"):/root/$d.deb"; done
 	on "$n" "apt-get install -y $(for d in $debs; do printf '/root/%s.deb ' "$d"; done) >/dev/null"
 	until_ok 60 "node-$n's engine" "docker exec $(node "$n") test -S /run/sax/engine.sock"
 done
