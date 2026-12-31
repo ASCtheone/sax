@@ -58,6 +58,11 @@ func TestJoinControlPlane(t *testing.T) {
 	if res.CAKey != string(key) || res.Cluster != "c1" || len(res.Members) != 2 || res.Members[1] != (Member{ID: 2, URL: "https://10.0.0.2:6443"}) {
 		t.Fatalf("response = %d members, key sent %v", len(res.Members), res.CAKey == string(key))
 	}
+	// the service-account signing key too, so that every server's tokens
+	// are good on the others
+	if saKey, _ := f.certs.SAKeyPEM(); res.SAKey == "" || res.SAKey != string(saKey) {
+		t.Fatal("the service-account key isn't sent")
+	}
 	for name, tc := range map[string]struct {
 		c   Client
 		id  uint64

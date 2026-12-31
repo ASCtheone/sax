@@ -70,6 +70,9 @@ func (s *Server) answerReview(w http.ResponseWriter, r *http.Request, t target, 
 		writeStatus(w, err)
 		return
 	}
+	if len(body) == 0 {
+		body = []byte("{}") // a review may ask nothing (whoami)
+	}
 	obj, warns, err := t.res.decodeObject(body, validateWarn)
 	if err == nil {
 		err = answer(r.Context(), s, t, obj)

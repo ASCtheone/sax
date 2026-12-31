@@ -183,9 +183,26 @@ check 'role.rbac.authorization.k8s.io/less created' kubectl -n demo create role 
 check 'attempting to grant RBAC permissions not currently held' sh -c 'kubectl -n demo create role more --verb=delete --resource=pods --as=alice --as-group=role-makers 2>&1 || true'
 check 'cluster-admin' kubectl get clusterrolebinding cluster-admin
 eventually 'secrets' kubectl get clusterrole edit -o 'jsonpath={.rules[*].resources}'
+# service account tokens: kubectl create token, used with nothing else
+check 'serviceaccount/robot created' kubectl -n demo create serviceaccount robot
+token=$(kubectl -n demo create token robot --duration=10m) || fail "create token"
+server=$(kubectl config view --minify -o 'jsonpath={.clusters[0].cluster.server}')
+tk="kubectl --kubeconfig=/dev/null --server=$server --insecure-skip-tls-verify --token=$token"
+check 'system:serviceaccount:demo:robot' $tk auth whoami
+check 'Forbidden' sh -c "$tk -n demo get pods 2>&1 || true"
+check 'rolebinding.rbac.authorization.k8s.io/robot-reads created' kubectl -n demo create rolebinding robot-reads --role=pod-reader --serviceaccount=demo:robot
+eventually 'No resources found' sh -c "$tk -n demo get pods -l app=nothing 2>&1"
+check 'must be logged in' sh -c "kubectl --kubeconfig=/dev/null --server=$server --insecure-skip-tls-verify --token=${token}x get ns 2>&1 || true"
+check 'must be logged in' sh -c "kubectl -n demo delete serviceaccount robot >/dev/null && $tk auth whoami 2>&1 || true"
+# every namespace has the cluster's CA, and pods mount a token, the CA and their namespace
+eventually 'BEGIN CERTIFICATE' kubectl -n demo get configmap kube-root-ca.crt -o 'jsonpath={.data.ca\.crt}'
+check 'pod/tokpod created' kubectl -n demo run tokpod --image=busybox -- sleep 3600
+check 'default' kubectl -n demo get pod tokpod -o 'jsonpath={.spec.serviceAccountName}'
+check '/var/run/secrets/kubernetes.io/serviceaccount' kubectl -n demo get pod tokpod -o 'jsonpath={.spec.containers[0].volumeMounts[*].mountPath}'
+check 'kube-root-ca.crt' kubectl -n demo get pod tokpod -o 'jsonpath={.spec.volumes[*].projected.sources[*].configMap.name}'
 kill $kpid 2>/dev/null || true
 wait $kpid 2>/dev/null || true
 check 'namespace "demo" deleted' kubectl delete ns demo
-check 'No resources found' kubectl get cm -A
+check 'No resources found' kubectl get cm -A --field-selector metadata.name!=kube-root-ca.crt
 check 'forbidden' sh -c 'kubectl delete ns default 2>&1 || true'
 echo "kubectl-e2e: ok"

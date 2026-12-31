@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -67,7 +68,7 @@ func server(ctx context.Context, args []string, e Env) error {
 		return usageError{fmt.Errorf("--advertise-address %q isn't an IPv4 address", *advertise)}
 	}
 	certs := pki.New(filepath.Join(*dir, "pki"))
-	if err := certs.Ensure(hosts); err != nil {
+	if err := certs.Ensure(append(slices.Clone(hosts), serviceIP(*serviceCIDR)...)); err != nil {
 		return err
 	}
 	tlsConf, err := certs.ServerTLS()
@@ -137,8 +138,14 @@ func server(ctx context.Context, args []string, e Env) error {
 	}
 	go srv.Compact(ctx, compactEvery, logf)
 	if *controllers {
+		rootCA, err := certs.CAPEM()
+		if err != nil {
+			stopServing()
+			<-served
+			return err
+		}
 		stop, err := startControllers(ctx, srv, controller.Options{Logf: logf, ClusterCIDR: *clusterCIDR, NodeCIDRSize: *nodeCIDRSize,
-			NodeGracePeriod: *nodeGrace, ACME: controller.ACME{Directory: *acmeDir, Email: *acmeEmail}}, e.ErrOut)
+			NodeGracePeriod: *nodeGrace, ACME: controller.ACME{Directory: *acmeDir, Email: *acmeEmail}, RootCA: rootCA}, e.ErrOut)
 		if err != nil {
 			stopServing()
 			<-served
@@ -193,6 +200,13 @@ func (e Env) startAPI(ctx context.Context, c apiConfig) (*apiserver.Server, erro
 		}
 	}
 	if err := srv.EnableRBAC(ctx, c.logf); err != nil {
+		return nil, err
+	}
+	saKey, err := c.certs.ServiceAccountKey()
+	if err != nil {
+		return nil, err
+	}
+	if err := srv.EnableServiceAccountTokens(apiserver.ServiceAccountTokens{Key: saKey}); err != nil {
 		return nil, err
 	}
 	advertise := c.advertise

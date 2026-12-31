@@ -71,6 +71,8 @@ type Server struct {
 	authenticators []Authenticator
 	authorizer     Authorizer
 	admitters      []Admitter
+	// saTokens issues and checks service account tokens, once enabled
+	saTokens *ServiceAccountTokens
 }
 
 // New is a server on st.

@@ -41,6 +41,9 @@ type Options struct {
 	NodeGracePeriod time.Duration
 	// ACME is where Ingresses' certificates come from.
 	ACME ACME
+	// RootCA is the cluster's CA (PEM), published in every namespace for
+	// pods; none: not published.
+	RootCA []byte
 }
 
 func (o *Options) defaults() {
