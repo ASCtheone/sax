@@ -101,7 +101,8 @@ func decodeContinue(s string) (continueToken, error) {
 	if err == nil {
 		err = json.Unmarshal(b, &c)
 	}
-	if err != nil || c.Revision <= 0 || c.After == "" {
+	// revision -1: an inconsistent token, listing at the current revision
+	if err != nil || c.Revision == 0 || c.Revision < -1 || c.After == "" {
 		return continueToken{}, apierrors.NewBadRequest("invalid continue token")
 	}
 	return c, nil
@@ -112,6 +113,9 @@ type listPage struct {
 	items    []runtime.Object
 	revision int64
 	cont     string // the next page's token, if there is one
+	// remaining is how many objects follow the page, with a token and
+	// no selector
+	remaining *int64
 }
 
 // collect lists t's objects matching sel, at revision rev (0: now) after
@@ -140,6 +144,10 @@ func (s *Server) collect(t target, sel selector, rev int64, after string, limit 
 			if limit > 0 && len(p.items) == limit {
 				if i < len(res.Items)-1 || res.More {
 					p.cont = continueToken{Revision: rev, After: kv.Key}.encode()
+					if sel.empty() {
+						n := int64(len(res.Items)-1-i) + res.Remaining
+						p.remaining = &n
+					}
 				}
 				return p, nil
 			}
@@ -157,7 +165,7 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, t target) {
 		writeStatus(w, err)
 		return
 	}
-	lm := metav1.ListMeta{ResourceVersion: strconv.FormatInt(page.revision, 10), Continue: page.cont}
+	lm := metav1.ListMeta{ResourceVersion: strconv.FormatInt(page.revision, 10), Continue: page.cont, RemainingItemCount: page.remaining}
 	if wantsTable(r) {
 		tbl, err := s.table(t.res, page.items, r.URL.Query().Get("includeObject"), true)
 		if err != nil {
@@ -213,10 +221,10 @@ func (s *Server) listRequest(r *http.Request, t target) (listPage, error) {
 		if err != nil {
 			return listPage{}, err
 		}
-		rev, after = tok.Revision, tok.After
+		rev, after = max(tok.Revision, 0), tok.After
 		page, err := s.collect(t, sel, rev, after, limit)
 		if apierrors.IsResourceExpired(err) {
-			return listPage{}, apierrors.NewResourceExpired("the provided continue parameter is too old to display a consistent list result; start a new list without it")
+			return listPage{}, expiredContinue(after)
 		}
 		return page, err
 	}
@@ -226,6 +234,18 @@ func (s *Server) listRequest(r *http.Request, t target) (listPage, error) {
 		}
 	}
 	return s.collect(t, sel, rev, after, limit)
+}
+
+// expiredContinue is Kubernetes' answer to a continue token whose
+// revision was compacted: 410 Gone, with a token that continues from the
+// same key at the current revision (an inconsistent list).
+func expiredContinue(after string) error {
+	err := apierrors.NewResourceExpired("The provided continue parameter is too old to display a consistent list result. " +
+		"You can start a new list without the continue parameter, or use the continue token in this response to retrieve " +
+		"the remainder of the results. Continuing with the provided token results in an inconsistent list - objects that " +
+		"were created, modified, or deleted between the time the first chunk was returned and now may show up in the list.")
+	err.ErrStatus.ListMeta.Continue = continueToken{Revision: -1, After: after}.encode()
+	return err
 }
 
 // wantsTable is whether the client asked for a Table (kubectl get does).
