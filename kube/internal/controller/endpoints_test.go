@@ -87,6 +87,18 @@ func TestEndpoints(t *testing.T) {
 	if _, err := c.client.CoreV1().Endpoints("default").Create(c.ctx, mine, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	// Endpoints without any service are their writer's: updated, they stay
+	// (conformance's Endpoint lifecycle)
+	lone := &corev1.Endpoints{ObjectMeta: metav1.ObjectMeta{Name: "lone", Namespace: "default"},
+		Subsets: []corev1.EndpointSubset{{Addresses: []corev1.EndpointAddress{{IP: "10.1.2.4"}}, Ports: []corev1.EndpointPort{{Port: 80}}}}}
+	lone, err = c.client.CoreV1().Endpoints("default").Create(c.ctx, lone, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lone.Labels = map[string]string{"updated": "yes"}
+	if _, err := c.client.CoreV1().Endpoints("default").Update(c.ctx, lone, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 	// a deleted service's Endpoints go with it
 	if err := c.client.CoreV1().Services("default").Delete(c.ctx, "web", metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)
@@ -94,6 +106,9 @@ func TestEndpoints(t *testing.T) {
 	c.eventually("deleted", func() (bool, string) { s := c.endpointsSummary("web"); return s == "none", s })
 	if s := c.endpointsSummary("manual"); s != ":80=10.1.2.3|" {
 		t.Fatalf("a manual Endpoints was changed: %s", s)
+	}
+	if s := c.endpointsSummary("lone"); s != ":80=10.1.2.4|" {
+		t.Fatalf("an Endpoints without a service: %s", s)
 	}
 }
 

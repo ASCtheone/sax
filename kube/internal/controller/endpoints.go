@@ -59,11 +59,23 @@ func newEndpoints(client kubernetes.Interface, f informers.SharedInformerFactory
 	}); err != nil {
 		return nil, err
 	}
-	// someone else's edit or delete is put right
+	// someone else's edit or delete of a selecting service's Endpoints is
+	// put right; others' Endpoints are theirs
 	_, err := f.Core().V1().Endpoints().Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
-		UpdateFunc: func(_, o any) { c.add(o) }, DeleteFunc: c.add,
+		UpdateFunc: func(_, o any) { c.endpoints(o) }, DeleteFunc: c.endpoints,
 	})
 	return c, err
+}
+
+// endpoints queues an Endpoints' service, if it has a selector.
+func (c *endpoints) endpoints(obj any) {
+	m := object(obj)
+	if m == nil {
+		return
+	}
+	if svc, err := c.svcs.Services(m.GetNamespace()).Get(m.GetName()); err == nil && len(svc.Spec.Selector) > 0 {
+		c.q.Add(key(m))
+	}
 }
 
 // pod queues the services that select the pod.
