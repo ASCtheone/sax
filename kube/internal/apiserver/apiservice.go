@@ -10,6 +10,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	discoveryv1 "k8s.io/api/discovery/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/uuid"
 
@@ -62,7 +63,64 @@ func (s *Server) EnsureAPIService(advertise netip.AddrPort, others ...netip.Addr
 	case err != nil:
 		return err
 	}
-	return s.ensureAPISlice(addrs, advertise.Port())
+	if err := s.ensureAPISlice(addrs, advertise.Port()); err != nil {
+		return err
+	}
+	return s.ensureAPIEndpoints(addrs, advertise.Port())
+}
+
+// ensureAPIEndpoints points the kubernetes service's core/v1 Endpoints
+// at addrs, on port, as kube-apiserver's endpoint reconciler does: marked
+// not to be mirrored (the server keeps the slice itself).
+func (s *Server) ensureAPIEndpoints(addrs []netip.Addr, p uint16) error {
+	res := s.byGV[corev1.SchemeGroupVersion]["endpoints"]
+	ep := &corev1.Endpoints{ObjectMeta: metav1.ObjectMeta{Name: "kubernetes", Namespace: metav1.NamespaceDefault,
+		Labels: map[string]string{discoveryv1.LabelSkipMirror: "true"}},
+		Subsets: []corev1.EndpointSubset{{Ports: []corev1.EndpointPort{{Name: "https", Port: int32(p), Protocol: corev1.ProtocolTCP}}}}}
+	for _, a := range addrs {
+		ep.Subsets[0].Addresses = append(ep.Subsets[0].Addresses, corev1.EndpointAddress{IP: a.String()})
+	}
+	ep.GetObjectKind().SetGroupVersionKind(res.gvk)
+	return s.keepStored(res.key(metav1.NamespaceDefault, "kubernetes"), ep, &corev1.Endpoints{})
+}
+
+// storedObject is an object the server keeps itself.
+type storedObject interface {
+	runtime.Object
+	metav1.Object
+}
+
+// keepStored stores obj at key, keeping the stored one's UID and creation
+// time; unless it is already so. cur is an empty object of obj's type.
+func (s *Server) keepStored(key string, obj, cur storedObject) error {
+	kv, err := s.st.Get(key)
+	if errors.Is(err, store.ErrNotFound) {
+		obj.SetUID(uuid.NewUUID())
+		obj.SetCreationTimestamp(metav1.NewTime(s.now().Truncate(1e9)))
+		data, err := encodeStored(obj)
+		if err != nil {
+			return err
+		}
+		_, err = s.st.Create(key, data)
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(kv.Value, cur); err != nil {
+		return err
+	}
+	obj.SetUID(cur.GetUID())
+	obj.SetCreationTimestamp(cur.GetCreationTimestamp())
+	data, err := encodeStored(obj)
+	if err != nil {
+		return err
+	}
+	if old, _ := encodeStored(cur); string(old) == string(data) {
+		return nil
+	}
+	_, err = s.st.Update(key, data, kv.ModRevision)
+	return err
 }
 
 // ensureAPISlice points the kubernetes service at addrs, on port.
@@ -79,31 +137,5 @@ func (s *Server) ensureAPISlice(addrs []netip.Addr, p uint16) error {
 			Conditions: discoveryv1.EndpointConditions{Ready: &ready}})
 	}
 	es.GetObjectKind().SetGroupVersionKind(res.gvk)
-	kv, err := s.st.Get(key)
-	if errors.Is(err, store.ErrNotFound) {
-		es.UID, es.CreationTimestamp = uuid.NewUUID(), metav1.NewTime(s.now().Truncate(1e9))
-		data, err := encodeStored(es)
-		if err != nil {
-			return err
-		}
-		_, err = s.st.Create(key, data)
-		return err
-	}
-	if err != nil {
-		return err
-	}
-	var cur discoveryv1.EndpointSlice
-	if err := json.Unmarshal(kv.Value, &cur); err != nil {
-		return err
-	}
-	es.UID, es.CreationTimestamp = cur.UID, cur.CreationTimestamp
-	data, err := encodeStored(es)
-	if err != nil {
-		return err
-	}
-	if old, _ := encodeStored(&cur); string(old) == string(data) {
-		return nil
-	}
-	_, err = s.st.Update(key, data, kv.ModRevision)
-	return err
+	return s.keepStored(key, es, &discoveryv1.EndpointSlice{})
 }
