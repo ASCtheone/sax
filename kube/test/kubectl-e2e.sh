@@ -294,6 +294,7 @@ YAML
 check 'customresourcedefinition.apiextensions.k8s.io/widgets.example.com created' kubectl apply -f "$work/crd.yaml"
 check 'condition met' kubectl wait --for condition=established crd/widgets.example.com --timeout=30s
 check 'widgets.example.com' kubectl get crd
+eventually 'v1.example.com' kubectl get apiservices
 cat >"$work/widget.yaml" <<'YAML'
 apiVersion: example.com/v1
 kind: Widget
@@ -415,6 +416,36 @@ YAML
 else
 	echo "kubectl-e2e: no go or openssl: skipping the admission webhook"
 fi
+# the rest of kube-apiserver's built-in API surface (k8.2), discovered
+# through aggregated discovery
+api=$(kubectl api-resources 2>&1) || fail "api-resources: $api"
+for r in volumeattachments priorityclasses resourceslices certificatesigningrequests flowschemas servicecidrs \
+	replicationcontrollers apiservices; do
+	case $api in *"$r"*) ;; *) fail "api-resources lacks $r: $api" ;; esac
+done
+cat >"$work/surface.yaml" <<EOF
+apiVersion: storage.k8s.io/v1
+kind: VolumeAttachment
+metadata: {name: va-e2e}
+spec: {attacher: csi.example.com, nodeName: node-1, source: {persistentVolumeName: pv-e2e}}
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata: {name: high-e2e}
+value: 1000
+---
+apiVersion: resource.k8s.io/v1
+kind: ResourceSlice
+metadata: {name: slice-e2e}
+spec: {driver: gpu.example.com, nodeName: node-1, pool: {name: node-1, resourceSliceCount: 1}, devices: [{name: gpu-0}]}
+EOF
+check 'volumeattachment.storage.k8s.io/va-e2e created' kubectl create -f "$work/surface.yaml"
+check 'csi.example.com' kubectl get volumeattachment va-e2e
+check '1000' kubectl get priorityclass high-e2e -o 'jsonpath={.value}'
+check 'system-node-critical' kubectl get priorityclass
+check 'gpu.example.com' kubectl get resourceslice slice-e2e
+check 'deleted' kubectl delete -f "$work/surface.yaml"
+check 'Local' kubectl get apiservices v1.apps
 kill $kpid 2>/dev/null || true
 wait $kpid 2>/dev/null || true
 check 'namespace "demo" deleted' kubectl delete ns demo
