@@ -16,6 +16,7 @@ import (
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 	corelisters "k8s.io/client-go/listers/core/v1"
+	nodev1listers "k8s.io/client-go/listers/node/v1"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/record"
 	corev1helpers "k8s.io/component-helpers/scheduling/corev1"
@@ -23,10 +24,15 @@ import (
 	"k8s.io/klog/v2"
 )
 
-// RuntimeLabelPrefix marks the runtime classes a node offers: a node with
-// runtime.k.sax.dev/saxvm=true runs pods whose runtimeClassName is saxvm.
-// Pods without a runtime class (or "runc") run anywhere.
+// RuntimeLabelPrefix marks the runtime handlers a node offers: a node
+// with runtime.k.sax.dev/saxvm=true runs pods whose runtime class's
+// handler is saxvm. Pods without a runtime class, or whose handler is
+// runc (or test-handler, runc as Kubernetes' conformance suite expects
+// it), run anywhere.
 const RuntimeLabelPrefix = "runtime.k.sax.dev/"
+
+// runcHandler is whether every node runs pods of runtime handler h.
+func runcHandler(h string) bool { return h == "runc" || h == "test-handler" }
 
 const (
 	nodeIndex = "nodeName"
@@ -41,8 +47,10 @@ type scheduler struct {
 	client kubernetes.Interface
 	pods   corelisters.PodLister
 	nodes  corelisters.NodeLister
-	byNode cache.Indexer
-	vols   schedulerVolumes
+	// classes are the runtime classes, for their handlers
+	classes nodev1listers.RuntimeClassLister
+	byNode  cache.Indexer
+	vols    schedulerVolumes
 
 	mu sync.Mutex
 	// assumed are pods bound, until the cache sees them bound: they count
@@ -65,7 +73,8 @@ func newScheduler(client kubernetes.Interface, f informers.SharedInformerFactory
 		return nil, err
 	}
 	c := &scheduler{client: client, pods: f.Core().V1().Pods().Lister(), nodes: f.Core().V1().Nodes().Lister(),
-		byNode: pi.GetIndexer(), assumed: map[types.UID]*corev1.Pod{}, waiting: map[string]bool{}, events: discard}
+		classes: f.Node().V1().RuntimeClasses().Lister(),
+		byNode:  pi.GetIndexer(), assumed: map[types.UID]*corev1.Pod{}, waiting: map[string]bool{}, events: discard}
 	c.loop = newLoop("scheduler", logf, c.sync)
 	var err error
 	if c.vols, err = newSchedulerVolumes(f, c.retry); err != nil {
@@ -244,11 +253,12 @@ func (c *scheduler) onNode(node string) []*corev1.Pod {
 func (c *scheduler) choose(p *corev1.Pod, nodes []*corev1.Node, st claimState) (*corev1.Node, string) {
 	reasons := map[string]int{}
 	var fits []candidate
+	handler := c.handlerOf(p)
 	for _, n := range nodes {
 		on := c.onNode(n.Name)
 		why := st.allows(n)
 		if why == "" {
-			why = filter(p, n, on)
+			why = filter(p, n, on, handler)
 		}
 		if why != "" {
 			reasons[why]++
@@ -276,8 +286,24 @@ func unschedulableMessage(n int, reasons map[string]int) string {
 	return fmt.Sprintf("0/%d nodes are available: %s.", n, strings.Join(parts, ", "))
 }
 
-// filter is why p can't go on node n (with pods on already), "" if it can.
-func filter(p *corev1.Pod, n *corev1.Node, on []*corev1.Pod) string {
+// handlerOf is p's runtime handler: its runtime class's (the class's name
+// if it isn't known yet), "" without one.
+func (c *scheduler) handlerOf(p *corev1.Pod) string {
+	rc := p.Spec.RuntimeClassName
+	if rc == nil || *rc == "" {
+		return ""
+	}
+	if c.classes != nil {
+		if class, err := c.classes.Get(*rc); err == nil {
+			return class.Handler
+		}
+	}
+	return *rc
+}
+
+// filter is why p can't go on node n (with pods on already), "" if it can;
+// handler is p's runtime handler.
+func filter(p *corev1.Pod, n *corev1.Node, on []*corev1.Pod, handler string) string {
 	switch {
 	case n.Spec.Unschedulable && !slices.ContainsFunc(p.Spec.Tolerations, func(t corev1.Toleration) bool {
 		return t.ToleratesTaint(klog.Background(), &corev1.Taint{Key: corev1.TaintNodeUnschedulable, Effect: corev1.TaintEffectNoSchedule}, false)
@@ -294,8 +320,8 @@ func filter(p *corev1.Pod, n *corev1.Node, on []*corev1.Pod) string {
 	if ok, _ := nodeaffinity.GetRequiredNodeAffinity(p).Match(n); !ok {
 		return "node(s) didn't match Pod's node affinity/selector"
 	}
-	if rc := p.Spec.RuntimeClassName; rc != nil && *rc != "" && *rc != "runc" && n.Labels[RuntimeLabelPrefix+*rc] != "true" {
-		return fmt.Sprintf("node(s) didn't offer runtime class %s", *rc)
+	if handler != "" && !runcHandler(handler) && n.Labels[RuntimeLabelPrefix+handler] != "true" {
+		return fmt.Sprintf("node(s) didn't offer runtime class %s", *p.Spec.RuntimeClassName)
 	}
 	if portsTaken(p, on) {
 		return "node(s) didn't have free ports for the requested pod ports"

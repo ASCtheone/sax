@@ -142,8 +142,11 @@ func (w *worker) resolveRuntime(ctx context.Context, p *corev1.Pod) error {
 	switch {
 	case handler == RuntimeSaxVM && !w.a.vm:
 		return fmt.Errorf("this node's engine has no micro-VM runtime for runtime class %s", *p.Spec.RuntimeClassName)
-	case handler != RuntimeRunc && handler != RuntimeSaxVM:
+	case handler != RuntimeRunc && handler != RuntimeSaxVM && handler != RuntimeTestHandler:
 		return fmt.Errorf("runtime handler %q isn't supported (only %s and %s are)", handler, RuntimeRunc, RuntimeSaxVM)
+	}
+	if handler == RuntimeTestHandler {
+		handler = RuntimeRunc
 	}
 	w.runtime, w.vm = handler, handler == RuntimeSaxVM
 	return nil
