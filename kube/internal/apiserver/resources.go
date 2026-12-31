@@ -82,6 +82,8 @@ type resource struct {
 	subWrites map[string]func(cur, obj runtime.Object) (runtime.Object, error)
 	// admitDelete refuses to delete an object (a system priority class).
 	admitDelete func(obj runtime.Object) error
+	// creator records who creates an object (a CSR's requestor).
+	creator func(u User, obj runtime.Object)
 }
 
 // handler serves a request for a kind or subresource of its own.

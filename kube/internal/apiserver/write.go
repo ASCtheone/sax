@@ -174,6 +174,9 @@ func (s *Server) createObject(t target, o writeOptions, obj runtime.Object) (run
 		m, _ = meta.Accessor(obj)
 	}
 	t.res.prepare(obj, nil)
+	if t.res.creator != nil {
+		t.res.creator(o.user, obj)
+	}
 	if t.res.admit != nil {
 		if err := t.res.admit(s, obj, nil); err != nil {
 			return nil, err
