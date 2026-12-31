@@ -1,0 +1,28 @@
+# note: service Hello_World is named hello-world in the cluster (Kubernetes names are lowercase letters, digits and '-')
+# note: service Hello_World has no ports or expose: no Service, so the others cannot reach it by name
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: sax-cmm
+    app.kubernetes.io/name: hello-world
+    sax-cmm/project: minimal
+    sax-cmm/service: hello-world
+  name: hello-world
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      sax-cmm/project: minimal
+      sax-cmm/service: hello-world
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/managed-by: sax-cmm
+        app.kubernetes.io/name: hello-world
+        sax-cmm/project: minimal
+        sax-cmm/service: hello-world
+    spec:
+      containers:
+        - image: hello-world
+          name: hello-world

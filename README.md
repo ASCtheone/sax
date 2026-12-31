@@ -441,6 +441,9 @@ Add to your Claude Code config (`~/.claude.json`):
 | `sax_cuc_claude` | Launch Claude inside the cuc container as a session |
 | `sax_cuc_down` | Stop the cuc container and its Claude session |
 | `sax_cuc_status` | Report cuc container + session state as JSON |
+| `k_get`, `k_apply`, `k_delete` | Read and change a sax k cluster's objects (by name or selector) |
+| `k_logs`, `k_exec` | A pod's last log lines; run a command in a pod (bounded output) |
+| `k_status` | Cluster health: nodes, pods by phase, and problems (NotReady, CrashLoopBackOff, OOMKilled, Pending, failed Jobs) |
 
 ### Examples
 

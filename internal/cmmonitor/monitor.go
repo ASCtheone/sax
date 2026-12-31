@@ -25,6 +25,9 @@ type Deps struct {
 	Now    func() time.Time                     // nil: time.Now
 	Logf   func(string, ...any)
 	Host   string // named in alerts
+	// Cluster, if set, is a sax k cluster whose nodes, pods and jobs
+	// alert too.
+	Cluster Cluster
 }
 
 // Monitor watches the engine; Run runs it.
@@ -40,6 +43,8 @@ type Monitor struct {
 	FlushEvery time.Duration
 	// MaxBackoff caps the wait between event stream reconnects.
 	MaxBackoff time.Duration
+	// PendingCheckEvery is how often Pending cluster pods are checked.
+	PendingCheckEvery time.Duration
 }
 
 // New makes a monitor.
@@ -55,7 +60,7 @@ func New(cfg Config, deps Deps) *Monitor {
 	}
 	return &Monitor{
 		cfg: cfg, deps: deps, alerts: make(chan Alert, 256), refresh: make(chan struct{}, 1),
-		FlushEvery: 10 * time.Second, MaxBackoff: 30 * time.Second,
+		FlushEvery: 10 * time.Second, MaxBackoff: 30 * time.Second, PendingCheckEvery: pendingCheckEvery,
 	}
 }
 
@@ -84,7 +89,7 @@ func (m *Monitor) Run(ctx context.Context) error {
 		m.deps.Logf("serving /health and /metrics on http://%s", ln.Addr())
 	}
 	var wg sync.WaitGroup
-	for _, loop := range []func(context.Context){m.dispatch, m.watchEvents, m.watchPing, m.watchDisk, m.watchContainers} {
+	for _, loop := range []func(context.Context){m.dispatch, m.watchEvents, m.watchPing, m.watchDisk, m.watchContainers, m.watchCluster} {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

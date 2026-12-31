@@ -1,0 +1,3 @@
+services:
+  Hello_World:
+    image: hello-world
