@@ -71,6 +71,7 @@ type Server struct {
 	authenticators []Authenticator
 	authorizer     Authorizer
 	admitters      []Admitter
+	metrics        metricsStore // the nodes' and pods' usage, scraped
 }
 
 // New is a server on st.
@@ -192,6 +193,10 @@ func (s *Server) serveResource(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.authorize(r, t); err != nil {
 		writeStatus(w, err)
+		return
+	}
+	if t.res.serve != nil {
+		t.res.serve(s, w, r, t)
 		return
 	}
 	q := r.URL.Query()

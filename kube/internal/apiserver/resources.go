@@ -1,6 +1,7 @@
 package apiserver
 
 import (
+	"net/http"
 	"strconv"
 
 	corev1 "k8s.io/api/core/v1"
@@ -52,6 +53,13 @@ type resource struct {
 	// fields are the object's fields a fieldSelector can use, beyond
 	// metadata.name and metadata.namespace.
 	fields func(obj runtime.Object) fields.Set
+	// serve answers every request for a kind that isn't stored (the
+	// metrics API's), and verbs are its verbs for discovery.
+	serve func(s *Server, w http.ResponseWriter, r *http.Request, t target)
+	verbs metav1.Verbs
+	// fromStorage decodes a kind stored in another version (an
+	// autoscaling/v1 HPA is stored as v2; see storageConverters).
+	fromStorage func(data []byte) (runtime.Object, error)
 }
 
 // scaler reads and sets an object's replica counts, for /scale.

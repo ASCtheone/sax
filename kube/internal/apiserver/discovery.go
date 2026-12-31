@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
+	"slices"
 
 	autoscalingv1 "k8s.io/api/autoscaling/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -27,18 +28,26 @@ func (s *Server) apiVersions(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// apiGroup is gv's group, with gv as its only version.
-func apiGroup(gv schema.GroupVersion) metav1.APIGroup {
-	v := metav1.GroupVersionForDiscovery{GroupVersion: gv.String(), Version: gv.Version}
-	return metav1.APIGroup{TypeMeta: metav1.TypeMeta{Kind: "APIGroup", APIVersion: "v1"},
-		Name: gv.Group, Versions: []metav1.GroupVersionForDiscovery{v}, PreferredVersion: v}
+// apiGroup is gv's group with its versions in gvs, the first preferred.
+func apiGroup(gv schema.GroupVersion, gvs []schema.GroupVersion) metav1.APIGroup {
+	g := metav1.APIGroup{TypeMeta: metav1.TypeMeta{Kind: "APIGroup", APIVersion: "v1"}, Name: gv.Group}
+	for _, o := range gvs {
+		if o.Group == gv.Group {
+			g.Versions = append(g.Versions, metav1.GroupVersionForDiscovery{GroupVersion: o.String(), Version: o.Version})
+		}
+	}
+	g.PreferredVersion = g.Versions[0]
+	return g
 }
 
 // groupList is /apis: the groups beyond the core one.
 func (s *Server) groupList(w http.ResponseWriter, _ *http.Request) {
 	list := &metav1.APIGroupList{TypeMeta: metav1.TypeMeta{Kind: "APIGroupList", APIVersion: "v1"}, Groups: []metav1.APIGroup{}}
-	for _, gv := range s.groupVersions {
-		g := apiGroup(gv)
+	for i, gv := range s.groupVersions {
+		if slices.ContainsFunc(s.groupVersions[:i], func(o schema.GroupVersion) bool { return o.Group == gv.Group }) {
+			continue // listed with its first version
+		}
+		g := apiGroup(gv, s.groupVersions)
 		g.TypeMeta = metav1.TypeMeta{}
 		list.Groups = append(list.Groups, g)
 	}
@@ -49,7 +58,7 @@ func (s *Server) groupList(w http.ResponseWriter, _ *http.Request) {
 func (s *Server) group(w http.ResponseWriter, r *http.Request) {
 	for _, gv := range s.groupVersions {
 		if gv.Group == r.PathValue("group") {
-			g := apiGroup(gv)
+			g := apiGroup(gv, s.groupVersions)
 			writeJSON(w, http.StatusOK, &g)
 			return
 		}
@@ -79,9 +88,13 @@ func (s *Server) resourceList(w http.ResponseWriter, r *http.Request) {
 		if res.gvk.GroupVersion() != gv {
 			continue
 		}
+		vs := verbs
+		if res.verbs != nil {
+			vs = res.verbs
+		}
 		list.APIResources = append(list.APIResources, metav1.APIResource{
 			Name: res.plural, SingularName: res.singular, Namespaced: res.namespaced, Kind: res.gvk.Kind,
-			Verbs: verbs, ShortNames: res.shortNames, Categories: res.categories,
+			Verbs: vs, ShortNames: res.shortNames, Categories: res.categories,
 		})
 		for _, sub := range res.subresources() {
 			ar := metav1.APIResource{Name: res.plural + "/" + sub, Namespaced: res.namespaced, Kind: res.gvk.Kind, Verbs: subresourceVerbs}

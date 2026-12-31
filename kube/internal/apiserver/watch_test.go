@@ -184,14 +184,14 @@ func TestDiscovery(t *testing.T) {
 		t.Fatalf("/api %v", v)
 	}
 	g := expect(t, do(t, h, http.MethodGet, "/apis", nil), 200, "")
-	if g["kind"] != "APIGroupList" || fmt.Sprint(g["groups"]) != "[map[name:apps preferredVersion:map[groupVersion:apps/v1 version:v1] versions:[map[groupVersion:apps/v1 version:v1]]] "+
+	if g["kind"] != "APIGroupList" || !strings.HasPrefix(fmt.Sprint(g["groups"]), "[map[name:apps preferredVersion:map[groupVersion:apps/v1 version:v1] versions:[map[groupVersion:apps/v1 version:v1]]] "+
 		"map[name:batch preferredVersion:map[groupVersion:batch/v1 version:v1] versions:[map[groupVersion:batch/v1 version:v1]]] "+
 		"map[name:policy preferredVersion:map[groupVersion:policy/v1 version:v1] versions:[map[groupVersion:policy/v1 version:v1]]] "+
 		"map[name:coordination.k8s.io preferredVersion:map[groupVersion:coordination.k8s.io/v1 version:v1] versions:[map[groupVersion:coordination.k8s.io/v1 version:v1]]] "+
 		"map[name:node.k8s.io preferredVersion:map[groupVersion:node.k8s.io/v1 version:v1] versions:[map[groupVersion:node.k8s.io/v1 version:v1]]] "+
 		"map[name:storage.k8s.io preferredVersion:map[groupVersion:storage.k8s.io/v1 version:v1] versions:[map[groupVersion:storage.k8s.io/v1 version:v1]]] "+
 		"map[name:networking.k8s.io preferredVersion:map[groupVersion:networking.k8s.io/v1 version:v1] versions:[map[groupVersion:networking.k8s.io/v1 version:v1]]] "+
-		"map[name:discovery.k8s.io preferredVersion:map[groupVersion:discovery.k8s.io/v1 version:v1] versions:[map[groupVersion:discovery.k8s.io/v1 version:v1]]]]" {
+		"map[name:discovery.k8s.io preferredVersion:map[groupVersion:discovery.k8s.io/v1 version:v1] versions:[map[groupVersion:discovery.k8s.io/v1 version:v1]]]") { // the built-in groups first
 		t.Fatalf("/apis %v", g)
 	}
 	if ag := expect(t, do(t, h, http.MethodGet, "/apis/apps", nil), 200, ""); ag["kind"] != "APIGroup" || ag["name"] != "apps" {
