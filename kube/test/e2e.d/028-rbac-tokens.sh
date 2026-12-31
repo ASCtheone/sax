@@ -37,6 +37,6 @@ k -n $ns create rolebinding reader --role=pod-reader --serviceaccount=$ns:reader
 until_ok 60 "the pod's token lists pods" "kubectl --kubeconfig $kc -n $ns exec tok -- sh /tmp/call.sh | grep -q PodList"
 [ "$(k auth can-i list pods -n $ns --as=system:serviceaccount:$ns:reader)" = yes ] || dump "can-i as the reader"
 [ "$(k auth can-i list secrets -n $ns --as=system:serviceaccount:$ns:reader 2>/dev/null)" = no ] || dump "can-i secrets as the reader"
-[ "$(k auth can-i update pods/status --as=system:node:node-1 --as-group=system:nodes)" = yes ] || dump "the node role"
+[ "$(k auth can-i update pods --subresource=status --as=system:node:node-1 --as-group=system:nodes)" = yes ] || dump "the node role"
 k delete namespace $ns --wait=false >/dev/null
 say "a pod's token is refused, then allowed by a RoleBinding"
