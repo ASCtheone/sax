@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -83,5 +84,22 @@ func TestRBACValidation(t *testing.T) {
 		if rec := do(t, h, http.MethodPost, tc.path, tc.body); rec.Code != 422 {
 			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
 		}
+	}
+}
+
+func TestBindingRoleRefAPIGroupDefaulted(t *testing.T) {
+	rb := &rbacv1.RoleBinding{RoleRef: rbacv1.RoleRef{Kind: "Role", Name: "reader"},
+		Subjects: []rbacv1.Subject{{Kind: rbacv1.UserKind, Name: "u"}, {Kind: rbacv1.ServiceAccountKind, Name: "sa", Namespace: "default"}}}
+	roleBindings().prepare(rb, nil)
+	if rb.RoleRef.APIGroup != rbacv1.GroupName || rb.Subjects[0].APIGroup != rbacv1.GroupName || rb.Subjects[1].APIGroup != "" {
+		t.Fatalf("defaults: %+v", rb)
+	}
+	crb := &rbacv1.ClusterRoleBinding{RoleRef: rbacv1.RoleRef{Kind: "ClusterRole", Name: "view"}}
+	clusterRoleBindings().prepare(crb, nil)
+	if crb.RoleRef.APIGroup != rbacv1.GroupName {
+		t.Fatalf("cluster binding: %+v", crb.RoleRef)
+	}
+	if errs := roleBindings().validate(rb, nil); len(errs) > 0 {
+		t.Fatalf("defaulted binding refused: %v", errs)
 	}
 }

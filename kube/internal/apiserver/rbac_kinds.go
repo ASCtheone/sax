@@ -64,7 +64,7 @@ func roleBindings() *resource {
 	return &resource{
 		gvk: rbacv1.SchemeGroupVersion.WithKind("RoleBinding"), plural: "rolebindings", singular: "rolebinding", namespaced: true,
 		newObj: func() runtime.Object { return &rbacv1.RoleBinding{} }, validName: validRBACName,
-		prepare: func(obj, _ runtime.Object) { defaultSubjects(obj.(*rbacv1.RoleBinding).Subjects) },
+		prepare: func(obj, _ runtime.Object) { rb := obj.(*rbacv1.RoleBinding); defaultBinding(&rb.RoleRef, rb.Subjects) },
 		validate: func(obj, old runtime.Object) field.ErrorList {
 			rb := obj.(*rbacv1.RoleBinding)
 			var oldRef *rbacv1.RoleRef
@@ -84,7 +84,10 @@ func clusterRoleBindings() *resource {
 	return &resource{
 		gvk: rbacv1.SchemeGroupVersion.WithKind("ClusterRoleBinding"), plural: "clusterrolebindings", singular: "clusterrolebinding",
 		newObj: func() runtime.Object { return &rbacv1.ClusterRoleBinding{} }, validName: validRBACName,
-		prepare: func(obj, _ runtime.Object) { defaultSubjects(obj.(*rbacv1.ClusterRoleBinding).Subjects) },
+		prepare: func(obj, _ runtime.Object) {
+			crb := obj.(*rbacv1.ClusterRoleBinding)
+			defaultBinding(&crb.RoleRef, crb.Subjects)
+		},
 		validate: func(obj, old runtime.Object) field.ErrorList {
 			crb := obj.(*rbacv1.ClusterRoleBinding)
 			var oldRef *rbacv1.RoleRef
@@ -102,6 +105,15 @@ func clusterRoleBindings() *resource {
 
 // defaultSubjects gives users and groups the RBAC group, as Kubernetes'
 // defaulting does (kubectl leaves it out).
+// defaultBinding is Kubernetes' v1 defaulting of a binding: an empty
+// roleRef.apiGroup is RBAC's, and so is a User or Group subject's.
+func defaultBinding(ref *rbacv1.RoleRef, subjects []rbacv1.Subject) {
+	if ref.APIGroup == "" {
+		ref.APIGroup = rbacv1.GroupName
+	}
+	defaultSubjects(subjects)
+}
+
 func defaultSubjects(subjects []rbacv1.Subject) {
 	for i := range subjects {
 		if subjects[i].APIGroup == "" && (subjects[i].Kind == rbacv1.UserKind || subjects[i].Kind == rbacv1.GroupKind) {
