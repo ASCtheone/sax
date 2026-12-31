@@ -8,9 +8,6 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// openAPIV2Protobuf is the protobuf form client-go's OpenAPISchema asks for.
-const openAPIV2Protobuf = "application/com.github.proto-openapi.spec.v2@v1.0+protobuf"
-
 // openAPIV2 is /openapi/v2: Swagger 2.0 without definitions yet. Clients
 // that still read it must find it: Argo CD (its gitops-engine) builds its
 // type parser from it and synced nothing while it answered 404. kubectl
@@ -21,13 +18,16 @@ func (s *Server) openAPIV2(w http.ResponseWriter, r *http.Request) {
 		Info:    &openapi_v2.Info{Title: "Kubernetes", Version: s.gitVersion()},
 		Paths:   &openapi_v2.Paths{},
 	}
+	// client-go asks for application/com.github.proto-openapi.spec.v2@v1.0+protobuf
 	if strings.Contains(r.Header.Get("Accept"), "protobuf") {
 		b, err := proto.Marshal(doc)
 		if err != nil {
 			writeStatus(w, err)
 			return
 		}
-		w.Header().Set("Content-Type", openAPIV2Protobuf)
+		// as Kubernetes answers: the type asked for has an @, which
+		// clients' media type parsers refuse
+		w.Header().Set("Content-Type", "application/octet-stream")
 		_, _ = w.Write(b)
 		return
 	}
