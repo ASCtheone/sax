@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -100,38 +101,91 @@ func (w *worker) status(p *corev1.Pod) corev1.PodStatus {
 		c := &p.Spec.InitContainers[i]
 		st.InitContainerStatuses = append(st.InitContainerStatuses, w.containerStatus(p, c, w.inits[c.Name], true))
 	}
-	allReady := true
 	for i := range p.Spec.Containers {
 		c := &p.Spec.Containers[i]
-		cs := w.containerStatus(p, c, w.main[c.Name], false)
-		allReady = allReady && cs.Ready
-		st.ContainerStatuses = append(st.ContainerStatuses, cs)
+		st.ContainerStatuses = append(st.ContainerStatuses, w.containerStatus(p, c, w.main[c.Name], false))
 	}
 	st.Phase = w.phase(p, st.ContainerStatuses)
-	if st.Phase == corev1.PodSucceeded || st.Phase == corev1.PodFailed {
-		allReady = false
-	}
 	sandboxUp := w.sandbox != nil && w.sandbox.state.Running
-	conds := []struct {
-		t  corev1.PodConditionType
-		ok bool
-	}{
-		{corev1.PodReadyToStartContainers, sandboxUp},
-		{corev1.PodInitialized, w.initsDone(p)},
-		{corev1.ContainersReady, allReady},
-		{corev1.PodReady, allReady},
-	}
 	for _, c := range p.Status.Conditions {
-		if c.Type == corev1.PodScheduled {
+		if !kubeletCondition[c.Type] { // PodScheduled, readiness gates', others'
 			st.Conditions = append(st.Conditions, c)
 		}
 	}
-	for _, c := range conds {
-		cond := condition(p, c.t, c.ok, w.a.now())
-		cond.ObservedGeneration = p.Generation
+	for _, c := range podConditions(p, &st, sandboxUp) {
+		cond := condition(p, c.Type, c.Status == corev1.ConditionTrue, w.a.now())
+		cond.Reason, cond.Message, cond.ObservedGeneration = c.Reason, c.Message, p.Generation
 		st.Conditions = append(st.Conditions, cond)
 	}
 	return st
+}
+
+// kubeletCondition are the pod conditions the agent owns.
+var kubeletCondition = map[corev1.PodConditionType]bool{corev1.PodReadyToStartContainers: true,
+	corev1.PodInitialized: true, corev1.ContainersReady: true, corev1.PodReady: true}
+
+// podConditions are the conditions the agent owns, with kubelet's reasons:
+// the init containers not done, the containers not ready, a pod that
+// has completed; Ready also waits for the pod's readiness gates.
+func podConditions(p *corev1.Pod, st *corev1.PodStatus, sandboxUp bool) []corev1.PodCondition {
+	done := st.Phase == corev1.PodSucceeded || st.Phase == corev1.PodFailed
+	ready := corev1.PodCondition{Type: corev1.ContainersReady, Status: corev1.ConditionTrue}
+	var unready []string
+	for _, cs := range st.ContainerStatuses {
+		if !cs.Ready {
+			unready = append(unready, cs.Name)
+		}
+	}
+	switch {
+	case done:
+		ready.Status, ready.Reason = corev1.ConditionFalse, "PodCompleted"
+	case len(unready) > 0:
+		ready.Status, ready.Reason = corev1.ConditionFalse, "ContainersNotReady"
+		ready.Message = fmt.Sprintf("containers with unready status: [%s]", strings.Join(unready, " "))
+	}
+	init := corev1.PodCondition{Type: corev1.PodInitialized, Status: corev1.ConditionTrue}
+	var incomplete []string
+	for _, cs := range st.InitContainerStatuses {
+		if t := cs.State.Terminated; t == nil || t.ExitCode != 0 {
+			incomplete = append(incomplete, cs.Name)
+		}
+	}
+	switch {
+	case len(incomplete) > 0 && !(done && st.Phase == corev1.PodSucceeded):
+		init.Status, init.Reason = corev1.ConditionFalse, "ContainersNotInitialized"
+		init.Message = fmt.Sprintf("containers with incomplete status: [%s]", strings.Join(incomplete, " "))
+	case done && st.Phase == corev1.PodSucceeded:
+		init.Reason = "PodCompleted"
+	}
+	podReady := ready
+	podReady.Type = corev1.PodReady
+	if gates := unreadyGates(p); podReady.Status == corev1.ConditionTrue && len(gates) > 0 {
+		podReady.Status, podReady.Reason = corev1.ConditionFalse, "ReadinessGatesNotReady"
+		podReady.Message = fmt.Sprintf("corresponding condition of pod readiness gate %s does not exist.", strings.Join(gates, ", "))
+	}
+	sandbox := corev1.PodCondition{Type: corev1.PodReadyToStartContainers, Status: corev1.ConditionFalse}
+	if sandboxUp {
+		sandbox.Status = corev1.ConditionTrue
+	}
+	return []corev1.PodCondition{sandbox, init, ready, podReady}
+}
+
+// unreadyGates are the pod's readiness gates whose conditions aren't
+// True, quoted.
+func unreadyGates(p *corev1.Pod) []string {
+	var out []string
+	for _, g := range p.Spec.ReadinessGates {
+		ok := false
+		for _, c := range p.Status.Conditions {
+			if c.Type == g.ConditionType {
+				ok = c.Status == corev1.ConditionTrue
+			}
+		}
+		if !ok {
+			out = append(out, fmt.Sprintf("%q", g.ConditionType))
+		}
+	}
+	return out
 }
 
 // condition is a pod condition, keeping its transition time if its status
