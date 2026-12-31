@@ -125,7 +125,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeStatus(w, apierrors.NewNotFound(schema.GroupResource{}, ""))
 	})
-	return mux
+	return s.impersonation(s.authorizePaths(mux))
 }
 
 func (s *Server) version(w http.ResponseWriter, _ *http.Request) {
@@ -192,6 +192,10 @@ func (s *Server) serveResource(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.authorize(r, t); err != nil {
 		writeStatus(w, err)
+		return
+	}
+	if h := t.res.handlers[t.sub]; h != nil {
+		h(s, w, r, t)
 		return
 	}
 	q := r.URL.Query()

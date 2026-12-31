@@ -114,21 +114,32 @@ func TestAuthorizer(t *testing.T) {
 		t.Fatalf("message: %s", msg)
 	}
 	expect(t, serve(certRequest("GET", "/api/v1/nodes", "bob")), 403, metav1.StatusReasonForbidden)
-	// discovery is not a resource request
-	expect(t, serve(certRequest("GET", "/api/v1", "bob")), 200, "")
+	// discovery is a non-resource request, asked by its path; health
+	// checks are not asked
+	expect(t, serve(certRequest("GET", "/api/v1", "alice")), 200, "")
+	m = expect(t, serve(certRequest("GET", "/apis", "bob")), 403, metav1.StatusReasonForbidden)
+	if msg := m["message"].(string); !strings.Contains(msg, `User "bob" cannot get path "/apis"`) {
+		t.Fatalf("message: %s", msg)
+	}
+	if rec := serve(certRequest("GET", "/healthz", "bob")); rec.Code != 200 {
+		t.Fatalf("healthz: %d", rec.Code)
+	}
 
 	want := []Attributes{
-		{Verb: "list", Resource: "configmaps", Namespace: "default"},
-		{Verb: "watch", Resource: "configmaps", Namespace: "default"},
-		{Verb: "create", Resource: "configmaps", Namespace: "default"},
-		{Verb: "list", Resource: "nodes"},
+		{Verb: "list", Resource: "configmaps", Namespace: "default", ResourceRequest: true},
+		{Verb: "watch", Resource: "configmaps", Namespace: "default", ResourceRequest: true},
+		{Verb: "create", Resource: "configmaps", Namespace: "default", ResourceRequest: true},
+		{Verb: "list", Resource: "nodes", ResourceRequest: true},
+		{Verb: "get", Path: "/api/v1"},
+		{Verb: "get", Path: "/apis"},
 	}
 	if len(authz.asked) != len(want) {
 		t.Fatalf("asked %+v", authz.asked)
 	}
 	for i, w := range want {
 		a := authz.asked[i]
-		if a.Verb != w.Verb || a.Resource != w.Resource || a.Namespace != w.Namespace || a.APIVersion != "v1" {
+		if a.Verb != w.Verb || a.Resource != w.Resource || a.Namespace != w.Namespace || a.ResourceRequest != w.ResourceRequest ||
+			a.Path != w.Path || (w.ResourceRequest && a.APIVersion != "v1") {
 			t.Errorf("%d: %+v, want %+v", i, a, w)
 		}
 	}

@@ -79,12 +79,19 @@ func (s *Server) resourceList(w http.ResponseWriter, r *http.Request) {
 		if res.gvk.GroupVersion() != gv {
 			continue
 		}
+		v := verbs
+		if res.verbs != nil {
+			v = res.verbs
+		}
 		list.APIResources = append(list.APIResources, metav1.APIResource{
 			Name: res.plural, SingularName: res.singular, Namespaced: res.namespaced, Kind: res.gvk.Kind,
-			Verbs: verbs, ShortNames: res.shortNames, Categories: res.categories,
+			Verbs: v, ShortNames: res.shortNames, Categories: res.categories,
 		})
 		for _, sub := range res.subresources() {
 			ar := metav1.APIResource{Name: res.plural + "/" + sub, Namespaced: res.namespaced, Kind: res.gvk.Kind, Verbs: subresourceVerbs}
+			if k, ok := res.subKinds[sub]; ok {
+				ar.Group, ar.Version, ar.Kind, ar.Verbs = k.Group, k.Version, k.Kind, k.Verbs
+			}
 			if sub == "binding" {
 				ar.Kind, ar.Verbs = "Binding", metav1.Verbs{"create"}
 			}

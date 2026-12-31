@@ -192,6 +192,9 @@ func (e Env) startAPI(ctx context.Context, c apiConfig) (*apiserver.Server, erro
 			return nil, err
 		}
 	}
+	if err := srv.EnableRBAC(ctx, c.logf); err != nil {
+		return nil, err
+	}
 	advertise := c.advertise
 	if !c.advertised {
 		advertise = netip.AddrPort{}

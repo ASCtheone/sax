@@ -164,6 +164,25 @@ check 'pod/micro created' kubectl -n demo run micro --image=nginx --overrides='{
 check '64Mi' kubectl -n demo get pod micro -o 'jsonpath={.spec.overhead.memory}'
 eventually "didn't match Pod's node affinity/selector" kubectl -n demo get pod micro -o 'jsonpath={.status.conditions[0].message}'
 check 'RuntimeClass "nope" not found' sh -c "kubectl -n demo run nope --image=nginx --overrides='{\"spec\":{\"runtimeClassName\":\"nope\"}}' 2>&1 || true"
+# RBAC: the admin may do anything; alice, only what a binding grants
+check yes kubectl auth can-i '*' '*' --all-namespaces
+check no sh -c 'kubectl auth can-i list pods -n demo --as=alice 2>&1 || true'
+check 'role.rbac.authorization.k8s.io/pod-reader created' kubectl -n demo create role pod-reader --verb=get,list --resource=pods,pods/log
+check 'rolebinding.rbac.authorization.k8s.io/alice-reads created' kubectl -n demo create rolebinding alice-reads --role=pod-reader --user=alice
+eventually yes kubectl auth can-i list pods -n demo --as=alice
+check no sh -c 'kubectl auth can-i delete pods -n demo --as=alice 2>&1 || true'
+check no sh -c 'kubectl auth can-i list pods -n default --as=alice 2>&1 || true'
+check 'Forbidden' sh -c 'kubectl -n demo get secrets --as=alice 2>&1 || true'
+check 'pods' kubectl auth can-i --list -n demo --as=alice
+check 'alice' kubectl auth whoami --as=alice
+# alice may make roles, but none granting more than she holds
+check 'role.rbac.authorization.k8s.io/role-maker created' kubectl -n demo create role role-maker --verb=create --resource=roles.rbac.authorization.k8s.io
+check 'rolebinding.rbac.authorization.k8s.io/role-makers created' kubectl -n demo create rolebinding role-makers --role=role-maker --group=role-makers
+eventually yes kubectl auth can-i create roles -n demo --as=alice --as-group=role-makers
+check 'role.rbac.authorization.k8s.io/less created' kubectl -n demo create role less --verb=get --resource=pods --as=alice --as-group=role-makers
+check 'attempting to grant RBAC permissions not currently held' sh -c 'kubectl -n demo create role more --verb=delete --resource=pods --as=alice --as-group=role-makers 2>&1 || true'
+check 'cluster-admin' kubectl get clusterrolebinding cluster-admin
+eventually 'secrets' kubectl get clusterrole edit -o 'jsonpath={.rules[*].resources}'
 kill $kpid 2>/dev/null || true
 wait $kpid 2>/dev/null || true
 check 'namespace "demo" deleted' kubectl delete ns demo

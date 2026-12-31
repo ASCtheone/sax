@@ -1,6 +1,9 @@
 package apiserver
 
 import (
+	"maps"
+	"net/http"
+	"slices"
 	"strconv"
 
 	corev1 "k8s.io/api/core/v1"
@@ -52,7 +55,18 @@ type resource struct {
 	// fields are the object's fields a fieldSelector can use, beyond
 	// metadata.name and metadata.namespace.
 	fields func(obj runtime.Object) fields.Set
+	// handlers serve the kind's own subresources, by name (a service
+	// account's token); "" serves a kind that is never stored (the
+	// access reviews) whole.
+	handlers map[string]handler
+	// subKinds are those subresources' discovery entries; verbs the
+	// kind's, if not every one.
+	subKinds map[string]metav1.APIResource
+	verbs    metav1.Verbs
 }
+
+// handler serves a request for a kind or subresource of its own.
+type handler func(s *Server, w http.ResponseWriter, r *http.Request, t target)
 
 // scaler reads and sets an object's replica counts, for /scale.
 type scaler struct {
@@ -71,6 +85,11 @@ func (r *resource) subresources() []string {
 	}
 	if r.binding {
 		subs = append(subs, "attach", "binding", "eviction", "exec", "log", "portforward")
+	}
+	for _, sub := range slices.Sorted(maps.Keys(r.handlers)) {
+		if sub != "" {
+			subs = append(subs, sub)
+		}
 	}
 	return subs
 }
