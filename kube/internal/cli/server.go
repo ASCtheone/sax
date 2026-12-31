@@ -47,6 +47,8 @@ func server(ctx context.Context, args []string, e Env) error {
 	nodeGrace := fs.Duration("node-grace-period", controller.DefaultNodeGracePeriod, "")
 	acmeDir := fs.String("acme-directory", controller.LetsEncrypt, "")
 	acmeEmail := fs.String("acme-email", "", "")
+	saIssuer := fs.String("service-account-issuer", apiserver.DefaultIssuer, "")
+	saJWKS := fs.String("service-account-jwks-uri", "", "")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -131,7 +133,8 @@ func server(ctx context.Context, args []string, e Env) error {
 	served := make(chan error, 1)
 	go func() { served <- apiserver.Serve(serveCtx, l, &http.Server{Handler: mux, TLSConfig: tlsConf}) }()
 	srv, err := e.startAPI(ctx, apiConfig{rep: rep, certs: certs, nodeTLS: nodeTLS, dir: *dir, serviceCIDR: *serviceCIDR,
-		tolerate: *tolerate, url: "https://" + net.JoinHostPort(hosts[0], port), advertise: addr, advertised: advertised, logf: logf})
+		tolerate: *tolerate, url: "https://" + net.JoinHostPort(hosts[0], port), advertise: addr, advertised: advertised, logf: logf,
+		saIssuer: *saIssuer, saJWKS: *saJWKS})
 	if err != nil {
 		stopServing()
 		<-served
@@ -181,6 +184,9 @@ type apiConfig struct {
 	advertise   netip.AddrPort
 	advertised  bool
 	logf        func(string, ...any)
+	// saIssuer and saJWKS are the service account tokens' issuer and
+	// the discovery document's jwks_uri ("": under the issuer)
+	saIssuer, saJWKS string
 }
 
 // startAPI waits for the store, then sets the API server up on it and
@@ -208,7 +214,18 @@ func (e Env) startAPI(ctx context.Context, c apiConfig) (*apiserver.Server, erro
 	if err != nil {
 		return nil, err
 	}
-	if err := srv.EnableServiceAccountTokens(apiserver.ServiceAccountTokens{Key: saKey}); err != nil {
+	ca, err := c.certs.CAPEM()
+	if err != nil {
+		return nil, err
+	}
+	if err := srv.EnableServiceAccountTokens(apiserver.ServiceAccountTokens{Key: saKey, Issuer: c.saIssuer, JWKSURI: c.saJWKS, CA: ca}); err != nil {
+		return nil, err
+	}
+	if err := srv.EnableAdmissionPolicies(ctx, c.logf); err != nil {
+		return nil, err
+	}
+	// webhooks last: Kubernetes calls them after its built-in admission
+	if err := srv.EnableAdmissionWebhooks(ctx, c.logf); err != nil {
 		return nil, err
 	}
 	// every server serves the CRDs in the store, whichever made them

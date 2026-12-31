@@ -12,7 +12,7 @@ docker run -d --name "$(node $n)" --hostname "node-$n" --network "$net" --ip "$(
 	"$image" >/dev/null
 nodes="$nodes 4"
 until_ok 60 "node-4's systemd" "docker exec $(node 4) sh -c 'systemctl is-system-running 2>/dev/null | grep -Eq \"running|degraded\"'"
-for d in $debs; do docker cp "$(ls "$dist"/"${d}"_*_amd64.deb)" "$(node 4):/root/$d.deb"; done
+for d in $debs; do docker cp "$(ls "$dist"/"${d}"_*_"$arch".deb)" "$(node 4):/root/$d.deb"; done
 on 4 "apt-get install -y $(for d in $debs; do printf '/root/%s.deb ' "$d"; done) >/dev/null"
 until_ok 60 "node-4's engine" "docker exec $(node 4) test -S /run/sax/engine.sock"
 on 4 'iptables -I INPUT -i eth0 -m conntrack --ctstate NEW -j DROP' || dump "node-4's firewall"

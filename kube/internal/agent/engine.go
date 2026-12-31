@@ -43,6 +43,8 @@ type Engine interface {
 	// RemoveVolume manage the pods' volumes.
 	CreateVolume(ctx context.Context, name string, labels map[string]string) error
 	FillVolume(ctx context.Context, name string, tar []byte) error
+	// OpenVolume opens a new, empty volume to every user (an emptyDir's).
+	OpenVolume(ctx context.Context, name string) error
 	RemoveVolume(ctx context.Context, name string) error
 	// RemovePodVolumes removes the volumes labeled with a pod's UID.
 	RemovePodVolumes(ctx context.Context, uid string) error

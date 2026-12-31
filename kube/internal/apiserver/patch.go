@@ -15,38 +15,49 @@ import (
 
 // patch is PATCH: a JSON patch, a JSON merge patch or a strategic merge
 // patch (kubectl apply's), applied to the current object, again on each
-// retry.
+// retry; or a server-side apply (kubectl apply --server-side).
 func (s *Server) patch(w http.ResponseWriter, r *http.Request, t target) {
-	obj, warns, err := s.doPatch(r, t)
+	obj, code, warns, err := s.doAnyPatch(r, t)
 	if err != nil {
 		writeStatus(w, err)
 		return
 	}
 	warn(w, warns)
-	s.writeObject(w, r, t.res, http.StatusOK, obj)
+	s.writeObject(w, r, t.res, code, obj)
 }
 
-func (s *Server) doPatch(r *http.Request, t target) (runtime.Object, []string, error) {
+// doAnyPatch is a patch or an apply, and the status to answer with: an
+// apply that creates the object is 201.
+func (s *Server) doAnyPatch(r *http.Request, t target) (runtime.Object, int, []string, error) {
+	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil {
+		return nil, 0, nil, unsupportedPatch(r.Header.Get("Content-Type"))
+	}
+	pt := types.PatchType(mt)
+	force, err := checkPatchOptions(r, pt)
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	if pt == types.ApplyYAMLPatchType || pt == types.ApplyCBORPatchType {
+		return s.doApply(r, t, pt, force)
+	}
+	obj, warns, err := s.doPatch(r, t, pt)
+	return obj, http.StatusOK, warns, err
+}
+
+func (s *Server) doPatch(r *http.Request, t target, pt types.PatchType) (runtime.Object, []string, error) {
 	o, err := parseWriteOptions(r)
 	if err != nil {
 		return nil, nil, err
 	}
-	mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil {
-		return nil, nil, unsupportedPatch(r.Header.Get("Content-Type"))
-	}
-	pt := types.PatchType(mt)
 	switch pt {
 	case types.StrategicMergePatchType:
 		if t.res.custom != nil { // nothing says how its lists merge
-			return nil, nil, unsupportedPatch(mt)
+			return nil, nil, unsupportedPatch(string(pt))
 		}
 	case types.JSONPatchType, types.MergePatchType:
-	case types.ApplyYAMLPatchType, types.ApplyCBORPatchType:
-		return nil, nil, apierrors.NewGenericServerResponse(http.StatusUnsupportedMediaType, "patch", t.res.groupResource(), t.name,
-			"server-side apply is not supported yet: use kubectl apply without --server-side", 0, false)
 	default:
-		return nil, nil, unsupportedPatch(mt)
+		return nil, nil, unsupportedPatch(string(pt))
 	}
 	body, err := readBody(r)
 	if err != nil {
@@ -71,7 +82,7 @@ func (s *Server) doPatch(r *http.Request, t target) (runtime.Object, []string, e
 
 func unsupportedPatch(ct string) error {
 	return apierrors.NewGenericServerResponse(http.StatusUnsupportedMediaType, "patch", schemaGR(), "",
-		fmt.Sprintf("the patch content type %q is not supported: use application/json-patch+json, application/merge-patch+json or application/strategic-merge-patch+json", ct), 0, false)
+		fmt.Sprintf("the patch content type %q is not supported: use application/json-patch+json, application/merge-patch+json, application/strategic-merge-patch+json or application/apply-patch+yaml", ct), 0, false)
 }
 
 // patchDoc is JSON document doc with patch applied; schema (a Go type)

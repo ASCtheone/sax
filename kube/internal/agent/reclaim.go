@@ -89,3 +89,17 @@ func onlyOn(pv *corev1.PersistentVolume, node string) bool {
 	return len(exprs) == 1 && exprs[0].Key == corev1.LabelHostname && exprs[0].Operator == corev1.NodeSelectorOpIn &&
 		len(exprs[0].Values) == 1 && exprs[0].Values[0] == node
 }
+
+// makeLocalPathDir makes a local-path volume's directory, open to every
+// user (0777) as Kubernetes' local-path provisioner makes it, so that a
+// pod running as a user of its own (redis, postgres) can write there. One
+// that is there already is left as it is.
+func makeLocalPathDir(dir string) error {
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o777); err != nil {
+		return err
+	}
+	return os.Chmod(dir, 0o777) // past the umask
+}

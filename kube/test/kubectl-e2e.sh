@@ -11,7 +11,9 @@ mkdir -p "$work"
 "$bin" k server --listen "127.0.0.1:$port" --data-dir "$work/data" >"$work/server.log" 2>&1 &
 pid=$!
 kpid=
-trap 'kill $pid $kpid 2>/dev/null || true' EXIT
+whpid=
+here=$(cd "$(dirname "$0")" && pwd)
+trap 'kill $pid $kpid $whpid 2>/dev/null || true' EXIT
 i=0
 until "$bin" k kubeconfig --data-dir "$work/data" >"$work/kubeconfig" 2>/dev/null && curl -fsk "https://127.0.0.1:$port/readyz" >/dev/null 2>&1; do
 	i=$((i + 1))
@@ -92,6 +94,18 @@ kubectl -n demo delete cm w >/dev/null
 sleep 1
 kill $wpid 2>/dev/null || true
 check 'DELETED' cat "$work/watch.txt"
+# server-side apply: managedFields kept, conflicts between managers,
+# --force-conflicts, and the upgrade from client-side apply
+printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: ssa, namespace: demo}\ndata: {owner: kubectl}\n' >"$work/ssa.yaml"
+sed 's/owner: kubectl/owner: other/' "$work/ssa.yaml" >"$work/ssa2.yaml"
+check 'configmap/ssa serverside-applied' kubectl apply --server-side -f "$work/ssa.yaml"
+check 'manager: kubectl' kubectl -n demo get cm ssa -o yaml --show-managed-fields
+check 'hidden' sh -c 'kubectl -n demo get cm ssa -o yaml | grep -q managedFields && echo shown || echo hidden'
+check 'conflict with "kubectl"' sh -c "kubectl apply --server-side --field-manager=other -f '$work/ssa2.yaml' 2>&1 || true"
+check 'configmap/ssa serverside-applied' kubectl apply --server-side --field-manager=other --force-conflicts -f "$work/ssa2.yaml"
+check 'other' kubectl -n demo get cm ssa -o 'jsonpath={.data.owner}'
+check 'configmap/web serverside-applied' kubectl apply --server-side -f "$work/cm2.yaml"
+check 'kubectl Apply' kubectl -n demo get cm web -o 'jsonpath={range .metadata.managedFields[*]}{.manager} {.operation}{"\n"}{end}'
 # a node (registered as k1's agent will), the scheduler, and workloads:
 # the controllers roll them out, the stand-in kubelet readies their pods
 cat >"$work/node.yaml" <<'YAML'
@@ -206,6 +220,37 @@ check 'pod/tokpod created' kubectl -n demo run tokpod --image=busybox -- sleep 3
 check 'default' kubectl -n demo get pod tokpod -o 'jsonpath={.spec.serviceAccountName}'
 check '/var/run/secrets/kubernetes.io/serviceaccount' kubectl -n demo get pod tokpod -o 'jsonpath={.spec.containers[0].volumeMounts[*].mountPath}'
 check 'kube-root-ca.crt' kubectl -n demo get pod tokpod -o 'jsonpath={.spec.volumes[*].projected.sources[*].configMap.name}'
+# TokenReview, issuer discovery, and a legacy token Secret
+check 'serviceaccount/reviewer created' kubectl -n demo create serviceaccount reviewer
+rtoken=$(kubectl -n demo create token reviewer) || fail "create token"
+cat >"$work/review.yaml" <<YAML
+apiVersion: authentication.k8s.io/v1
+kind: TokenReview
+spec: {token: "$rtoken"}
+YAML
+check 'true system:serviceaccount:demo:reviewer' kubectl create -f "$work/review.yaml" -o 'jsonpath={.status.authenticated} {.status.user.username}'
+sed "s/$rtoken/forged/" "$work/review.yaml" >"$work/forged.yaml"
+check 'not a token this cluster issued' kubectl create -f "$work/forged.yaml" -o 'jsonpath={.status.error}'
+check '"issuer":"https://kubernetes.default.svc.cluster.local"' kubectl get --raw /.well-known/openid-configuration
+check '"jwks_uri":"https://kubernetes.default.svc.cluster.local/openid/v1/jwks"' kubectl get --raw /.well-known/openid-configuration
+check '"kty":"EC"' kubectl get --raw /openid/v1/jwks
+cat >"$work/legacy.yaml" <<'YAML'
+apiVersion: v1
+kind: Secret
+metadata:
+  name: reviewer-token
+  annotations: {kubernetes.io/service-account.name: reviewer}
+type: kubernetes.io/service-account-token
+YAML
+check 'secret/reviewer-token created' kubectl -n demo apply -f "$work/legacy.yaml"
+ltoken=$(kubectl -n demo get secret reviewer-token -o 'jsonpath={.data.token}' | base64 -d) || fail "the legacy token"
+check 'system:serviceaccount:demo:reviewer' kubectl --kubeconfig=/dev/null --server="$server" --insecure-skip-tls-verify --token="$ltoken" auth whoami
+check 'serviceaccount "reviewer" deleted' kubectl -n demo delete serviceaccount reviewer
+eventually 'NotFound' sh -c 'kubectl -n demo get secret reviewer-token 2>&1 || true'
+# a node reads only what its own pods use (the Node authorizer)
+check yes kubectl auth can-i list pods --as=system:node:k1 --as-group=system:nodes
+check no sh -c 'kubectl -n demo auth can-i get secrets --as=system:node:k1 --as-group=system:nodes 2>&1 || true'
+check no sh -c 'kubectl auth can-i create pods -n demo --as=system:node:k1 --as-group=system:nodes 2>&1 || true'
 # custom resources: a CRD with a schema, status and scale, and printer
 # columns; its objects applied, read, patched, scaled and deleted, as
 # kubectl does them; deleting the CRD deletes them and the kind
@@ -228,6 +273,8 @@ spec:
         properties:
           spec:
             type: object
+            x-kubernetes-validations:
+            - {rule: "!has(self.replicas) || self.replicas <= 100", message: at most 100 replicas}
             properties:
               replicas: {type: integer, minimum: 0}
               size: {type: string, default: small}
@@ -265,10 +312,109 @@ check 'widget.example.com/w1 scaled' kubectl -n demo scale widget w1 --replicas=
 check '4' kubectl -n demo get widget w1 -o 'jsonpath={.spec.replicas}'
 check 'unknown field "spec.bogus"' sh -c "kubectl -n demo patch widget w1 --type=merge -p '{\"spec\":{\"bogus\":1}}' 2>&1 || true"
 check 'Invalid value' sh -c "kubectl -n demo patch widget w1 --type=merge -p '{\"spec\":{\"replicas\":-1}}' 2>&1 || true"
+# the CRD's CEL rule refuses a bad widget, and a rule that doesn't compile
+check 'at most 100 replicas' sh -c "kubectl -n demo patch widget w1 --type=merge -p '{\"spec\":{\"replicas\":101}}' 2>&1 || true"
+check 'compilation failed' sh -c "kubectl patch crd widgets.example.com --type=json -p '[{\"op\":\"replace\",\"path\":\"/spec/versions/0/schema/openAPIV3Schema/properties/spec/x-kubernetes-validations/0/rule\",\"value\":\"self.nope > 1\"}]' 2>&1 || true"
 check 'widget.example.com "w1" deleted' kubectl -n demo delete widget w1
 kubectl -n demo apply -f "$work/widget.yaml" >/dev/null
+printf 'apiVersion: example.com/v1\nkind: Widget\nmetadata: {name: w2}\nspec: {replicas: 1}\n' >"$work/w2.yaml"
+check 'widget.example.com/w2 serverside-applied' kubectl -n demo apply --server-side -f "$work/w2.yaml"
+check 'small 1' kubectl -n demo get widget w2 -o 'jsonpath={.spec.size} {.spec.replicas}'
+check 'conflict with "kubectl"' sh -c "sed 's/replicas: 1/replicas: 3/' '$work/w2.yaml' | kubectl -n demo apply --server-side --field-manager=other -f - 2>&1 || true"
+check 'widget.example.com/w2 serverside-applied' sh -c "sed 's/replicas: 1/replicas: 3/' '$work/w2.yaml' | kubectl -n demo apply --server-side --field-manager=other --force-conflicts -f -"
+check '3' kubectl -n demo get widget w2 -o 'jsonpath={.spec.replicas}'
+# a Deployment applied server-side: its controller's status writes are
+# recorded beside the appliers
+cat >"$work/ssa-deploy.yaml" <<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: ssa-web, namespace: demo}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: ssa-web}}
+  template:
+    metadata: {labels: {app: ssa-web}}
+    spec: {containers: [{name: nginx, image: nginx:1.27}]}
+YAML
+check 'deployment.apps/ssa-web serverside-applied' kubectl apply --server-side -f "$work/ssa-deploy.yaml"
+sed 's/replicas: 1/replicas: 2/' "$work/ssa-deploy.yaml" >"$work/ssa-deploy2.yaml"
+check 'conflict with "kubectl"' sh -c "kubectl apply --server-side --field-manager=scaler -f '$work/ssa-deploy2.yaml' 2>&1 || true"
+check 'deployment.apps/ssa-web serverside-applied' kubectl apply --server-side --field-manager=scaler --force-conflicts -f "$work/ssa-deploy2.yaml"
+eventually 'status' kubectl -n demo get deploy ssa-web -o 'jsonpath={.metadata.managedFields[*].subresource}'
 check 'customresourcedefinition.apiextensions.k8s.io "widgets.example.com" deleted' kubectl delete crd widgets.example.com
 check 'NotFound' sh -c 'kubectl -n demo get widgets 2>&1 || true'
+# a ValidatingAdmissionPolicy and its binding refuse a deployment of
+# more than 5 replicas
+cat >"$work/vap.yaml" <<'YAML'
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata: {name: max-replicas}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: [apps], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [deployments]}
+  validations:
+  - {expression: "object.spec.replicas <= 5", message: replicas must be no more than 5}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata: {name: max-replicas}
+spec:
+  policyName: max-replicas
+  validationActions: [Deny]
+YAML
+check 'validatingadmissionpolicy.admissionregistration.k8s.io/max-replicas created' kubectl apply -f "$work/vap.yaml"
+check 'max-replicas' kubectl get validatingadmissionpolicybindings
+eventually "ValidatingAdmissionPolicy 'max-replicas' with binding 'max-replicas' denied request: replicas must be no more than 5" \
+	sh -c 'kubectl -n demo create deployment big --image=nginx --replicas=6 --dry-run=server 2>&1 || true'
+check 'deployment.apps/small created' kubectl -n demo create deployment small --image=nginx --replicas=2
+check 'validatingadmissionpolicybinding.admissionregistration.k8s.io "max-replicas" deleted' kubectl delete validatingadmissionpolicybinding max-replicas
+kubectl delete validatingadmissionpolicy max-replicas >/dev/null
+# admission webhooks: a ValidatingWebhookConfiguration pointing at a URL
+# webhook (kube/test/webhook, with a certificate made here) refuses a
+# ConfigMap labelled deny=true in demo, and lets the others through
+if command -v go >/dev/null && command -v openssl >/dev/null; then
+	whport=${WEBHOOK_PORT:-18443}
+	(cd "$here/.." && CGO_ENABLED=0 go build -o "$work/webhook" ./test/webhook) || fail "build the test webhook"
+	openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=webhook-ca -addext basicConstraints=critical,CA:TRUE \
+		-addext keyUsage=keyCertSign -keyout "$work/wh-ca.key" -out "$work/wh-ca.crt" 2>/dev/null || fail "the webhook's CA"
+	openssl req -newkey rsa:2048 -nodes -subj /CN=webhook -keyout "$work/wh.key" -out "$work/wh.csr" 2>/dev/null
+	printf 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' >"$work/wh.ext"
+	openssl x509 -req -in "$work/wh.csr" -CA "$work/wh-ca.crt" -CAkey "$work/wh-ca.key" -CAcreateserial -days 1 \
+		-extfile "$work/wh.ext" -out "$work/wh.crt" 2>/dev/null || fail "the webhook's certificate"
+	"$work/webhook" --listen "127.0.0.1:$whport" --cert "$work/wh.crt" --key "$work/wh.key" >"$work/webhook.log" 2>&1 &
+	whpid=$!
+	cat >"$work/vwc.yaml" <<YAML
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata: {name: deny-labelled}
+webhooks:
+- name: deny.webhook.example.com
+  clientConfig:
+    url: https://127.0.0.1:$whport/validate
+    caBundle: $(base64 <"$work/wh-ca.crt" | tr -d '\n')
+  rules: [{operations: [CREATE], apiGroups: [""], apiVersions: [v1], resources: [configmaps]}]
+  namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: demo}}
+  sideEffects: None
+  admissionReviewVersions: [v1]
+  timeoutSeconds: 5
+YAML
+	printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: refused, namespace: demo, labels: {deny: "true"}}\n' >"$work/deny.yaml"
+	check 'validatingwebhookconfiguration.admissionregistration.k8s.io/deny-labelled created' kubectl apply -f "$work/vwc.yaml"
+	check 'deny-labelled   1' kubectl get validatingwebhookconfigurations
+	# the servers' webhook cache follows the store: the first refusal may lag
+	eventually 'denied the request' sh -c "kubectl apply --dry-run=server -f $work/deny.yaml 2>&1 || true"
+	check 'refused by the test webhook' sh -c "kubectl apply -f $work/deny.yaml 2>&1 || true"
+	check 'NotFound' sh -c 'kubectl -n demo get cm refused 2>&1 || true'
+	check 'configmap/allowed created' kubectl -n demo create configmap allowed --from-literal=a=1
+	check 'deleted' kubectl delete validatingwebhookconfiguration deny-labelled
+	eventually 'configmap/refused created' sh -c "kubectl apply -f $work/deny.yaml 2>&1 || true"
+	kill $whpid 2>/dev/null || true
+	wait $whpid 2>/dev/null || true
+else
+	echo "kubectl-e2e: no go or openssl: skipping the admission webhook"
+fi
 kill $kpid 2>/dev/null || true
 wait $kpid 2>/dev/null || true
 check 'namespace "demo" deleted' kubectl delete ns demo

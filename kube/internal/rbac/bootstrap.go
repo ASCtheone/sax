@@ -13,15 +13,17 @@ const (
 	AggregateLabelPrefix = "rbac.authorization.k8s.io/"
 )
 
-// Groups and the node role. Kubernetes limits a node to its own pods
-// with its Node authorizer; sax k binds its nodes to a plain role
-// instead, which reaches every pod (see NodeRole).
+// Groups and roles. The node role is what nodes do cluster-wide; the
+// Node authorizer allows what they do for their own pods. Service
+// accounts read the issuer discovery documents, as kubeadm binds them.
 const (
 	NodesGroup           = "system:nodes"
 	MastersGroup         = "system:masters"
 	AuthenticatedGroup   = "system:authenticated"
 	UnauthenticatedGroup = "system:unauthenticated"
+	ServiceAccountsGroup = "system:serviceaccounts"
 	NodeRole             = "system:node"
+	IssuerDiscoveryRole  = "system:service-account-issuer-discovery"
 )
 
 var (
@@ -83,6 +85,11 @@ func ClusterRoles() []rbacv1.ClusterRole {
 		clusterRole("system:aggregate-to-edit", aggregateTo("aggregate-to-edit"), editRules()...),
 		clusterRole("system:aggregate-to-view", aggregateTo("aggregate-to-view"), viewRules()...),
 		clusterRole(NodeRole, nil, nodeRules()...),
+		clusterRole(IssuerDiscoveryRole, nil, paths([]string{"get"}, "/.well-known/openid-configuration",
+			"/.well-known/openid-configuration/", "/openid/v1/jwks", "/openid/v1/jwks/")),
+		clusterRole("system:auth-delegator", nil,
+			rules([]string{"create"}, "authentication.k8s.io", "tokenreviews"),
+			rules([]string{"create"}, "authorization.k8s.io", "subjectaccessreviews")),
 	}
 }
 
@@ -120,21 +127,21 @@ func editRules() []rbacv1.PolicyRule {
 	}
 }
 
-// nodeRules are what a node's agent does: its node, its lease, the pods
-// (every node's: there is no Node authorizer) and their status, what
-// pods use (ConfigMaps, Secrets, claims and volumes, runtime classes,
-// service account tokens), and what its proxy, DNS, Ingress and
-// network policies follow.
+// nodeRules are what a node's agent does cluster-wide: nodes (writes to
+// its own only, by NodeRestriction), the pods (as Kubernetes lets nodes
+// list and watch them all; NetworkPolicy needs every pod) and their
+// status, volumes (its reclaim of local volumes lists them), and what
+// its proxy, DNS, Ingress and network policies follow. What a node
+// reads only for its own pods (secrets, config maps, claims, tokens)
+// and its lease, the Node authorizer allows, not this role.
 func nodeRules() []rbacv1.PolicyRule {
 	return []rbacv1.PolicyRule{
 		rules([]string{"create", "get", "list", "watch", "patch", "update"}, "", "nodes"),
 		rules([]string{"patch", "update"}, "", "nodes/status", "pods/status"),
 		rules([]string{"get", "list", "watch", "delete"}, "", "pods"),
-		rules(read, "", "configmaps", "secrets", "services", "endpoints", "namespaces", "persistentvolumeclaims"),
-		rules([]string{"get", "list", "watch", "delete"}, "", "persistentvolumes"),
-		rules([]string{"create"}, "", "serviceaccounts/token"),
+		rules(read, "", "services", "endpoints", "namespaces"),
+		rules(read, "", "persistentvolumes"),
 		rules([]string{"create", "patch", "update"}, "", "events"),
-		rules([]string{"create", "get", "list", "watch", "patch", "update", "delete"}, "coordination.k8s.io", "leases"),
 		rules(read, "discovery.k8s.io", "endpointslices"),
 		rules(read, "node.k8s.io", "runtimeclasses"),
 		rules(read, "networking.k8s.io", "ingresses", "ingressclasses", "networkpolicies"),
@@ -164,5 +171,6 @@ func ClusterRoleBindings() []rbacv1.ClusterRoleBinding {
 		binding("system:basic-user", "system:basic-user", group(AuthenticatedGroup)),
 		binding("system:public-info-viewer", "system:public-info-viewer", group(AuthenticatedGroup), group(UnauthenticatedGroup)),
 		binding(NodeRole, NodeRole, group(NodesGroup)),
+		binding(IssuerDiscoveryRole, IssuerDiscoveryRole, group(ServiceAccountsGroup)),
 	}
 }

@@ -364,10 +364,17 @@ func TestGracefulDelete(t *testing.T) {
 	p := simple("bye", "app")
 	p.Spec.Volumes = []corev1.Volume{{Name: "scratch", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
 	p.Spec.Containers[0].VolumeMounts = []corev1.VolumeMount{{Name: "scratch", MountPath: "/scratch"}}
-	e.create(p)
+	p = e.create(p)
 	e.waitPod("bye", "running", phase(corev1.PodRunning))
 	if c, v := e.engine.count(); c != 2 || v != 1 {
 		t.Fatalf("%d containers, %d volumes", c, v)
+	}
+	// an emptyDir is open to every user, as Kubernetes makes it
+	e.engine.mu.Lock()
+	vol := e.engine.volumes[volumeName(p, "scratch")]
+	e.engine.mu.Unlock()
+	if vol == nil || !vol.open {
+		t.Fatalf("the emptyDir isn't opened: %+v", vol)
 	}
 	if err := e.client.CoreV1().Pods("default").Delete(e.ctx, "bye", metav1.DeleteOptions{}); err != nil {
 		t.Fatal(err)

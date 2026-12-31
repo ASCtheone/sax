@@ -37,7 +37,9 @@ func validateCRD(obj, old runtime.Object) field.ErrorList {
 		errs = append(errs, field.NotSupported(spec.Child("conversion", "strategy"), c.Strategy, []string{"None", "Webhook"}))
 	}
 	errs = append(errs, validateCRDVersions(crd.Spec.Versions, spec.Child("versions"))...)
-	if o, ok := old.(*apiextensionsv1.CustomResourceDefinition); ok {
+	o, _ := old.(*apiextensionsv1.CustomResourceDefinition)
+	errs = append(errs, validateCRDRules(crd, o)...)
+	if o != nil {
 		errs = append(errs, validateCRDUpdate(crd, o)...)
 	}
 	return errs

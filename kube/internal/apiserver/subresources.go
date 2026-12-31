@@ -168,6 +168,7 @@ func (s *Server) writeScale(r *http.Request, t target) (runtime.Object, error) {
 	if err != nil {
 		return nil, err
 	}
+	o.managerSub = "scale" // the parent records who scaled it
 	return s.update(t, o, func(cur runtime.Object) (runtime.Object, error) {
 		in := body
 		if pt != "" {

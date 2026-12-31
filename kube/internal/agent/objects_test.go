@@ -192,14 +192,18 @@ func TestNetworkProbes(t *testing.T) {
 
 func TestVolumeFiles(t *testing.T) {
 	data := map[string][]byte{"a": []byte("1")}
-	if _, err := volumeFiles(data, []corev1.KeyToPath{{Key: "b", Path: "b"}}, nil); err == nil {
+	if _, err := volumeFiles(data, []corev1.KeyToPath{{Key: "b", Path: "b"}}, nil, false); err == nil {
 		t.Error("a missing key passed")
 	}
-	if _, err := volumeFiles(data, []corev1.KeyToPath{{Key: "a", Path: "../x"}}, nil); err == nil {
+	// optional: a missing key is left out, the others kept
+	if f, err := volumeFiles(data, []corev1.KeyToPath{{Key: "b", Path: "b"}, {Key: "a", Path: "a"}}, nil, true); err != nil || len(f) != 1 || f["a"].data == nil {
+		t.Errorf("optional: %v %v", f, err)
+	}
+	if _, err := volumeFiles(data, []corev1.KeyToPath{{Key: "a", Path: "../x"}}, nil, false); err == nil {
 		t.Error("a path out of the volume passed")
 	}
 	m := int32(0o600)
-	f, err := volumeFiles(data, []corev1.KeyToPath{{Key: "a", Path: "d/e/a", Mode: &m}}, nil)
+	f, err := volumeFiles(data, []corev1.KeyToPath{{Key: "a", Path: "d/e/a", Mode: &m}}, nil, false)
 	if err != nil || f["d/e/a"].mode != 0o600 {
 		t.Fatalf("%v %v", f, err)
 	}

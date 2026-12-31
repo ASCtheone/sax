@@ -120,9 +120,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /apis", s.groupList)
 	mux.HandleFunc("GET /apis/{group}", s.group)
 	mux.HandleFunc("GET /apis/{group}/{version}", s.resourceList)
+	mux.HandleFunc("GET /openapi/v2", s.openAPIV2)
 	mux.HandleFunc("GET /openapi/v3", s.openAPIPaths)
 	mux.HandleFunc("GET /openapi/v3/api/v1", s.openAPI)
 	mux.HandleFunc("GET /openapi/v3/apis/{group}/{version}", s.openAPI)
+	mux.HandleFunc("GET "+OIDCConfigPath, s.serveOIDCConfig)
+	mux.HandleFunc("GET "+JWKSPath, s.serveJWKS)
 	mux.HandleFunc("GET "+BackupPath, s.backup)
 	mux.HandleFunc("GET "+VolumesPath+"/{pv}/{op}", s.volumeOp("export"))
 	mux.HandleFunc("PUT "+VolumesPath+"/{pv}/{op}", s.volumeOp("import"))
@@ -205,6 +208,7 @@ func (s *Server) serveResource(w http.ResponseWriter, r *http.Request) {
 		writeStatus(w, err)
 		return
 	}
+	r = r.WithContext(withWarnings(r.Context(), w))
 	if t.res.serve != nil {
 		t.res.serve(s, w, r, t)
 		return

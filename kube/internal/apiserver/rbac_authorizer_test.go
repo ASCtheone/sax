@@ -92,7 +92,7 @@ func TestRBACAuthorizerBootstrap(t *testing.T) {
 	_, _, as := rbacServer(t)
 	node := as("system:node:n1", "system:nodes")
 	expect(t, do(t, node, http.MethodGet, "/api/v1/pods?fieldSelector=spec.nodeName%3Dn1", nil), 200, "")
-	expect(t, do(t, node, http.MethodGet, "/api/v1/secrets", nil), 200, "")
+	expect(t, do(t, node, http.MethodGet, "/api/v1/secrets", nil), 403, metav1.StatusReasonForbidden) // the Node authorizer
 	expect(t, do(t, node, http.MethodPost, "/api/v1/namespaces/default/pods", map[string]any{"metadata": map[string]any{"name": "x"}}), 403, metav1.StatusReasonForbidden)
 	masters := as("someone", GroupMasters)
 	expect(t, do(t, masters, http.MethodPost, rbacPath+"/clusterroles", roleBody("any")), 201, "")
@@ -110,5 +110,40 @@ func TestRBACAuthorizerReasons(t *testing.T) {
 	}
 	if d, _, _ := s.authorizer.Authorize(context.Background(), Attributes{User: User{Name: "n"}, Verb: "get", Resource: "pods", ResourceRequest: true}); d != DecisionNoOpinion {
 		t.Fatalf("nobody: %v", d)
+	}
+}
+
+// A rule with resourceNames allows a list or watch that selects one of
+// them by metadata.name (cert-manager's webhook watches its CA's Secret
+// so).
+func TestRBACAuthorizerListByName(t *testing.T) {
+	_, admin, as := rbacServer(t)
+	rule := rbacv1.PolicyRule{Verbs: []string{"get", "list", "watch"}, APIGroups: []string{""},
+		Resources: []string{"secrets"}, ResourceNames: []string{"ca"}}
+	expect(t, do(t, admin, http.MethodPost, rbacPath+"/namespaces/default/roles", roleBody("ca", rule)), 201, "")
+	expect(t, do(t, admin, http.MethodPost, rbacPath+"/namespaces/default/rolebindings", bindingBody("ca", "Role", "ca", user("hook"))), 201, "")
+	hook := as("hook")
+	secrets := "/api/v1/namespaces/default/secrets"
+	eventuallyRBAC(t, "hook gets its secret", func() bool { return do(t, hook, http.MethodGet, secrets+"/ca", nil).Code != 403 })
+	// (with more terms, as Kubernetes: they only narrow it)
+	for _, q := range []string{"?fieldSelector=metadata.name%3Dca", "?fieldSelector=metadata.name%3D%3Dca", "?fieldSelector=metadata.name%3Dca,type%3Dx"} {
+		expect(t, do(t, hook, http.MethodGet, secrets+q, nil), 200, "")
+	}
+	for _, q := range []string{"", "?fieldSelector=metadata.name%3Dother", "?fieldSelector=metadata.name!%3Dca",
+		"?fieldSelector=metadata.name%3D..", "?fieldSelector=%3D%3D%3D"} {
+		expect(t, do(t, hook, http.MethodGet, secrets+q, nil), 403, metav1.StatusReasonForbidden)
+	}
+}
+
+func TestSelectedName(t *testing.T) {
+	for q, want := range map[string]string{
+		"": "", "fieldSelector=metadata.name%3Dca": "ca", "fieldSelector=metadata.name%3D%3Dca": "ca",
+		"fieldSelector=metadata.name!%3Dca": "", "fieldSelector=metadata.name%3Da%2Fb": "",
+		"fieldSelector=metadata.name%3Dca,type%3Dx": "ca", "fieldSelector=%3D%3D%3D": "",
+	} {
+		r, _ := http.NewRequest(http.MethodGet, "/api/v1/secrets?"+q, nil)
+		if got := selectedName(r); got != want {
+			t.Errorf("%q: %q, want %q", q, got, want)
+		}
 	}
 }

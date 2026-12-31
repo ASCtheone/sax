@@ -1,7 +1,6 @@
 package apiserver
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -11,8 +10,8 @@ import (
 	apiextensionsinternal "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	structuralschema "k8s.io/apiextensions-apiserver/pkg/apiserver/schema"
+	schemacel "k8s.io/apiextensions-apiserver/pkg/apiserver/schema/cel"
 	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema/defaulting"
-	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema/listtype"
 	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema/objectmeta"
 	"k8s.io/apiextensions-apiserver/pkg/apiserver/schema/pruning"
 	apiextvalidation "k8s.io/apiextensions-apiserver/pkg/apiserver/validation"
@@ -20,7 +19,9 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/managedfields"
 	"k8s.io/apimachinery/pkg/util/validation/field"
+	celconfig "k8s.io/apiserver/pkg/apis/cel"
 	sigsjson "sigs.k8s.io/json"
 )
 
@@ -32,20 +33,25 @@ type customKind struct {
 	// storage is the version objects are stored at; reading them at
 	// another version only rewrites apiVersion (conversion None)
 	storage string
-	// webhook: the CRD converts through a webhook, which sax k can't
-	// call yet, so only the storage version is readable
+	// webhook: the CRD converts through a webhook, which convert calls
+	// (without convert, only the storage version is readable)
 	webhook bool
+	convert func(u *unstructured.Unstructured, apiVersion string) (*unstructured.Unstructured, error)
 	// terminating: the CRD is being deleted, so it takes no new objects
 	terminating bool
 	schema      *customSchema
 	// openAPI is the schema in /openapi/v3, for kubectl explain
 	openAPI map[string]any
+	// types convert its objects for server-side apply (nil: deduced)
+	types managedfields.TypeConverter
 }
 
 // customSchema is a version's openAPIV3Schema, compiled.
 type customSchema struct {
 	structural *structuralschema.Structural
 	validator  apiextvalidation.SchemaValidator
+	// rules checks the x-kubernetes-validations; nil without any
+	rules *schemacel.Validator
 }
 
 // compileSchema compiles a CRD version's schema; nil for none.
@@ -65,7 +71,8 @@ func compileSchema(v *apiextensionsv1.CustomResourceValidation) (*customSchema, 
 	if err != nil {
 		return nil, err
 	}
-	return &customSchema{structural: ss, validator: validator}, nil
+	return &customSchema{structural: ss, validator: validator,
+		rules: schemacel.NewValidator(ss, true, celconfig.PerCallLimit)}, nil
 }
 
 // newUnstructured is an empty object of no type yet.
@@ -102,13 +109,17 @@ func (r *resource) encode(obj runtime.Object) ([]byte, error) {
 		return nil, err
 	}
 	u := obj.DeepCopyObject().(*unstructured.Unstructured)
-	u.SetAPIVersion(schema.GroupVersion{Group: r.gvk.Group, Version: r.custom.storage}.String())
+	u.SetAPIVersion(r.gvk.GroupVersion().String())
+	u, err := r.custom.toVersion(u, r.gvk.Group, r.custom.storage)
+	if err != nil {
+		return nil, err
+	}
 	return encodeStored(u)
 }
 
 // convertible is an error when objects can't be turned into version v.
 func (c *customKind) convertible(v string) error {
-	if !c.webhook || v == c.storage {
+	if !c.webhook || v == c.storage || c.convert != nil {
 		return nil
 	}
 	return apierrors.NewGenericServerResponse(http.StatusNotImplemented, "", schema.GroupResource{}, "",
@@ -123,6 +134,11 @@ func (c *customKind) fromStorage(u *unstructured.Unstructured, v string) error {
 		if err := c.convertible(v); err != nil {
 			return err
 		}
+		out, err := c.toVersion(u, gv.Group, v)
+		if err != nil {
+			return err
+		}
+		u.Object = out.Object
 	}
 	if c.schema != nil {
 		defaulting.Default(u.Object, c.schema.structural)
@@ -187,15 +203,17 @@ func (c *customKind) prune(m map[string]any) ([]string, error) {
 }
 
 // validate checks a custom resource against its schema: types, formats
-// and value limits, list types, and the metadata of embedded resources.
-func (c *customKind) validate(obj, _ runtime.Object) field.ErrorList {
+// and value limits, list types, the metadata of embedded resources and
+// the CEL rules; on update, ratcheting (see validateObject).
+func (c *customKind) validate(obj, old runtime.Object) field.ErrorList {
 	if c.schema == nil {
 		return nil
 	}
-	u := obj.(*unstructured.Unstructured)
-	errs := apiextvalidation.ValidateCustomResource(nil, u.Object, c.schema.validator)
-	errs = append(errs, objectmeta.Validate(context.Background(), nil, u.Object, c.schema.structural, true)...)
-	return append(errs, listtype.ValidateListSetsAndMaps(nil, c.schema.structural, u.Object)...)
+	var oldObj map[string]any
+	if o, ok := old.(*unstructured.Unstructured); ok {
+		oldObj = o.Object
+	}
+	return c.schema.validateObject(obj.(*unstructured.Unstructured).Object, oldObj)
 }
 
 // customSpecChanged is whether a custom resource changed in more than its

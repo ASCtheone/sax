@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"archive/tar"
 	"bufio"
 	"bytes"
 	"context"
@@ -29,6 +30,9 @@ type dockerEngine struct {
 	dial func(ctx context.Context) (net.Conn, error)
 	// helperImage is for containers that never run (default PauseImage)
 	helperImage string
+	// pullStall: a pull without progress for this long is given up
+	// (default defaultPullStall)
+	pullStall time.Duration
 }
 
 // NewDockerEngine is the engine listening on unix socket path; it makes
@@ -151,23 +155,62 @@ func splitImage(image string) (name, tag string) {
 // Pull fetches image, reading the progress stream to its end: an error
 // can come in it, after a 200.
 func (d *dockerEngine) Pull(ctx context.Context, image string) error {
+	// A download that stalls would hold every later pull on the node (the
+	// agent pulls one at a time): one that makes no progress for
+	// pullStall is given up, to be retried, as containerd's
+	// image_pull_progress_timeout does.
+	stall := d.pullStall
+	if stall == 0 {
+		stall = defaultPullStall
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	timer := time.AfterFunc(stall, func() { cancel(errPullStalled) })
+	defer timer.Stop()
 	name, tag := splitImage(image)
 	resp, err := d.do(ctx, http.MethodPost, "/images/create", url.Values{"fromImage": {name}, "tag": {tag}}, nil, "")
 	if err != nil {
-		return err
+		return pullError(ctx, image, stall, err)
 	}
 	defer resp.Body.Close()
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(nil, 1<<20)
+	seen := map[string]string{} // each layer's last status and offset
 	for sc.Scan() {
 		var msg struct {
-			Error string `json:"error"`
+			Error    string `json:"error"`
+			Status   string `json:"status"`
+			ID       string `json:"id"`
+			Progress struct {
+				Current int64 `json:"current"`
+			} `json:"progressDetail"`
 		}
-		if json.Unmarshal(sc.Bytes(), &msg) == nil && msg.Error != "" {
+		if json.Unmarshal(sc.Bytes(), &msg) != nil {
+			continue
+		}
+		if msg.Error != "" {
 			return fmt.Errorf("pull %s: %s", image, msg.Error)
 		}
+		// the engine repeats a stalled layer's offset: that isn't progress
+		if at := fmt.Sprintf("%s %d", msg.Status, msg.Progress.Current); seen[msg.ID] != at {
+			seen[msg.ID] = at
+			timer.Reset(stall)
+		}
 	}
-	return sc.Err()
+	return pullError(ctx, image, stall, sc.Err())
+}
+
+// defaultPullStall is how long a pull may make no progress.
+const defaultPullStall = 5 * time.Minute
+
+var errPullStalled = errors.New("no progress")
+
+// pullError is err, said as a stall if the pull was given up for one.
+func pullError(ctx context.Context, image string, stall time.Duration, err error) error {
+	if err != nil && errors.Is(context.Cause(ctx), errPullStalled) {
+		return fmt.Errorf("pull %s: no progress for %s", image, stall)
+	}
+	return err
 }
 
 func (d *dockerEngine) HasImage(ctx context.Context, image string) (bool, error) {
@@ -320,6 +363,34 @@ func (d *dockerEngine) FillVolume(ctx context.Context, name string, tar []byte) 
 	resp.Body.Close()
 	return nil
 }
+
+// OpenVolume opens a new volume's top directory to every user (0777), as
+// Kubernetes makes an emptyDir, so that a container running as a user of
+// its own can write there (Argo CD's copy its binary into one). It goes
+// through the engine's import without replace, which refuses a volume
+// that has files: one a pod already wrote to is left as it is (when the
+// agent restarts), as is any volume on an engine without the import.
+func (d *dockerEngine) OpenVolume(ctx context.Context, name string) error {
+	resp, err := d.do(ctx, http.MethodPut, "/sax/volumes/"+url.PathEscape(name)+"/import", nil, openDirTar, "application/x-tar")
+	var apiErr *apiError
+	switch {
+	case err == nil:
+		resp.Body.Close()
+		return nil
+	case isNotFound(err), errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict:
+		return nil
+	}
+	return fmt.Errorf("open volume %s: %w", name, err)
+}
+
+// openDirTar is a tar of one entry: its top directory, mode 0777.
+var openDirTar = func() []byte {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	_ = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: "./", Mode: 0o777, ModTime: time.Unix(0, 0)})
+	_ = tw.Close()
+	return buf.Bytes()
+}()
 
 // copyIntoVolume extracts tar into the volume, through a container that
 // mounts it and is never started.

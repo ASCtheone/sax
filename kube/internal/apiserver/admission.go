@@ -33,6 +33,9 @@ type AdmissionRequest struct {
 	DryRun      bool
 	Object      runtime.Object
 	OldObject   runtime.Object
+	// Options are the write's options: a CreateOptions, UpdateOptions or
+	// DeleteOptions (for webhooks' AdmissionReview).
+	Options runtime.Object
 }
 
 // Admitter is admission: Mutate runs once the server has defaulted an
@@ -54,7 +57,7 @@ func (s *Server) admissionRequest(o writeOptions, t target, op Operation, obj, o
 	req := AdmissionRequest{
 		Operation: op, Kind: t.res.gvk, Resource: t.res.gvk.GroupVersion().WithResource(t.res.plural),
 		Subresource: t.sub, Namespace: t.ns, Name: t.name, User: o.user, DryRun: o.dryRun,
-		Object: obj, OldObject: old,
+		Object: obj, OldObject: old, Options: admissionOptions(op, o),
 	}
 	if obj != nil {
 		if m, err := meta.Accessor(obj); err == nil {

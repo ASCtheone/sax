@@ -38,6 +38,7 @@ type fakeContainer struct {
 type fakeVolume struct {
 	labels map[string]string
 	files  map[string]string
+	open   bool // OpenVolume'd
 }
 
 func newFakeEngine() *fakeEngine {
@@ -234,6 +235,17 @@ func (f *fakeEngine) CreateVolume(_ context.Context, name string, labels map[str
 	if f.volumes[name] == nil {
 		f.volumes[name] = &fakeVolume{labels: labels, files: map[string]string{}}
 	}
+	return nil
+}
+
+func (f *fakeEngine) OpenVolume(_ context.Context, name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	v := f.volumes[name]
+	if v == nil {
+		return fmt.Errorf("%w: volume %s", ErrNotFound, name)
+	}
+	v.open = len(v.files) == 0
 	return nil
 }
 
