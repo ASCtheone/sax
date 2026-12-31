@@ -198,6 +198,9 @@ func (a *Agent) Run(ctx context.Context) error {
 		if err := a.startServices(ctx); err != nil {
 			return err
 		}
+		if err := a.startPolicies(ctx); err != nil {
+			return err
+		}
 	}
 	f := informers.NewSharedInformerFactoryWithOptions(a.client, 0, informers.WithTweakListOptions(func(o *metav1.ListOptions) {
 		o.FieldSelector = fields.OneTermEqualSelector("spec.nodeName", a.opts.NodeName).String()
