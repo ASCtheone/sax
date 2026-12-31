@@ -196,6 +196,9 @@ func (w *worker) step(ctx context.Context, p *corev1.Pod) error {
 	if !w.initsDone(p) {
 		return w.stepInits(ctx, p)
 	}
+	if err := w.stepSidecars(ctx, p); err != nil {
+		return err
+	}
 	for i := range p.Spec.Containers {
 		if err := w.stepContainer(ctx, p, &p.Spec.Containers[i], w.main, false); err != nil {
 			return err
@@ -253,9 +256,9 @@ func (w *worker) ensureSandbox(ctx context.Context, p *corev1.Pod) error {
 
 // initsDone is whether every init container has succeeded.
 func (w *worker) initsDone(p *corev1.Pod) bool {
-	for _, c := range p.Spec.InitContainers {
-		r := w.inits[c.Name]
-		if r == nil || r.state.Running || r.state.Created || r.state.FinishedAt.IsZero() || r.state.ExitCode != 0 {
+	for i := range p.Spec.InitContainers {
+		c := &p.Spec.InitContainers[i]
+		if !initDone(c, w.inits[c.Name]) {
 			return false
 		}
 	}
@@ -267,10 +270,13 @@ func (w *worker) stepInits(ctx context.Context, p *corev1.Pod) error {
 	for i := range p.Spec.InitContainers {
 		c := &p.Spec.InitContainers[i]
 		r := w.inits[c.Name]
-		if r != nil && !r.state.Running && !r.state.Created && !r.state.FinishedAt.IsZero() && r.state.ExitCode == 0 {
+		if initDone(c, r) {
+			if err := w.stepContainer(ctx, p, c, w.inits, true); err != nil { // a sidecar's probes
+				return err
+			}
 			continue
 		}
-		if r != nil && !r.state.Running && !r.state.FinishedAt.IsZero() && p.Spec.RestartPolicy == corev1.RestartPolicyNever {
+		if r != nil && !r.state.Running && !r.state.FinishedAt.IsZero() && restartPolicy(p, c) == corev1.RestartPolicyNever {
 			w.failed = true
 			return nil
 		}
@@ -284,11 +290,12 @@ func (w *worker) stepInits(ctx context.Context, p *corev1.Pod) error {
 // probes if it is running.
 func (w *worker) stepContainer(ctx context.Context, p *corev1.Pod, c *corev1.Container, runs map[string]*run, init bool) error {
 	r := runs[c.Name]
+	plain := init && !isSidecar(c) // an init container that runs to completion
 	switch {
 	case r == nil:
 		return w.start(ctx, p, c, runs, 0, init)
 	case r.state.Running:
-		if init || r.probes == nil {
+		if plain || r.probes == nil {
 			return nil
 		}
 		v := r.probes.run(ctx, c, r.state.StartedAt, w.a.now(), w.a.probe(r.id, c, w.podIP()))
@@ -303,7 +310,7 @@ func (w *worker) stepContainer(ctx context.Context, p *corev1.Pod, c *corev1.Con
 		return nil
 	case r.state.Created:
 		return w.a.engine.Start(ctx, r.id)
-	case !restarts(p.Spec.RestartPolicy, r.state.ExitCode, init):
+	case !restarts(restartPolicy(p, c), r.state.ExitCode, plain):
 		return nil
 	}
 	if until, ok := w.backoff[c.Name]; !ok {

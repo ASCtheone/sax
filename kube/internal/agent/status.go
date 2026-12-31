@@ -57,13 +57,13 @@ func (w *worker) containerStatus(p *corev1.Pod, c *corev1.Container, r *run, ini
 		started := true
 		cs.Started = &started
 		cs.State.Running = &corev1.ContainerStateRunning{StartedAt: metav1.NewTime(r.state.StartedAt.Truncate(time.Second))}
-		cs.Ready = !init && (r.probes == nil || (r.probes.started && r.probes.ready))
+		cs.Ready = (!init || isSidecar(c)) && (r.probes == nil || (r.probes.started && r.probes.ready))
 		if r.probes != nil && !r.probes.started {
 			cs.Started = new(bool)
 		}
 	case r.state.Created:
 		cs.State.Waiting = &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}
-	case restarts(p.Spec.RestartPolicy, r.state.ExitCode, init) && !w.terminal(p) && !w.failed:
+	case restarts(restartPolicy(p, c), r.state.ExitCode, init && !isSidecar(c)) && !w.terminal(p) && !w.failed:
 		// it will run again, after its back-off
 		cs.LastTerminationState.Terminated = terminated(&r.state)
 		cs.State.Waiting = &corev1.ContainerStateWaiting{Reason: "CrashLoopBackOff",
@@ -147,6 +147,9 @@ func podConditions(p *corev1.Pod, st *corev1.PodStatus, sandboxUp bool) []corev1
 	init := corev1.PodCondition{Type: corev1.PodInitialized, Status: corev1.ConditionTrue}
 	var incomplete []string
 	for _, cs := range st.InitContainerStatuses {
+		if cs.State.Running != nil && cs.Started != nil && *cs.Started && sidecarNamed(p, cs.Name) {
+			continue // a sidecar that has started
+		}
 		if t := cs.State.Terminated; t == nil || t.ExitCode != 0 {
 			incomplete = append(incomplete, cs.Name)
 		}
