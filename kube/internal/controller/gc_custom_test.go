@@ -1,10 +1,14 @@
 package controller
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
 	"fmt"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
+	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -185,4 +189,33 @@ func TestGCMoreDependents(t *testing.T) {
 	if _, err := c.client.CoreV1().Secrets("default").Get(c.ctx, "kept", metav1.GetOptions{}); err != nil {
 		t.Fatalf("a secret with an unknown owner: %v", err)
 	}
+}
+
+// TestGCPodCertificateRequests: a pod's certificate requests go with it.
+func TestGCPodCertificateRequests(t *testing.T) {
+	c := newCluster(t)
+	c.run("a")
+	p, err := c.client.CoreV1().Pods("default").Create(c.ctx, &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "web"},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "c", Image: "busybox"}}}}, metav1.CreateOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, key, _ := ed25519.GenerateKey(rand.Reader)
+	stub, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &certificatesv1.PodCertificateRequest{ObjectMeta: metav1.ObjectMeta{Name: "req-1", OwnerReferences: []metav1.OwnerReference{refTo("v1", "Pod", p)}},
+		Spec: certificatesv1.PodCertificateRequestSpec{SignerName: "e.example.com/s", PodName: "web", PodUID: p.UID, ServiceAccountName: "default",
+			ServiceAccountUID: "s", NodeName: "n", NodeUID: "n", StubPKCS10Request: stub}}
+	if _, err := c.client.CertificatesV1().PodCertificateRequests("default").Create(c.ctx, r, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.client.CoreV1().Pods("default").Delete(c.ctx, "web", metav1.DeleteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	c.gone("the pod's request", func() error {
+		_, err := c.client.CertificatesV1().PodCertificateRequests("default").Get(c.ctx, "req-1", metav1.GetOptions{})
+		return err
+	})
 }
