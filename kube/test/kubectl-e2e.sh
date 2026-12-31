@@ -129,6 +129,20 @@ check 'deployment.apps/web scaled' kubectl -n demo scale deploy web --replicas=3
 check 'successfully rolled out' kubectl -n demo rollout status deploy/web --timeout=60s
 check '3/3' kubectl -n demo get deploy web
 check 'node-1' kubectl -n demo get pods -o wide
+# events (k8.1): the scheduler's and the controllers', in kubectl get
+# events, describe and events --for, and through events.k8s.io/v1
+eventually 'Scheduled' kubectl -n demo get events
+check 'LAST SEEN' sh -c 'kubectl -n demo get events | head -n 1'
+eventually 'ScalingReplicaSet' kubectl -n demo get events
+eventually 'SuccessfulCreate' kubectl -n demo get events
+check 'replicaset/web-' kubectl -n demo get events --field-selector reason=SuccessfulCreate
+evpod=$(kubectl -n demo get pods -l app=web -o 'jsonpath={.items[0].metadata.name}')
+eventually "Successfully assigned demo/$evpod to node-1" kubectl -n demo describe pod "$evpod"
+check 'default-scheduler' kubectl -n demo describe pod "$evpod"
+check 'Scheduled' kubectl -n demo events --for "pod/$evpod"
+check 'ScalingReplicaSet' kubectl -n demo events --for deployment/web
+check 'default-scheduler' kubectl -n demo get events.v1.events.k8s.io --field-selector "regarding.name=$evpod,reason=Scheduled" -o 'jsonpath={.items[0].reportingController}'
+check "Successfully assigned demo/$evpod" kubectl -n demo get events.v1.events.k8s.io --field-selector "regarding.name=$evpod" -o 'jsonpath={.items[*].note}'
 check 'deployment.apps/web image updated' kubectl -n demo set image deploy/web nginx=nginx:1.28
 check 'successfully rolled out' kubectl -n demo rollout status deploy/web --timeout=60s
 check '3 nginx:1.28' kubectl -n demo get deploy web -o 'jsonpath={.spec.replicas} {.spec.template.spec.containers[0].image}'
