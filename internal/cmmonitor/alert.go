@@ -26,6 +26,14 @@ const (
 	KindDiskOK      Kind = "disk_ok"      // free space is back
 	KindUnitFailed  Kind = "unit_failed"  // a systemd unit failed (sax-alert@)
 	KindTest        Kind = "test"         // sax cm monitor test
+
+	// a sax k cluster's (--kubeconfig)
+	KindNodeNotReady Kind = "node_not_ready" // a node is NotReady
+	KindNodeReady    Kind = "node_ready"     // a NotReady node is Ready again
+	KindCrashLoop    Kind = "crash_loop"     // a pod's container is in CrashLoopBackOff
+	KindPodOOM       Kind = "pod_oom"        // a pod's container was killed for memory
+	KindPodPending   Kind = "pod_pending"    // a pod is Pending past --k-pending-after
+	KindJobFailed    Kind = "job_failed"     // a Job failed
 )
 
 // Severity orders alerts for the receivers that have priorities.
@@ -47,6 +55,7 @@ type Alert struct {
 	Text      string    `json:"text"`
 	Container string    `json:"container,omitempty"` // name
 	Project   string    `json:"project,omitempty"`   // compose project
+	Object    string    `json:"object,omitempty"`    // a cluster's node/NAME, pod/NS/NAME or job/NS/NAME
 	Host      string    `json:"host,omitempty"`
 	Time      time.Time `json:"time"`
 	// Suppressed counts the alerts of the same kind and container the
@@ -57,11 +66,12 @@ type Alert struct {
 // severityOf is kind's severity.
 func severityOf(k Kind) Severity {
 	switch k {
-	case KindDie, KindOOM, KindRestartLoop, KindEngineDown, KindUnitFailed:
+	case KindDie, KindOOM, KindRestartLoop, KindEngineDown, KindUnitFailed,
+		KindNodeNotReady, KindCrashLoop, KindPodOOM, KindJobFailed:
 		return SevCritical
-	case KindUnhealthy, KindDiskLow:
+	case KindUnhealthy, KindDiskLow, KindPodPending:
 		return SevWarning
-	case KindHealthy, KindEngineUp, KindDiskOK:
+	case KindHealthy, KindEngineUp, KindDiskOK, KindNodeReady:
 		return SevResolved
 	}
 	return SevInfo
@@ -73,7 +83,12 @@ func newAlert(k Kind, at time.Time, title, text string) Alert {
 }
 
 // key identifies what the rate limit counts together.
-func (a Alert) key() string { return string(a.Kind) + "/" + a.Container }
+func (a Alert) key() string {
+	if a.Object != "" {
+		return string(a.Kind) + "/" + a.Object + "/" + a.Container
+	}
+	return string(a.Kind) + "/" + a.Container
+}
 
 // withSuppressed is a copy of a carrying a count of held-back alerts.
 func (a Alert) withSuppressed(n int) Alert {

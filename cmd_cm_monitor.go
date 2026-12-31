@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/asc/sax/internal/cmmonitor"
+	"github.com/asc/sax/internal/kctl"
 )
 
 const cmMonitorUsage = `usage: sax cm monitor [flags]        watch the engine: alert webhooks, serve /health and /metrics
@@ -25,6 +26,9 @@ const cmMonitorUsage = `usage: sax cm monitor [flags]        watch the engine: a
 Alerts: a container that exits non-zero (not after docker stop/kill/rm -f),
 runs out of memory, turns unhealthy (and healthy again) or restarts in a
 loop; the engine not answering (and back); low disk under the engine root.
+With a sax k cluster (--kubeconfig, by default sax k's admin kubeconfig if
+there is one): a node NotReady (and Ready again), a pod in CrashLoopBackOff,
+killed for memory or Pending past --k-pending-after, and a failed Job.
 One alert per container and kind per --cooldown; the rest are counted and
 summarised. GET /health answers 503 when the engine is down, a watched
 container is unhealthy or the disk is low.
@@ -132,6 +136,20 @@ func cmMonitorTest(ctx context.Context, cfg cmmonitor.Config, host string, stdou
 	return 0
 }
 
+// monitorCluster is the sax k cluster --kubeconfig names, nil for none.
+func monitorCluster(cfg cmmonitor.Config, logger *log.Logger) cmmonitor.Cluster {
+	home, _ := os.UserHomeDir()
+	kc := cmmonitor.ResolveKubeconfig(cfg.Kubeconfig, home, func(p string) bool {
+		_, err := os.Stat(p)
+		return err == nil
+	})
+	if kc == "" {
+		return nil
+	}
+	logger.Printf("watching the sax k cluster of %s (nodes, pods, jobs)", kc)
+	return kctl.New(kctl.Target{Kubeconfig: kc})
+}
+
 // cmMonitorRun watches the engine until a signal.
 func cmMonitorRun(ctx context.Context, cfg cmmonitor.Config, host string, stderr io.Writer) int {
 	logger := log.New(stderr, "sax cm monitor: ", 0)
@@ -147,6 +165,7 @@ func cmMonitorRun(ctx context.Context, cfg cmmonitor.Config, host string, stderr
 	n.Start(ctx)
 	m := cmmonitor.New(cfg, cmmonitor.Deps{
 		Engine: cmmonitor.NewSocketEngine(cfg.Engine, cfg.Project), Sink: n, Logf: logger.Printf, Host: host,
+		Cluster: monitorCluster(cfg, logger),
 	})
 	scope := "all containers"
 	if cfg.Project != "" {
