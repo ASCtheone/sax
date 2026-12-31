@@ -101,7 +101,7 @@ func (w *worker) status(p *corev1.Pod) corev1.PodStatus {
 	if st.Phase == corev1.PodSucceeded || st.Phase == corev1.PodFailed {
 		allReady = false
 	}
-	sandboxUp := w.sandbox != nil && w.sandbox.state.Running || w.vm
+	sandboxUp := w.sandbox != nil && w.sandbox.state.Running
 	conds := []struct {
 		t  corev1.PodConditionType
 		ok bool

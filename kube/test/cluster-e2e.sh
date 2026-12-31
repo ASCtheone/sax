@@ -217,6 +217,9 @@ if [ "$(grep -v '^pod ' "$work/attach.out")" != "got hello" ]; then
 fi
 say "port-forward and attach"
 
+# 6a. VM=1: a micro-VM pod of two containers in one VM (k5.7)
+[ -z "${VM:-}" ] || . "$(dirname "$0")/e2e-vm-pods.sh"
+
 # 7. a DaemonSet runs a pod on every node and rolls a new image out
 # node by node; rollout history and undo work on it
 cat <<'YAML' | k apply -f - >/dev/null

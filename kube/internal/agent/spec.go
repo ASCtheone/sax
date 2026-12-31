@@ -91,8 +91,6 @@ func hostname(p *corev1.Pod) string {
 }
 
 // containerSpec is one of the pod's containers, in the sandbox's network.
-// A micro-VM pod's container (sandboxID "") has the pod's network itself,
-// in its own VM.
 func containerSpec(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.Container, sandboxID, podIP string, attempt int, init bool) (ContainerSpec, error) {
 	env, err := environment(ctx, objs, p, c, podIP)
 	if err != nil {
@@ -106,10 +104,6 @@ func containerSpec(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.C
 	s := ContainerSpec{
 		Image: c.Image, Env: env, WorkingDir: c.WorkingDir, Labels: labelsFor(p, c.Name, attempt, init),
 		NetworkMode: "container:" + sandboxID, IpcMode: "container:" + sandboxID, Tty: c.TTY, Stdin: c.Stdin, StdinOnce: c.StdinOnce,
-	}
-	if sandboxID == "" {
-		s.NetworkMode, s.IpcMode, s.Isolation, s.Hostname = "", "", "vm", hostname(p)
-		s.Ports = hostPorts([]corev1.Container{*c})
 	}
 	if len(c.Command) > 0 {
 		s.Entrypoint = expandAll(c.Command, vars)

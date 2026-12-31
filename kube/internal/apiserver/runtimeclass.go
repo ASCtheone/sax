@@ -140,20 +140,22 @@ func (s *Server) admitPod(obj runtime.Object) error {
 	return nil
 }
 
-// saxvmLimits is what a micro-VM pod can't have yet: each container runs
-// in its own VM, which shares no network or process space.
+// saxvmLimits is what a micro-VM pod can't have: the pod runs in its own
+// VM, which shares nothing with the node.
 func saxvmLimits(p *corev1.Pod) field.ErrorList {
 	spec := field.NewPath("spec")
 	var errs field.ErrorList
-	if n := len(p.Spec.Containers); n > 1 {
-		errs = append(errs, field.Invalid(spec.Child("containers"), n, "a saxvm pod has one container for now: each runs in its own micro-VM"))
-	}
 	if p.Spec.HostNetwork || p.Spec.HostPID || p.Spec.HostIPC {
 		errs = append(errs, field.Forbidden(spec, "a saxvm pod can't share the node's network, PIDs or IPC"))
 	}
-	for i, c := range p.Spec.Containers {
-		if sc := c.SecurityContext; sc != nil && sc.Privileged != nil && *sc.Privileged {
-			errs = append(errs, field.Forbidden(spec.Child("containers").Index(i).Child("securityContext", "privileged"), "a saxvm pod can't be privileged"))
+	for _, cs := range []struct {
+		field string
+		list  []corev1.Container
+	}{{"initContainers", p.Spec.InitContainers}, {"containers", p.Spec.Containers}} {
+		for i, c := range cs.list {
+			if sc := c.SecurityContext; sc != nil && sc.Privileged != nil && *sc.Privileged {
+				errs = append(errs, field.Forbidden(spec.Child(cs.field).Index(i).Child("securityContext", "privileged"), "a saxvm pod can't be privileged"))
+			}
 		}
 	}
 	return errs
