@@ -106,7 +106,7 @@ func (w *worker) recordTermination(ctx context.Context, p *corev1.Pod, r *run, i
 // recordTerminations records the termination messages of the pod's
 // runs that have finished.
 func (w *worker) recordTerminations(ctx context.Context, p *corev1.Pod) {
-	for i, runs := range []map[string]*run{w.main, w.inits} {
+	for i, runs := range []map[string]*run{w.main, w.inits, w.eph} {
 		for _, r := range runs {
 			w.recordTermination(ctx, p, r, i == 1)
 		}

@@ -103,6 +103,9 @@ func podContainer(p *corev1.Pod, name string) (string, error) {
 			names = append(names, c.Name)
 		}
 	}
+	for _, c := range p.Spec.EphemeralContainers {
+		names = append(names, c.Name)
+	}
 	switch {
 	case name != "":
 		for _, n := range names {

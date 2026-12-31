@@ -35,8 +35,8 @@ type worker struct {
 	uid types.UID
 	vol *volumes
 
-	sandbox     *run
-	inits, main map[string]*run
+	sandbox          *run
+	inits, main, eph map[string]*run // eph: the ephemeral containers
 	// waiting is why a container isn't running yet (an image pull
 	// failure, a bad config), and backoff when it may try again
 	waiting map[string]corev1.ContainerStateWaiting
@@ -56,7 +56,7 @@ type worker struct {
 }
 
 func newWorker(a *Agent, uid types.UID) *worker {
-	return &worker{a: a, uid: uid, vol: newVolumes(a.engine, a.objs, a.allocatable), inits: map[string]*run{}, main: map[string]*run{},
+	return &worker{a: a, uid: uid, vol: newVolumes(a.engine, a.objs, a.allocatable), inits: map[string]*run{}, main: map[string]*run{}, eph: map[string]*run{},
 		waiting: map[string]corev1.ContainerStateWaiting{}, backoff: map[string]time.Time{}}
 }
 
@@ -71,6 +71,10 @@ func (w *worker) adopt(states []ContainerState) {
 		case name == sandboxName:
 			if w.sandbox == nil || attempt > w.sandbox.attempt {
 				w.sandbox = r
+			}
+		case st.Labels[ephemeralLabel] == "true":
+			if old := w.eph[name]; old == nil || attempt > old.attempt {
+				w.eph[name] = r
 			}
 		case st.Labels[initLabel] == "true":
 			if old := w.inits[name]; old == nil || attempt > old.attempt {
@@ -161,6 +165,9 @@ func (w *worker) refresh(ctx context.Context) error {
 	for _, r := range w.main {
 		runs = append(runs, r)
 	}
+	for _, r := range w.eph {
+		runs = append(runs, r)
+	}
 	for _, r := range runs {
 		if r == nil {
 			continue
@@ -194,7 +201,7 @@ func (w *worker) step(ctx context.Context, p *corev1.Pod) error {
 			return err
 		}
 	}
-	return nil
+	return w.stepEphemeral(ctx, p)
 }
 
 // ensureSandbox starts the pod's sandbox, again (with every container) if
@@ -372,6 +379,9 @@ func (w *worker) start(ctx context.Context, p *corev1.Pod, c *corev1.Container, 
 		return fmt.Errorf("container %s's termination message file: %w", c.Name, err)
 	}
 	spec = withTermination(spec, c, msgFile)
+	if isEphemeral(p, c.Name) {
+		spec.Labels[ephemeralLabel] = "true"
+	}
 	old := runs[c.Name]
 	id, err := w.a.engine.Create(ctx, containerName(p, c.Name, attempt), spec)
 	if err == nil {
@@ -478,7 +488,7 @@ func (w *worker) terminate(ctx context.Context, p *corev1.Pod) (bool, error) {
 // removeAll stops (within grace) and removes every container of the pod
 // (nil: gone) but the sandbox.
 func (w *worker) removeAll(ctx context.Context, p *corev1.Pod, grace time.Duration) error {
-	for i, runs := range []map[string]*run{w.main, w.inits} {
+	for i, runs := range []map[string]*run{w.main, w.inits, w.eph} {
 		for name, r := range runs {
 			if r.state.Running {
 				w.killing(p, name, i == 1)

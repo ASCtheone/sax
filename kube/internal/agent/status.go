@@ -105,6 +105,7 @@ func (w *worker) status(p *corev1.Pod) corev1.PodStatus {
 		c := &p.Spec.Containers[i]
 		st.ContainerStatuses = append(st.ContainerStatuses, w.containerStatus(p, c, w.main[c.Name], false))
 	}
+	st.EphemeralContainerStatuses = w.ephemeralStatuses(p)
 	st.Phase = w.phase(p, st.ContainerStatuses)
 	sandboxUp := w.sandbox != nil && w.sandbox.state.Running
 	for _, c := range p.Status.Conditions {

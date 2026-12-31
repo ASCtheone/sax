@@ -35,7 +35,7 @@ func (w *worker) exceedDeadline(ctx context.Context, p *corev1.Pod) error {
 	w.reason, w.message = reasonDeadlineExceeded, messageDeadlineExceeded
 	w.a.recorder().Event(p, corev1.EventTypeNormal, reasonDeadlineExceeded, messageDeadlineExceeded)
 	grace := w.a.grace(p)
-	for i, runs := range []map[string]*run{w.main, w.inits} {
+	for i, runs := range []map[string]*run{w.main, w.inits, w.eph} {
 		for name, r := range runs {
 			if !r.state.Running {
 				continue
