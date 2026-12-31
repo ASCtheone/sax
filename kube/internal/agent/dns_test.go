@@ -50,6 +50,28 @@ func TestResolvConf(t *testing.T) {
 	}
 }
 
+// A pod with a hostname and subdomain has its FQDN in /etc/hosts, as
+// kubelet writes it: the sandbox's domain.
+func TestPodDomain(t *testing.T) {
+	for _, c := range []struct {
+		spec corev1.PodSpec
+		want string
+	}{
+		{corev1.PodSpec{Hostname: "q", Subdomain: "svc-a"}, "svc-a.ns.svc.cluster.local"},
+		{corev1.PodSpec{Subdomain: "svc-a"}, "svc-a.ns.svc.cluster.local"}, // the pod's name is its hostname
+		{corev1.PodSpec{Hostname: "q"}, ""},
+		{corev1.PodSpec{Hostname: "q", Subdomain: "svc-a", HostNetwork: true}, ""}, // the node's names
+	} {
+		p := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "p", Namespace: "ns"}, Spec: c.spec}
+		if got := podDomain(p, "cluster.local"); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.spec, got, c.want)
+		}
+	}
+	if got := podDomain(&corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "ns"}, Spec: corev1.PodSpec{Subdomain: "s"}}, ""); got != "s.ns.svc.cluster.local" {
+		t.Errorf("default domain: %q", got)
+	}
+}
+
 // The cluster DNS forwards to the node's resolvers; to its loopback ones
 // only when it has no other (Docker's embedded one, in a node container).
 func TestUpstreams(t *testing.T) {

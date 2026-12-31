@@ -75,6 +75,7 @@ type ContainerSpec struct {
 	User        string
 	Labels      map[string]string
 	Hostname    string // the sandbox's
+	Domainname  string // the sandbox's hostname's domain: its FQDN in /etc/hosts
 	NetworkMode string // the sandbox's network: "" (the engine's default) or container:ID
 	IpcMode     string
 	Binds       []string          // SRC:DST[:ro], a named volume or a host path

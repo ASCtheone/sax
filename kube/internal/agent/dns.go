@@ -169,6 +169,19 @@ func (a *Agent) resolvConf(p *corev1.Pod) string {
 	return b.String()
 }
 
+// podDomain is the domain of a pod's hostname: with a subdomain,
+// SUBDOMAIN.NS.svc.DOMAIN, so that /etc/hosts has its FQDN as kubelet
+// writes it; "" without one, or on the node's network.
+func podDomain(p *corev1.Pod, clusterDomain string) string {
+	if p.Spec.Subdomain == "" || p.Spec.HostNetwork {
+		return ""
+	}
+	if clusterDomain == "" {
+		clusterDomain = clusterdns.DefaultDomain
+	}
+	return p.Spec.Subdomain + "." + p.Namespace + ".svc." + clusterDomain
+}
+
 // mergeOption sets an option, replacing one of its name.
 func mergeOption(opts []string, opt string) []string {
 	name, _, _ := strings.Cut(opt, ":")
