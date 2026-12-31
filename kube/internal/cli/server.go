@@ -146,7 +146,7 @@ func server(ctx context.Context, args []string, e Env) error {
 		}
 		defer stop()
 	}
-	h := apiserver.Authenticated(srv.Handler())
+	h := srv.Authenticated(srv.Handler())
 	api.Store(&h)
 	fmt.Fprintf(e.ErrOut, "sax k server %s: serving on https://%s, kubeconfig in %s (sax k kubeconfig)\n",
 		e.Build.Version, l.Addr(), filepath.Join(*dir, kubeconfigFile))
@@ -219,7 +219,9 @@ func startControllers(ctx context.Context, srv *apiserver.Server, o controller.O
 	ctx, cancel := context.WithCancel(ctx)
 	pipe := apiserver.NewPipeListener()
 	served := make(chan error, 1)
-	go func() { served <- apiserver.Serve(serveCtx, pipe, &http.Server{Handler: srv.Handler()}) }()
+	go func() {
+		served <- apiserver.Serve(serveCtx, pipe, &http.Server{Handler: apiserver.AsUser(srv.Handler(), apiserver.InternalUser)})
+	}()
 	client, err := kubernetes.NewForConfig(controller.Config(pipe.DialContext))
 	if err != nil {
 		cancel()
