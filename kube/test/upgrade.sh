@@ -65,7 +65,8 @@ probe_start
 for n in $nodes; do
 	install_new "$n"
 	on "$n" 'systemctl restart sax-k-server'
-	until_ok 120 "node-$n's server on $to" "[ \"\$(server_commit $n)\" = $new_commit ]"
+	until_ok 120 "node-$n's server on $to" \
+		"kubectl --kubeconfig $work/kubeconfig-$n get --raw /version | tr -d ' \n' | grep -q '\"gitCommit\":\"$new_commit\"'"
 	until_ok 60 "node-$n's server ready" "kubectl --kubeconfig $work/kubeconfig-$n get --raw /readyz"
 	until_ok 60 "3 servers, one leading, after node-$n's" \
 		"[ \$(docker exec $(node "$n") sax k members | grep -c ' https://') = 3 ] && [ \$(docker exec $(node "$n") sax k members | grep -c ' leader ') = 1 ]"
