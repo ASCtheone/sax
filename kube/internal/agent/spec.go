@@ -163,12 +163,7 @@ func containerSpec(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.C
 	if len(c.Args) > 0 {
 		s.Cmd = expandAll(c.Args, vars)
 	}
-	if q, ok := c.Resources.Limits[corev1.ResourceCPU]; ok {
-		s.NanoCPUs = q.MilliValue() * 1_000_000
-	}
-	if q, ok := c.Resources.Limits[corev1.ResourceMemory]; ok {
-		s.Memory = q.Value()
-	}
+	s.Resources = cgroupResources(c.Resources)
 	if sc := c.SecurityContext; sc != nil {
 		s.Privileged = sc.Privileged != nil && *sc.Privileged
 		s.ReadOnly = sc.ReadOnlyRootFilesystem != nil && *sc.ReadOnlyRootFilesystem

@@ -53,6 +53,17 @@ type Engine interface {
 	// EnsureNetwork makes the bridge network n unless it is there; one by
 	// its name with another subnet is replaced, if no container is on it.
 	EnsureNetwork(ctx context.Context, n NetworkSpec) error
+	// Update sets a container's CPU and memory limits, running or not
+	// (docker update): the set fields of r; a zero one stays as it was.
+	Update(ctx context.Context, id string, r Resources) error
+}
+
+// Resources are a container's cgroup limits, as Docker's.
+type Resources struct {
+	NanoCPUs   int64 // the CPU quota (cpu.max), in billionths of a CPU
+	CPUShares  int64 // the CPU weight (cpu.weight), in cgroup v1 shares
+	Memory     int64 // memory.max, bytes
+	MemorySwap int64 // memory and swap, bytes: Memory for no swap
 }
 
 // ErrNotFound is a container, image or volume the engine doesn't have.
@@ -83,11 +94,10 @@ type ContainerSpec struct {
 	Binds       []string          // SRC:DST[:ro], a named volume or a host path
 	Tmpfs       map[string]string // path: options
 	Ports       []HostPort        // published on the node (the sandbox's)
-	NanoCPUs    int64
-	Memory      int64
-	Privileged  bool
-	Isolation   string // "vm": in a micro-VM (a pod's sandbox boots it, its containers join)
-	ReadOnly    bool
+	Resources
+	Privileged bool
+	Isolation  string // "vm": in a micro-VM (a pod's sandbox boots it, its containers join)
+	ReadOnly   bool
 	// Sysctls are namespaced kernel parameters, set in its namespaces
 	Sysctls map[string]string
 	// SecurityOpt are Docker's --security-opt: no-new-privileges

@@ -234,7 +234,7 @@ func (d *dockerEngine) Create(ctx context.Context, name string, s ContainerSpec)
 		"OpenStdin": s.Stdin, "StdinOnce": s.StdinOnce, "AttachStdin": false,
 		"HostConfig": map[string]any{
 			"NetworkMode": s.NetworkMode, "IpcMode": s.IpcMode, "Binds": s.Binds, "Tmpfs": s.Tmpfs,
-			"PortBindings": bindings, "NanoCpus": s.NanoCPUs, "Memory": s.Memory, "Privileged": s.Privileged,
+			"PortBindings": bindings, "NanoCpus": s.NanoCPUs, "CpuShares": s.CPUShares, "Memory": s.Memory, "MemorySwap": s.MemorySwap, "Privileged": s.Privileged,
 			"ReadonlyRootfs": s.ReadOnly, "Isolation": s.Isolation, "Sysctls": s.Sysctls, "SecurityOpt": s.SecurityOpt, "GroupAdd": s.GroupAdd,
 		},
 	}
@@ -243,6 +243,11 @@ func (d *dockerEngine) Create(ctx context.Context, name string, s ContainerSpec)
 		return "", err
 	}
 	return out.ID, nil
+}
+
+func (d *dockerEngine) Update(ctx context.Context, id string, r Resources) error {
+	body := map[string]any{"NanoCpus": r.NanoCPUs, "CpuShares": r.CPUShares, "Memory": r.Memory, "MemorySwap": r.MemorySwap}
+	return d.call(ctx, http.MethodPost, "/containers/"+id+"/update", nil, body, nil)
 }
 
 func (d *dockerEngine) Start(ctx context.Context, id string) error {

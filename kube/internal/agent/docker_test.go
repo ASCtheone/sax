@@ -232,7 +232,7 @@ func (d *dockerAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(404)
 		reply(map[string]string{"message": "no such volume"})
 	case key == "POST /containers/c1/start", key == "POST /containers/c1/stop", key == "DELETE /containers/c1",
-		key == "POST /exec/e1/start", key == "POST /volumes/create", key == "DELETE /volumes/v1":
+		key == "POST /exec/e1/start", key == "POST /containers/c1/update", key == "POST /volumes/create", key == "DELETE /volumes/v1":
 		w.WriteHeader(204)
 	default:
 		w.WriteHeader(500)
@@ -269,15 +269,22 @@ func TestDockerEngine(t *testing.T) {
 		t.Errorf("has %v %v", have, err)
 	}
 	id, err := e.Create(ctx, "k8s_x", ContainerSpec{Image: "app", Env: []string{"A=1"}, NetworkMode: "container:s", Hostname: "h", Domainname: "sub.ns.svc.cluster.local",
-		Ports: []HostPort{{ContainerPort: 80, HostPort: 8080, Protocol: "TCP"}}, Memory: 64 << 20, Stdin: true, StdinOnce: true})
+		Ports: []HostPort{{ContainerPort: 80, HostPort: 8080, Protocol: "TCP"}}, Resources: Resources{Memory: 64 << 20, MemorySwap: 64 << 20, CPUShares: 2}, Stdin: true, StdinOnce: true})
 	if err != nil || id != "c1" {
 		t.Fatalf("create %q %v", id, err)
 	}
 	body := d.body["POST /containers/create"]
 	hc := body["HostConfig"].(map[string]any)
 	if hc["NetworkMode"] != "container:s" || hc["PortBindings"].(map[string]any)["80/tcp"] == nil || body["Image"] != "app" ||
-		body["OpenStdin"] != true || body["StdinOnce"] != true || body["Hostname"] != "h" || body["Domainname"] != "sub.ns.svc.cluster.local" {
+		body["OpenStdin"] != true || body["StdinOnce"] != true || body["Hostname"] != "h" || body["Domainname"] != "sub.ns.svc.cluster.local" ||
+		hc["MemorySwap"] != float64(64<<20) || hc["CpuShares"] != float64(2) {
 		t.Errorf("create body %v", body)
+	}
+	if err := e.Update(ctx, "c1", Resources{NanoCPUs: 25_000_000, CPUShares: 25, Memory: 50 << 20, MemorySwap: 50 << 20}); err != nil {
+		t.Fatal(err)
+	}
+	if upd := d.body["POST /containers/c1/update"]; upd["NanoCpus"] != float64(25_000_000) || upd["CpuShares"] != float64(25) || upd["Memory"] != float64(50<<20) {
+		t.Errorf("update body %v", upd)
 	}
 	var apiErr *apiError
 	if _, err := e.Create(ctx, "taken", ContainerSpec{}); !errors.As(err, &apiErr) || apiErr.Status != 409 || !strings.Contains(err.Error(), "name in use") {
