@@ -163,6 +163,22 @@ func TestPodNetwork(t *testing.T) {
 		}
 		return nil
 	})
+	// a host port: the node's iptables publish it, not the engine
+	hp := simple("hp", "app")
+	hp.Spec.Containers[0].Ports = []corev1.ContainerPort{{ContainerPort: 80, HostPort: 8080, HostIP: "127.0.0.1", Protocol: corev1.ProtocolTCP}}
+	e.create(hp)
+	hpPod := e.waitPod("hp", "running", phase(corev1.PodRunning))
+	e.eventually("the host port's rule", func() error {
+		if nat := hn.lastTables().NAT; !strings.Contains(nat, "--dport 8080 -d 127.0.0.1/32 -j DNAT --to-destination "+hpPod.Status.PodIP+":80") {
+			return fmt.Errorf("nat %s", nat)
+		}
+		return nil
+	})
+	for _, s := range e.engine.running(sandboxName) {
+		if len(s.Ports) != 0 {
+			t.Errorf("the engine publishes %v", s.Ports)
+		}
+	}
 }
 
 func TestPodNetworkDown(t *testing.T) {

@@ -65,8 +65,9 @@ type endpoint struct {
 
 // Rules are the node's rules for svcs and their slices; podCIDR is the
 // node's pods': what else reaches a cluster IP is masqueraded, so that
-// replies come back through this node.
-func Rules(svcs []*corev1.Service, eps []*discoveryv1.EndpointSlice, podCIDR netip.Prefix) Tables {
+// replies come back through this node. hostPorts are the node's pods' host
+// ports (PodHostPorts), first: they take the node's own addresses.
+func Rules(svcs []*corev1.Service, eps []*discoveryv1.EndpointSlice, podCIDR netip.Prefix, hostPorts ...HostPort) Tables {
 	byService := map[string][]*discoveryv1.EndpointSlice{}
 	for _, es := range eps {
 		key := es.Namespace + "/" + es.Labels[discoveryv1.LabelServiceName]
@@ -78,7 +79,10 @@ func Rules(svcs []*corev1.Service, eps []*discoveryv1.EndpointSlice, podCIDR net
 	})
 	t := Tables{Chains: map[string]bool{}}
 	var natChains, nat, filter []string
-	natChains = append(natChains, ServicesChain, NodePortsChain, MarkChain, PostroutingChain)
+	natChains = append(natChains, ServicesChain, NodePortsChain, MarkChain, PostroutingChain, HostPortsChain)
+	nat = append(nat, rule(ServicesChain, "-m", "comment", "--comment", `"sax k host ports"`, "-m", "addrtype", "--dst-type", "LOCAL",
+		"-j", HostPortsChain))
+	nat = append(nat, hostPortRules(hostPorts)...)
 	nat = append(nat,
 		rule(MarkChain, "-j", "MARK", "--or-mark", masqMark),
 		rule(PostroutingChain, "-m", "mark", "!", "--mark", masqMark+"/"+masqMark, "-j", "RETURN"),

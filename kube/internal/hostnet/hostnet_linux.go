@@ -60,6 +60,11 @@ func (h *hostNet) Up(ctx context.Context) (agent.Tunnel, error) {
 	if err := os.WriteFile("/proc/sys/net/ipv4/ip_forward", []byte("1"), 0o644); err != nil {
 		return agent.Tunnel{}, fmt.Errorf("enable IP forwarding: %w", err)
 	}
+	// host ports on 127.0.0.1 (and node ports there): DNAT from loopback
+	// to a pod, as kube-proxy and CNI's portmap set it
+	if err := os.WriteFile("/proc/sys/net/ipv4/conf/all/route_localnet", []byte("1"), 0o644); err != nil {
+		h.cfg.Logf("route_localnet: %v (host ports on 127.0.0.1 may fail)", err)
+	}
 	// pods reaching services on the same bridge: their replies go
 	// through iptables too, to be translated back
 	// (br_netfilter: a module, or built in, which modprobe can't load)

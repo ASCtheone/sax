@@ -196,6 +196,9 @@ func (w *worker) ensureSandbox(ctx context.Context, p *corev1.Pod) error {
 	}
 	sb := sandboxSpec(p, w.a.opts.PauseImage, attempt)
 	sb.Domainname = podDomain(p, w.a.opts.ClusterDomain)
+	if w.a.opts.PodNetwork != nil {
+		sb.Ports = nil // the node's iptables publish them (startServices): by address and protocol
+	}
 	sb.NetworkMode = w.a.podNet
 	if w.vm {
 		sb = vmSandbox(sb, p) // the sandbox boots the pod's VM
