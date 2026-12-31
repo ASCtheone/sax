@@ -387,31 +387,40 @@ func (s *Server) delete(w http.ResponseWriter, r *http.Request, t target) {
 		writeStatus(w, err)
 		return
 	}
+	obj, whole, err := s.deleteObject(t, pre, policy, grace, o)
+	if err != nil {
+		writeStatus(w, err)
+		return
+	}
+	if whole {
+		s.writeObject(w, r, t.res, http.StatusOK, obj)
+		return
+	}
+	m, _ := meta.Accessor(obj)
+	writeJSON(w, http.StatusOK, &metav1.Status{
+		TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}, Status: metav1.StatusSuccess,
+		Details: &metav1.StatusDetails{Name: t.name, Group: t.res.gvk.Group, Kind: t.res.plural, UID: m.GetUID()}})
+}
+
+// deleteObject deletes t's object and returns it; whole: the answer is
+// the object itself (a pod its node still stops, a terminating
+// namespace), not a Status.
+func (s *Server) deleteObject(t target, pre *metav1.Preconditions, policy metav1.DeletionPropagation, grace *int64, o writeOptions) (runtime.Object, bool, error) {
 	if t.res.plural == "pods" && t.res.gvk.Group == "" {
 		obj, going, err := s.terminatePod(t, pre, grace, o)
-		if err != nil {
-			writeStatus(w, err)
-			return
-		}
-		if going { // its node stops it, then deletes it
-			s.writeObject(w, r, t.res, http.StatusOK, obj)
-			return
+		if err != nil || going { // its node stops it, then deletes it
+			return obj, true, err
 		}
 	}
 	if t.res.plural == "namespaces" && t.res.gvk.Group == "" {
 		obj, err := s.deleteNamespace(t, pre, o)
-		if err != nil {
-			writeStatus(w, err)
-			return
-		}
-		s.writeObject(w, r, t.res, http.StatusOK, obj)
-		return
+		return obj, true, err
 	}
 	isCRD := t.res == s.crdResource()
 	if isCRD {
+		var err error
 		if pre, err = s.emptyCRD(t, pre, o); err != nil {
-			writeStatus(w, err)
-			return
+			return nil, false, err
 		}
 	}
 	o.orphan = policy == metav1.DeletePropagationOrphan
@@ -419,14 +428,7 @@ func (s *Server) delete(w http.ResponseWriter, r *http.Request, t target) {
 	if err == nil && isCRD && !o.dryRun {
 		err = s.crdDeleted(obj)
 	}
-	if err != nil {
-		writeStatus(w, err)
-		return
-	}
-	m, _ := meta.Accessor(obj)
-	writeJSON(w, http.StatusOK, &metav1.Status{
-		TypeMeta: metav1.TypeMeta{Kind: "Status", APIVersion: "v1"}, Status: metav1.StatusSuccess,
-		Details: &metav1.StatusDetails{Name: t.name, Group: t.res.gvk.Group, Kind: t.res.plural, UID: m.GetUID()}})
+	return obj, false, err
 }
 
 // propagationPolicies are what a delete may ask for. Foreground is

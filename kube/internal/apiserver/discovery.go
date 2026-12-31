@@ -85,44 +85,41 @@ func (s *Server) resourceList(w http.ResponseWriter, r *http.Request) {
 		if res.gvk.GroupVersion() != gv {
 			continue
 		}
-		v := verbs
-		if res.verbs != nil {
-			v = res.verbs
-		}
 		list.APIResources = append(list.APIResources, metav1.APIResource{
 			Name: res.plural, SingularName: res.singular, Namespaced: res.namespaced, Kind: res.gvk.Kind,
-			Verbs: v, ShortNames: res.shortNames, Categories: res.categories,
+			Verbs: res.discoveryVerbs(), ShortNames: res.shortNames, Categories: res.categories,
 		})
 		for _, sub := range res.subresources() {
-			ar := metav1.APIResource{Name: res.plural + "/" + sub, Namespaced: res.namespaced, Kind: res.gvk.Kind, Verbs: subresourceVerbs}
-			if k, ok := res.subKinds[sub]; ok {
-				ar.Group, ar.Version, ar.Kind, ar.Verbs = k.Group, k.Version, k.Kind, k.Verbs
-			}
-			if sub == "binding" {
-				ar.Kind, ar.Verbs = "Binding", metav1.Verbs{"create"}
-			}
-			if sub == "eviction" {
-				ar.Group, ar.Version, ar.Kind, ar.Verbs = policyv1.GroupName, "v1", "Eviction", metav1.Verbs{"create"}
-			}
-			if sub == "attach" {
-				ar.Kind, ar.Verbs = "PodAttachOptions", metav1.Verbs{"create", "get"}
-			}
-			if sub == "portforward" {
-				ar.Kind, ar.Verbs = "PodPortForwardOptions", metav1.Verbs{"create", "get"}
-			}
-			if sub == "exec" {
-				ar.Kind, ar.Verbs = "PodExecOptions", metav1.Verbs{"create", "get"}
-			}
-			if sub == "log" {
-				ar.Kind, ar.Verbs = "Pod", metav1.Verbs{"get"}
-			}
-			if sub == "scale" {
-				ar.Group, ar.Version, ar.Kind = autoscalingv1.GroupName, "v1", "Scale"
-			}
-			list.APIResources = append(list.APIResources, ar)
+			list.APIResources = append(list.APIResources, res.subresourceInfo(sub))
 		}
 	}
 	writeJSON(w, http.StatusOK, list)
+}
+
+// subresourceInfo is res's subresource sub as discovery lists it: its
+// kind (Group and Version set when another group's) and verbs.
+func (res *resource) subresourceInfo(sub string) metav1.APIResource {
+	ar := metav1.APIResource{Name: res.plural + "/" + sub, Namespaced: res.namespaced, Kind: res.gvk.Kind, Verbs: subresourceVerbs}
+	if k, ok := res.subKinds[sub]; ok {
+		ar.Group, ar.Version, ar.Kind, ar.Verbs = k.Group, k.Version, k.Kind, k.Verbs
+	}
+	switch sub {
+	case "binding":
+		ar.Kind, ar.Verbs = "Binding", metav1.Verbs{"create"}
+	case "eviction":
+		ar.Group, ar.Version, ar.Kind, ar.Verbs = policyv1.GroupName, "v1", "Eviction", metav1.Verbs{"create"}
+	case "attach":
+		ar.Kind, ar.Verbs = "PodAttachOptions", metav1.Verbs{"create", "get"}
+	case "portforward":
+		ar.Kind, ar.Verbs = "PodPortForwardOptions", metav1.Verbs{"create", "get"}
+	case "exec":
+		ar.Kind, ar.Verbs = "PodExecOptions", metav1.Verbs{"create", "get"}
+	case "log":
+		ar.Kind, ar.Verbs = "Pod", metav1.Verbs{"get"}
+	case "scale":
+		ar.Group, ar.Version, ar.Kind = autoscalingv1.GroupName, "v1", "Scale"
+	}
+	return ar
 }
 
 // openAPIKey is gv's path in /openapi/v3: api/v1, apis/GROUP/VERSION.
