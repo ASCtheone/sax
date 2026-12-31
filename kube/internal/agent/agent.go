@@ -133,11 +133,12 @@ type Agent struct {
 	engine  Engine
 	objs    Objects
 	nodeIP  atomic.Pointer[string]
-	port    int32          // the agent's server's
-	vm      bool           // the engine has a micro-VM runtime
-	podNet  string         // the engine network pods join, once it is up
-	podCIDR netip.Prefix   // its addresses
-	dnsAddr netip.AddrPort // the cluster DNS's, once it serves
+	alloc   atomic.Pointer[corev1.ResourceList] // the node's allocatable, once known
+	port    int32                               // the agent's server's
+	vm      bool                                // the engine has a micro-VM runtime
+	podNet  string                              // the engine network pods join, once it is up
+	podCIDR netip.Prefix                        // its addresses
+	dnsAddr netip.AddrPort                      // the cluster DNS's, once it serves
 	pods    corelisters.PodLister
 
 	mu      sync.Mutex
@@ -410,6 +411,9 @@ func (a *Agent) finishDelete(ctx context.Context, p *corev1.Pod) error {
 // its UID (it isn't known which it had).
 func (a *Agent) removeVolumes(ctx context.Context, uid types.UID) error {
 	if a.opts.DataDir != "" {
+		if err := a.unmountMemory(uid); err != nil {
+			return err
+		}
 		if err := os.RemoveAll(a.podDir(uid)); err != nil {
 			return err
 		}

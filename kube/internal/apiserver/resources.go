@@ -265,7 +265,7 @@ func secrets() *resource {
 			if o, ok := old.(*corev1.Secret); ok && o.Type != sec.Type {
 				errs = append(errs, field.Invalid(field.NewPath("type"), sec.Type, "field is immutable"))
 			}
-			return errs
+			return append(errs, immutableSecret(sec, old)...)
 		},
 		fields: func(obj runtime.Object) fields.Set {
 			return fields.Set{"type": string(obj.(*corev1.Secret).Type)}
@@ -311,6 +311,23 @@ func validateConfigMap(obj, old runtime.Object) field.ErrorList {
 		if !equalStrings(cm.Data, o.Data) || !equalBytes(cm.BinaryData, o.BinaryData) {
 			errs = append(errs, field.Forbidden(field.NewPath("data"), "field is immutable when `immutable` is set"))
 		}
+	}
+	return errs
+}
+
+// immutableSecret refuses changing an immutable Secret's data, or making
+// it mutable again.
+func immutableSecret(sec *corev1.Secret, old runtime.Object) field.ErrorList {
+	o, ok := old.(*corev1.Secret)
+	if !ok || o.Immutable == nil || !*o.Immutable {
+		return nil
+	}
+	var errs field.ErrorList
+	if sec.Immutable == nil || !*sec.Immutable {
+		errs = append(errs, field.Forbidden(field.NewPath("immutable"), "field is immutable when `immutable` is set"))
+	}
+	if !equalBytes(sec.Data, o.Data) {
+		errs = append(errs, field.Forbidden(field.NewPath("data"), "field is immutable when `immutable` is set"))
 	}
 	return errs
 }

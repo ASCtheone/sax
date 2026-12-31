@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"time"
 
@@ -20,6 +21,10 @@ type run struct {
 	attempt int
 	state   ContainerState
 	probes  *prober
+	// msgFile is the node file the run writes its termination message
+	// to, and msgRead whether its state's Message has been read from it
+	msgFile string
+	msgRead bool
 	// previous is the run before, while it is kept (for its exit)
 	previous *ContainerState
 }
@@ -30,14 +35,16 @@ type worker struct {
 	uid types.UID
 	vol *volumes
 
-	sandbox     *run
-	inits, main map[string]*run
+	sandbox          *run
+	inits, main, eph map[string]*run // eph: the ephemeral containers
 	// waiting is why a container isn't running yet (an image pull
 	// failure, a bad config), and backoff when it may try again
 	waiting map[string]corev1.ContainerStateWaiting
 	backoff map[string]time.Time
-	failed  bool // an init container failed and won't run again
-	started time.Time
+	failed  bool // an init container failed and won't run again, or the pod's deadline passed
+	// reason and message say why the pod failed, if the agent failed it
+	reason, message string
+	started         time.Time
 	// runtime is the pod's runtime handler, once known; vm: the pod runs
 	// in one micro-VM, its sandbox's (vmpod.go)
 	runtime string
@@ -49,7 +56,7 @@ type worker struct {
 }
 
 func newWorker(a *Agent, uid types.UID) *worker {
-	return &worker{a: a, uid: uid, vol: newVolumes(a.engine, a.objs), inits: map[string]*run{}, main: map[string]*run{},
+	return &worker{a: a, uid: uid, vol: newVolumes(a.engine, a.objs, a.allocatable), inits: map[string]*run{}, main: map[string]*run{}, eph: map[string]*run{},
 		waiting: map[string]corev1.ContainerStateWaiting{}, backoff: map[string]time.Time{}}
 }
 
@@ -64,6 +71,10 @@ func (w *worker) adopt(states []ContainerState) {
 		case name == sandboxName:
 			if w.sandbox == nil || attempt > w.sandbox.attempt {
 				w.sandbox = r
+			}
+		case st.Labels[ephemeralLabel] == "true":
+			if old := w.eph[name]; old == nil || attempt > old.attempt {
+				w.eph[name] = r
 			}
 		case st.Labels[initLabel] == "true":
 			if old := w.inits[name]; old == nil || attempt > old.attempt {
@@ -89,10 +100,17 @@ func (w *worker) sync(ctx context.Context, p *corev1.Pod) (bool, error) {
 	if w.started.IsZero() {
 		w.started = w.a.now()
 	}
+	w.hostNet = p.Spec.HostNetwork
 	if err := w.refresh(ctx); err != nil {
 		return false, err
 	}
-	if !w.terminal(p) {
+	w.recordTerminations(ctx, p)
+	if w.pastDeadline(p) {
+		if err := w.exceedDeadline(ctx, p); err != nil {
+			return false, err
+		}
+	}
+	if !w.terminal(p) && !w.failed {
 		if err := w.resolveRuntime(ctx, p); err != nil {
 			w.waitAll(p, "ContainerCreating", err.Error())
 		} else if err := w.vol.ensure(ctx, p); err != nil {
@@ -107,6 +125,7 @@ func (w *worker) sync(ctx context.Context, p *corev1.Pod) (bool, error) {
 			return false, err
 		}
 	}
+	w.recordTerminations(ctx, p) // of runs that ended at once
 	return false, w.writeStatus(ctx, p)
 }
 
@@ -127,8 +146,11 @@ func (w *worker) resolveRuntime(ctx context.Context, p *corev1.Pod) error {
 	switch {
 	case handler == RuntimeSaxVM && !w.a.vm:
 		return fmt.Errorf("this node's engine has no micro-VM runtime for runtime class %s", *p.Spec.RuntimeClassName)
-	case handler != RuntimeRunc && handler != RuntimeSaxVM:
+	case handler != RuntimeRunc && handler != RuntimeSaxVM && handler != RuntimeTestHandler:
 		return fmt.Errorf("runtime handler %q isn't supported (only %s and %s are)", handler, RuntimeRunc, RuntimeSaxVM)
+	}
+	if handler == RuntimeTestHandler {
+		handler = RuntimeRunc
 	}
 	w.runtime, w.vm = handler, handler == RuntimeSaxVM
 	return nil
@@ -143,6 +165,9 @@ func (w *worker) refresh(ctx context.Context) error {
 	for _, r := range w.main {
 		runs = append(runs, r)
 	}
+	for _, r := range w.eph {
+		runs = append(runs, r)
+	}
 	for _, r := range runs {
 		if r == nil {
 			continue
@@ -154,6 +179,7 @@ func (w *worker) refresh(ctx context.Context) error {
 		} else if err != nil {
 			return err
 		}
+		st.Message = r.state.Message
 		r.state = st
 	}
 	return nil
@@ -170,12 +196,15 @@ func (w *worker) step(ctx context.Context, p *corev1.Pod) error {
 	if !w.initsDone(p) {
 		return w.stepInits(ctx, p)
 	}
+	if err := w.stepSidecars(ctx, p); err != nil {
+		return err
+	}
 	for i := range p.Spec.Containers {
 		if err := w.stepContainer(ctx, p, &p.Spec.Containers[i], w.main, false); err != nil {
 			return err
 		}
 	}
-	return nil
+	return w.stepEphemeral(ctx, p)
 }
 
 // ensureSandbox starts the pod's sandbox, again (with every container) if
@@ -204,8 +233,7 @@ func (w *worker) ensureSandbox(ctx context.Context, p *corev1.Pod) error {
 	}
 	sb.NetworkMode = w.a.podNet
 	if p.Spec.HostNetwork {
-		// the node's network: its name, addresses and ports are the node's
-		sb.NetworkMode, sb.Hostname, sb.Domainname, sb.Ports = hostNetworkMode, "", "", nil
+		sb = hostNetSandbox(sb)
 	}
 	if w.vm {
 		sb = vmSandbox(sb, p) // the sandbox boots the pod's VM
@@ -233,9 +261,9 @@ func (w *worker) ensureSandbox(ctx context.Context, p *corev1.Pod) error {
 
 // initsDone is whether every init container has succeeded.
 func (w *worker) initsDone(p *corev1.Pod) bool {
-	for _, c := range p.Spec.InitContainers {
-		r := w.inits[c.Name]
-		if r == nil || r.state.Running || r.state.Created || r.state.FinishedAt.IsZero() || r.state.ExitCode != 0 {
+	for i := range p.Spec.InitContainers {
+		c := &p.Spec.InitContainers[i]
+		if !initDone(c, w.inits[c.Name]) {
 			return false
 		}
 	}
@@ -247,10 +275,13 @@ func (w *worker) stepInits(ctx context.Context, p *corev1.Pod) error {
 	for i := range p.Spec.InitContainers {
 		c := &p.Spec.InitContainers[i]
 		r := w.inits[c.Name]
-		if r != nil && !r.state.Running && !r.state.Created && !r.state.FinishedAt.IsZero() && r.state.ExitCode == 0 {
+		if initDone(c, r) {
+			if err := w.stepContainer(ctx, p, c, w.inits, true); err != nil { // a sidecar's probes
+				return err
+			}
 			continue
 		}
-		if r != nil && !r.state.Running && !r.state.FinishedAt.IsZero() && p.Spec.RestartPolicy == corev1.RestartPolicyNever {
+		if r != nil && !r.state.Running && !r.state.FinishedAt.IsZero() && restartPolicy(p, c) == corev1.RestartPolicyNever {
 			w.failed = true
 			return nil
 		}
@@ -264,11 +295,12 @@ func (w *worker) stepInits(ctx context.Context, p *corev1.Pod) error {
 // probes if it is running.
 func (w *worker) stepContainer(ctx context.Context, p *corev1.Pod, c *corev1.Container, runs map[string]*run, init bool) error {
 	r := runs[c.Name]
+	plain := init && !isSidecar(c) // an init container that runs to completion
 	switch {
 	case r == nil:
 		return w.start(ctx, p, c, runs, 0, init)
 	case r.state.Running:
-		if init || r.probes == nil {
+		if plain || r.probes == nil {
 			return nil
 		}
 		v := r.probes.run(ctx, c, r.state.StartedAt, w.a.now(), w.a.probe(r.id, c, w.podIP()))
@@ -278,12 +310,12 @@ func (w *worker) stepContainer(ctx context.Context, p *corev1.Pod, c *corev1.Con
 		if v.kill {
 			w.a.logf("pod %s/%s: container %s: %s; restarting it", p.Namespace, p.Name, c.Name, v.why)
 			w.containerEvent(p, c, init, corev1.EventTypeNormal, reasonKilling, "Container %s %s, will be restarted", c.Name, v.why)
-			return w.a.engine.Stop(ctx, r.id, w.a.grace(p))
+			return w.a.engine.Stop(ctx, r.id, w.preStop(ctx, p, c.Name, r.id, init, w.a.grace(p)))
 		}
 		return nil
 	case r.state.Created:
 		return w.a.engine.Start(ctx, r.id)
-	case !restarts(p.Spec.RestartPolicy, r.state.ExitCode, init):
+	case !restarts(restartPolicy(p, c), r.state.ExitCode, plain):
 		return nil
 	}
 	if until, ok := w.backoff[c.Name]; !ok {
@@ -324,7 +356,16 @@ func (w *worker) start(ctx context.Context, p *corev1.Pod, c *corev1.Container, 
 		w.backoff[c.Name] = w.a.now().Add(w.a.backoffFor(attempt))
 		return nil
 	}
-	spec, err := containerSpec(ctx, w.a.objs, p, c, w.sandbox.id, w.podIP(), attempt, init)
+	roots, err := w.volumeRoots(ctx, p, c)
+	if err != nil {
+		w.containerEvent(p, c, init, corev1.EventTypeWarning, reasonFailed, "Error: %v", err)
+		w.waiting[c.Name] = corev1.ContainerStateWaiting{Reason: "CreateContainerConfigError", Message: err.Error()}
+		return nil
+	}
+	for name, dir := range w.a.memoryVolumes(p) {
+		roots[name] = dir
+	}
+	spec, err := containerSpec(ctx, w.a.objs, withHostIP(p, w.a.hostIP()), c, w.sandbox.id, w.podIP(), attempt, init, w.a.allocatable(), roots)
 	if w.vm {
 		spec = vmMember(spec) // in the sandbox's VM
 	}
@@ -334,10 +375,24 @@ func (w *worker) start(ctx context.Context, p *corev1.Pod, c *corev1.Container, 
 			spec.Binds = append(spec.Binds, conf+":/etc/resolv.conf:ro")
 		}
 	}
+	if err == nil && managesEtcHosts(p, c) {
+		var hosts string
+		if hosts, err = w.a.writeEtcHosts(p, w.podIP()); hosts != "" {
+			spec.Binds = append(spec.Binds, hosts+":/etc/hosts")
+		}
+	}
 	if err != nil {
 		w.containerEvent(p, c, init, corev1.EventTypeWarning, reasonFailed, "Error: %v", err)
 		w.waiting[c.Name] = corev1.ContainerStateWaiting{Reason: "CreateContainerConfigError", Message: err.Error()}
 		return nil
+	}
+	msgFile, err := w.a.terminationFile(p, c.Name, attempt)
+	if err != nil {
+		return fmt.Errorf("container %s's termination message file: %w", c.Name, err)
+	}
+	spec = withTermination(spec, c, msgFile)
+	if isEphemeral(p, c.Name) {
+		spec.Labels[ephemeralLabel] = "true"
 	}
 	old := runs[c.Name]
 	id, err := w.a.engine.Create(ctx, containerName(p, c.Name, attempt), spec)
@@ -359,7 +414,7 @@ func (w *worker) start(ctx context.Context, p *corev1.Pod, c *corev1.Container, 
 	if err != nil {
 		return err
 	}
-	r := &run{id: id, attempt: attempt, state: st, probes: newProber(c)}
+	r := &run{id: id, attempt: attempt, state: st, probes: newProber(c), msgFile: msgFile}
 	if old != nil {
 		prev := old.state
 		r.previous = &prev
@@ -368,6 +423,10 @@ func (w *worker) start(ctx context.Context, p *corev1.Pod, c *corev1.Container, 
 		}
 	}
 	runs[c.Name] = r
+	if err := w.postStart(ctx, p, c, id, init); err != nil {
+		w.a.logf("pod %s/%s: container %s: postStart hook: %v; killing it", p.Namespace, p.Name, c.Name, err)
+		return w.a.engine.Stop(ctx, id, w.a.grace(p))
+	}
 	return nil
 }
 
@@ -427,17 +486,26 @@ func (w *worker) terminate(ctx context.Context, p *corev1.Pod) (bool, error) {
 	if err := w.vol.remove(ctx, p); err != nil {
 		return false, err
 	}
+	if w.a.opts.DataDir != "" {
+		if err := w.a.unmountMemory(p.UID); err != nil {
+			return false, err
+		}
+		if err := os.RemoveAll(w.a.podDir(p.UID)); err != nil {
+			return false, err
+		}
+	}
 	return true, w.a.finishDelete(ctx, p)
 }
 
 // removeAll stops (within grace) and removes every container of the pod
 // (nil: gone) but the sandbox.
 func (w *worker) removeAll(ctx context.Context, p *corev1.Pod, grace time.Duration) error {
-	for i, runs := range []map[string]*run{w.main, w.inits} {
+	for i, runs := range []map[string]*run{w.main, w.inits, w.eph} {
 		for name, r := range runs {
 			if r.state.Running {
 				w.killing(p, name, i == 1)
-				if err := w.a.engine.Stop(ctx, r.id, grace); err != nil && !isNotFound(err) {
+				left := w.preStop(ctx, p, name, r.id, i == 1, grace)
+				if err := w.a.engine.Stop(ctx, r.id, left); err != nil && !isNotFound(err) {
 					return fmt.Errorf("stop %s: %w", name, err)
 				}
 			}

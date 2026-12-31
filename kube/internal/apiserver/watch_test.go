@@ -209,7 +209,7 @@ func TestDiscovery(t *testing.T) {
 	}
 	if got := resources("/api/v1"); got != "namespaces Namespace false [ns] <nil>;namespaces/status Namespace false <nil> <nil>;namespaces/finalize Namespace false <nil> <nil>;"+
 		"configmaps ConfigMap true [cm] <nil>;pods Pod true [po] [all];pods/status Pod true <nil> <nil>;pods/attach PodAttachOptions true <nil> <nil>;pods/binding Binding true <nil> <nil>;"+
-		"pods/eviction Eviction true <nil> <nil>;pods/exec PodExecOptions true <nil> <nil>;pods/log Pod true <nil> <nil>;pods/portforward PodPortForwardOptions true <nil> <nil>;pods/proxy PodProxyOptions true <nil> <nil>;"+
+		"pods/eviction Eviction true <nil> <nil>;pods/exec PodExecOptions true <nil> <nil>;pods/log Pod true <nil> <nil>;pods/portforward PodPortForwardOptions true <nil> <nil>;pods/proxy PodProxyOptions true <nil> <nil>;pods/ephemeralcontainers Pod true <nil> <nil>;"+
 		"nodes Node false [no] <nil>;nodes/status Node false <nil> <nil>;nodes/proxy NodeProxyOptions false <nil> <nil>;secrets Secret true <nil> <nil>;"+
 		"persistentvolumes PersistentVolume false [pv] <nil>;persistentvolumes/status PersistentVolume false <nil> <nil>;"+
 		"persistentvolumeclaims PersistentVolumeClaim true [pvc] <nil>;persistentvolumeclaims/status PersistentVolumeClaim true <nil> <nil>;"+

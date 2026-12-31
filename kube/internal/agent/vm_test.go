@@ -91,6 +91,9 @@ func TestMicroVMUnavailable(t *testing.T) {
 			Labels: map[string]string{RuntimeLabelPrefix + RuntimeSaxVM: "true"}}}, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
+		if _, err := e.client.NodeV1().RuntimeClasses().Create(e.ctx, &nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: "pre"}, Handler: RuntimeTestHandler}, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := e.client.NodeV1().RuntimeClasses().Create(e.ctx, &nodev1.RuntimeClass{ObjectMeta: metav1.ObjectMeta{Name: "gvisor"}, Handler: "runsc"}, metav1.CreateOptions{}); err != nil {
 			t.Fatal(err)
 		}
@@ -118,6 +121,12 @@ func TestMicroVMUnavailable(t *testing.T) {
 	other.Spec.RuntimeClassName = &gv
 	e.create(other)
 	e.waitPod("gv", "waiting for its handler", waitingWith(`runtime handler "runsc" isn't supported`))
+	// test-handler is runc by another name
+	pre := simple("pre", "app")
+	preName := "pre"
+	pre.Spec.RuntimeClassName = &preName
+	e.create(pre)
+	e.waitPod("pre", "running", phase(corev1.PodRunning))
 }
 
 func TestMaxMicroVMs(t *testing.T) {

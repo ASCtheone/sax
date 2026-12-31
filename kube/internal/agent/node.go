@@ -28,8 +28,11 @@ const microVMMemory = 256 << 20
 // The runtime handlers the agent runs pods with, and how a node says it
 // offers one (as the scheduler reads it), and its micro-VM capacity.
 const (
-	RuntimeRunc                            = "runc"
-	RuntimeSaxVM                           = "saxvm"
+	RuntimeRunc  = "runc"
+	RuntimeSaxVM = "saxvm"
+	// RuntimeTestHandler is runc by another name: Kubernetes' conformance
+	// suite runs pods with it, as kind's and CI's containerd configure it
+	RuntimeTestHandler                     = "test-handler"
 	RuntimeLabelPrefix                     = "runtime.k.sax.dev/"
 	MicroVMResource    corev1.ResourceName = "k.sax.dev/micro-vm"
 )
@@ -46,6 +49,8 @@ func (a *Agent) nodeStatus(info EngineInfo, engineErr error, old *corev1.NodeSta
 	if info.VM {
 		res[MicroVMResource] = *resource.NewQuantity(a.maxMicroVMs(info), resource.DecimalSI)
 	}
+	alloc := res.DeepCopy()
+	a.alloc.Store(&alloc)
 	st := corev1.NodeStatus{
 		Capacity: res, Allocatable: res.DeepCopy(),
 		NodeInfo: corev1.NodeSystemInfo{

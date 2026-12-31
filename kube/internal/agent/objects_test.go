@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -54,7 +55,7 @@ func TestConfigAndSecrets(t *testing.T) {
 	}
 	conf, sec := volumeName(pod, "conf"), volumeName(pod, "sec")
 	wantBinds := []string{conf + ":/conf:ro", sec + ":/sec:ro", "/srv/data:/data:ro"}
-	if strings.Join(s.Binds, " ") != strings.Join(wantBinds, " ") || s.Tmpfs["/tmp"] != "rw" {
+	if strings.Join(withoutAgentFiles(s.Binds), " ") != strings.Join(wantBinds, " ") || (s.Tmpfs["/tmp"] != "rw" && !slices.ContainsFunc(s.Binds, func(b string) bool { return strings.HasSuffix(b, "/memory/mem:/tmp") })) {
 		t.Errorf("binds %v tmpfs %v", s.Binds, s.Tmpfs)
 	}
 	files := func(vol string) map[string]string {
@@ -234,20 +235,20 @@ func TestSpecDetails(t *testing.T) {
 	if _, err := podField(p, "spec.bogus", ""); err == nil {
 		t.Error("an unknown field passed")
 	}
-	if _, err := envValue(context.Background(), nil, p, &corev1.EnvVarSource{ResourceFieldRef: &corev1.ResourceFieldSelector{}}, ""); err == nil {
+	if _, err := envValue(context.Background(), nil, p, nil, &corev1.EnvVarSource{ResourceFieldRef: &corev1.ResourceFieldSelector{}}, "", nil); err == nil {
 		t.Error("resourceFieldRef passed")
 	}
 	c := &corev1.Container{VolumeMounts: []corev1.VolumeMount{{Name: "x", MountPath: "/x"}}}
-	if _, _, err := mounts(p, c, nil); err == nil {
+	if _, _, err := mounts(p, c, nil, nil); err == nil {
 		t.Error("a mount of no volume passed")
 	}
 	p.Spec.Volumes = []corev1.Volume{{Name: "x", VolumeSource: corev1.VolumeSource{NFS: &corev1.NFSVolumeSource{}}}}
-	if _, _, err := mounts(p, c, nil); err == nil {
+	if _, _, err := mounts(p, c, nil, nil); err == nil {
 		t.Error("an nfs volume passed")
 	}
 	c.VolumeMounts[0].SubPath = "s"
-	if _, _, err := mounts(p, c, nil); err == nil {
-		t.Error("a subPath passed")
+	if _, _, err := mounts(p, c, nil, nil); err == nil {
+		t.Error("a subPath of an nfs volume passed")
 	}
 	for in, want := range map[string]string{"x86_64": "amd64", "aarch64": "arm64", "riscv64": "riscv64"} {
 		if archOf(in) != want {

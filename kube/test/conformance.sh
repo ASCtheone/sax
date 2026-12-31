@@ -13,6 +13,7 @@
 #   NODES         parallel test processes (default 4)
 #   TIMEOUT       each pass's time limit (default 150m; the serial pass's
 #                 is a third of it)
+#   ARCH, KEEP    as cluster-up.sh's (ARCH also picks the suite's binaries)
 set -eu
 
 out=${2:?usage: conformance.sh DIST OUT}

@@ -69,7 +69,43 @@ const hostNetworkMode = "host"
 // containers join, with the pod's hostname and host ports.
 func sandboxSpec(p *corev1.Pod, image string, attempt int) ContainerSpec {
 	return ContainerSpec{Image: image, Labels: labelsFor(p, sandboxName, attempt, false), Hostname: hostname(p),
-		Ports: hostPorts(p.Spec.Containers)}
+		Ports: hostPorts(p.Spec.Containers), Sysctls: sysctls(p)}
+}
+
+// sysctls are the pod's kernel parameters, set in its sandbox and in each
+// of its containers (whose IPC namespaces are their own); nil if none.
+func sysctls(p *corev1.Pod) map[string]string {
+	sc := p.Spec.SecurityContext
+	if sc == nil || len(sc.Sysctls) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(sc.Sysctls))
+	for _, s := range sc.Sysctls {
+		if p.Spec.HostNetwork && (strings.HasPrefix(s.Name, "net.") || strings.HasPrefix(s.Name, "net/")) {
+			continue // the node's own network: never from a pod
+		}
+		out[s.Name] = s.Value
+	}
+	return out
+}
+
+// withHostIP is p with its node's IP in its status, for the downward
+// API, before the agent has written it there.
+func withHostIP(p *corev1.Pod, ip string) *corev1.Pod {
+	if p.Status.HostIP != "" || ip == "" {
+		return p
+	}
+	cp := *p
+	cp.Status.HostIP, cp.Status.HostIPs = ip, []corev1.HostIP{{IP: ip}}
+	return &cp
+}
+
+// hostNetSandbox is a sandbox on the node's network: the node's name
+// and addresses, nothing to publish.
+func hostNetSandbox(sb ContainerSpec) ContainerSpec {
+	// the node's network: its name, addresses and ports are the node's
+	sb.NetworkMode, sb.Hostname, sb.Domainname, sb.Ports = hostNetworkMode, "", "", nil
+	return sb
 }
 
 // hostPorts are the containers' ports published on the node.
@@ -90,12 +126,24 @@ func hostname(p *corev1.Pod) string {
 	if p.Spec.Hostname != "" {
 		return p.Spec.Hostname
 	}
-	return p.Name
+	return truncateHostname(p.Name)
+}
+
+// maxHostname is the kernel's longest hostname.
+const maxHostname = 63
+
+// truncateHostname is name cut to a hostname's length, as kubelet's: no
+// trailing '-' or '.' left.
+func truncateHostname(name string) string {
+	if len(name) <= maxHostname {
+		return name
+	}
+	return strings.TrimRight(name[:maxHostname], "-.")
 }
 
 // containerSpec is one of the pod's containers, in the sandbox's network.
-func containerSpec(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.Container, sandboxID, podIP string, attempt int, init bool) (ContainerSpec, error) {
-	env, err := environment(ctx, objs, p, c, podIP)
+func containerSpec(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.Container, sandboxID, podIP string, attempt int, init bool, alloc corev1.ResourceList, roots map[string]string) (ContainerSpec, error) {
+	env, err := environment(ctx, objs, p, c, podIP, alloc)
 	if err != nil {
 		return ContainerSpec{}, err
 	}
@@ -107,6 +155,7 @@ func containerSpec(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.C
 	s := ContainerSpec{
 		Image: c.Image, Env: env, WorkingDir: c.WorkingDir, Labels: labelsFor(p, c.Name, attempt, init),
 		NetworkMode: "container:" + sandboxID, IpcMode: "container:" + sandboxID, Tty: c.TTY, Stdin: c.Stdin, StdinOnce: c.StdinOnce,
+		Sysctls: sysctls(p),
 	}
 	if len(c.Command) > 0 {
 		s.Entrypoint = expandAll(c.Command, vars)
@@ -123,17 +172,54 @@ func containerSpec(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.C
 	if sc := c.SecurityContext; sc != nil {
 		s.Privileged = sc.Privileged != nil && *sc.Privileged
 		s.ReadOnly = sc.ReadOnlyRootFilesystem != nil && *sc.ReadOnlyRootFilesystem
-		s.User = user(sc.RunAsUser, sc.RunAsGroup)
+		if sc.AllowPrivilegeEscalation != nil && !*sc.AllowPrivilegeEscalation {
+			s.SecurityOpt = append(s.SecurityOpt, "no-new-privileges")
+		}
 	}
-	if s.User == "" && p.Spec.SecurityContext != nil {
-		s.User = user(p.Spec.SecurityContext.RunAsUser, p.Spec.SecurityContext.RunAsGroup)
-	}
-	claims, err := claimPaths(ctx, objs, p, c)
+	s.User = user(runAs(p, c))
+	s.GroupAdd = groupAdd(p)
+	nodeDirs, err := claimPaths(ctx, objs, p, c)
 	if err != nil {
 		return s, err
 	}
-	s.Binds, s.Tmpfs, err = mounts(p, c, claims)
+	for k, v := range roots {
+		nodeDirs[k] = v
+	}
+	s.Binds, s.Tmpfs, err = mounts(p, c, nodeDirs, vars)
 	return s, err
+}
+
+// groupAdd are the supplementary groups of the pod's processes, as
+// kubelet gives them: its fsGroup, then its supplementalGroups.
+func groupAdd(p *corev1.Pod) []string {
+	sc := p.Spec.SecurityContext
+	if sc == nil {
+		return nil
+	}
+	var out []string
+	if sc.FSGroup != nil {
+		out = append(out, strconv.FormatInt(*sc.FSGroup, 10))
+	}
+	for _, g := range sc.SupplementalGroups {
+		out = append(out, strconv.FormatInt(g, 10))
+	}
+	return out
+}
+
+// runAs is the user and group c runs as: its own, else the pod's.
+func runAs(p *corev1.Pod, c *corev1.Container) (uid, gid *int64) {
+	if sc := p.Spec.SecurityContext; sc != nil {
+		uid, gid = sc.RunAsUser, sc.RunAsGroup
+	}
+	if sc := c.SecurityContext; sc != nil {
+		if sc.RunAsUser != nil {
+			uid = sc.RunAsUser
+		}
+		if sc.RunAsGroup != nil {
+			gid = sc.RunAsGroup
+		}
+	}
+	return uid, gid
 }
 
 func user(uid, gid *int64) string {
@@ -180,9 +266,12 @@ func claimPaths(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.Cont
 }
 
 // mounts are c's volume mounts: engine volumes for emptyDir, ConfigMap
-// and Secret volumes, host paths for hostPath and for claims (claims,
-// by volume name), tmpfs for memory-backed emptyDirs.
-func mounts(p *corev1.Pod, c *corev1.Container, claims map[string]string) ([]string, map[string]string, error) {
+// and Secret volumes, host paths for hostPath and for claims, tmpfs for
+// memory-backed emptyDirs. nodeDirs are the node directories of claims'
+// volumes and of the engine volumes mounted with a subPath, by volume
+// name; such a mount binds the directory in it (vars expand
+// subPathExpr).
+func mounts(p *corev1.Pod, c *corev1.Container, nodeDirs, vars map[string]string) ([]string, map[string]string, error) {
 	vols := map[string]*corev1.Volume{}
 	for i := range p.Spec.Volumes {
 		vols[p.Spec.Volumes[i].Name] = &p.Spec.Volumes[i]
@@ -194,12 +283,18 @@ func mounts(p *corev1.Pod, c *corev1.Container, claims map[string]string) ([]str
 		if v == nil {
 			return nil, nil, fmt.Errorf("volume mount %q: no such volume", m.Name)
 		}
-		if m.SubPath != "" {
-			return nil, nil, fmt.Errorf("volume mount %q: subPath isn't supported yet", m.Name)
+		sub, err := subPathOf(m, vars)
+		if err != nil {
+			return nil, nil, err
 		}
 		src := volumeName(p, v.Name)
 		switch {
+		case v.EmptyDir != nil && v.EmptyDir.Medium == corev1.StorageMediumMemory && nodeDirs[v.Name] != "":
+			src = nodeDirs[v.Name] // the pod's tmpfs on the node
 		case v.EmptyDir != nil && v.EmptyDir.Medium == corev1.StorageMediumMemory:
+			if sub != "" {
+				return nil, nil, fmt.Errorf("volume mount %q: a subPath of a memory-backed emptyDir isn't supported", m.Name)
+			}
 			opts := "rw"
 			if m.ReadOnly {
 				opts = "ro"
@@ -209,13 +304,25 @@ func mounts(p *corev1.Pod, c *corev1.Container, claims map[string]string) ([]str
 		case v.HostPath != nil:
 			src = v.HostPath.Path
 		case v.PersistentVolumeClaim != nil:
-			src = claims[v.Name]
+			src = nodeDirs[v.Name]
 			if src == "" {
 				return nil, nil, fmt.Errorf("volume %q: its claim has no volume", v.Name)
 			}
 		case v.EmptyDir != nil, v.ConfigMap != nil, v.Secret != nil, v.Projected != nil, v.DownwardAPI != nil:
 		default:
 			return nil, nil, fmt.Errorf("volume %q: only emptyDir, hostPath, configMap, secret, projected, downwardAPI and persistentVolumeClaim volumes are supported yet", v.Name)
+		}
+		if sub != "" {
+			root := src
+			if engineVolume(v) {
+				root = nodeDirs[v.Name]
+			}
+			if root == "" {
+				return nil, nil, fmt.Errorf("volume mount %q: no node directory for its subPath", m.Name)
+			}
+			if src, err = subPathDir(root, sub); err != nil {
+				return nil, nil, fmt.Errorf("volume mount %q: %w", m.Name, err)
+			}
 		}
 		bind := src + ":" + m.MountPath
 		if m.ReadOnly || v.ConfigMap != nil || v.Secret != nil || v.Projected != nil || v.DownwardAPI != nil || v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ReadOnly {
@@ -228,7 +335,9 @@ func mounts(p *corev1.Pod, c *corev1.Container, claims map[string]string) ([]str
 
 // environment is c's environment: envFrom first, then env, with $(VAR)
 // references to earlier variables expanded, as Kubernetes does.
-func environment(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.Container, podIP string) ([]string, error) {
+// alloc is the node's allocatable resources, the limits of a container
+// without its own.
+func environment(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.Container, podIP string, alloc corev1.ResourceList) ([]string, error) {
 	vars := map[string]string{}
 	var order []string
 	set := func(k, v string) {
@@ -263,7 +372,7 @@ func environment(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.Con
 		v := expand(e.Value, vars)
 		if e.ValueFrom != nil {
 			var err error
-			if v, err = envValue(ctx, objs, p, e.ValueFrom, podIP); err != nil {
+			if v, err = envValue(ctx, objs, p, c, e.ValueFrom, podIP, alloc); err != nil {
 				return nil, fmt.Errorf("env %s: %w", e.Name, err)
 			}
 		}
@@ -306,7 +415,7 @@ func envFromSource(ctx context.Context, objs Objects, ns string, from corev1.Env
 
 // envValue is a valueFrom: a field of the pod, or a ConfigMap's or
 // Secret's key.
-func envValue(ctx context.Context, objs Objects, p *corev1.Pod, from *corev1.EnvVarSource, podIP string) (string, error) {
+func envValue(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.Container, from *corev1.EnvVarSource, podIP string, alloc corev1.ResourceList) (string, error) {
 	switch {
 	case from.FieldRef != nil:
 		return podField(p, from.FieldRef.FieldPath, podIP)
@@ -337,7 +446,7 @@ func envValue(ctx context.Context, objs Objects, p *corev1.Pod, from *corev1.Env
 		}
 		return "", err
 	case from.ResourceFieldRef != nil:
-		return "", fmt.Errorf("resourceFieldRef isn't supported yet")
+		return resourceField(p, c, from.ResourceFieldRef, alloc)
 	}
 	return "", nil
 }
