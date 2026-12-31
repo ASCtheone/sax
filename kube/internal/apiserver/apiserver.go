@@ -77,6 +77,7 @@ type Server struct {
 	metrics        metricsStore // the nodes' and pods' usage, scraped
 	// saTokens issues and checks service account tokens, once enabled
 	saTokens *ServiceAccountTokens
+	openapi  openAPIServices // /openapi/v2 and /openapi/v3
 }
 
 // New is a server on st.
