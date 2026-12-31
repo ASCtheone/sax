@@ -29,7 +29,7 @@ func (nodeRestriction) Mutate(context.Context, AdmissionRequest) (runtime.Object
 
 func (nodeRestriction) Validate(_ context.Context, req AdmissionRequest) error {
 	node, ok := nodeOf(req.User)
-	if !ok {
+	if !ok || req.Operation == OpConnect {
 		return nil
 	}
 	switch gr := req.Resource.GroupResource(); {

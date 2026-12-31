@@ -390,7 +390,11 @@ func (s *Server) update(t target, o writeOptions, mutate func(cur runtime.Object
 		if t.res == s.crdResource() {
 			s.crdWritten(kv.ModRevision)
 		}
-		return t.res.decodeStored(kv)
+		out, err := t.res.decodeStored(kv)
+		if err == nil && finalized(cur, out) {
+			s.removeFinalized(t, kv)
+		}
+		return out, err
 	}
 	return nil, storeErr(t, t.name, store.ErrConflict)
 }
@@ -531,6 +535,16 @@ func (s *Server) remove(t target, ns, name string, pre *metav1.Preconditions, o 
 				return nil, err
 			}
 			o.orphan = false
+		}
+		held, err := s.holdForFinalizers(t, key, cur, kv)
+		if errors.Is(err, store.ErrConflict) {
+			continue
+		}
+		if err != nil {
+			return nil, storeErr(t, name, err)
+		}
+		if held != nil {
+			return held, nil
 		}
 		gone, err := s.st.Delete(key, kv.ModRevision)
 		if errors.Is(err, store.ErrConflict) {

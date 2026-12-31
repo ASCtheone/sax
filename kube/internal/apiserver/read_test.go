@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"strconv"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -122,8 +123,37 @@ func TestListPages(t *testing.T) {
 	if err := s.st.Compact(rev); err != nil {
 		t.Fatal(err)
 	}
-	expect(t, do(t, h, http.MethodGet, cms+"?limit=5&continue="+url.QueryEscape(cont), nil), 410, metav1.StatusReasonExpired)
+	gone := expect(t, do(t, h, http.MethodGet, cms+"?limit=1&continue="+url.QueryEscape(cont), nil), 410, metav1.StatusReasonExpired)
 	expect(t, do(t, h, http.MethodGet, cms+"?resourceVersion=8&resourceVersionMatch=Exact", nil), 410, metav1.StatusReasonExpired)
+	// the error's token continues, inconsistently, at the current revision
+	inconsistent, _ := dig(gone, "metadata", "continue").(string)
+	if inconsistent == "" {
+		t.Fatalf("no inconsistent token: %v", gone)
+	}
+	m := expect(t, do(t, h, http.MethodGet, cms+"?limit=1&continue="+url.QueryEscape(inconsistent), nil), 200, "")
+	if got := names(m); !reflect.DeepEqual(got, []string{"c2"}) || dig(m, "metadata", "resourceVersion") != strconv.FormatInt(rev, 10) {
+		t.Errorf("inconsistent page = %v at %v", got, dig(m, "metadata", "resourceVersion"))
+	}
+	if n := dig(m, "metadata", "remainingItemCount"); n != float64(1) {
+		t.Errorf("remainingItemCount = %v, want 1", n)
+	}
+}
+
+func TestListRemainingItemCount(t *testing.T) {
+	_, h := testServer(t)
+	seed(t, h)
+	m := expect(t, do(t, h, http.MethodGet, cms+"?limit=2", nil), 200, "")
+	if n := dig(m, "metadata", "remainingItemCount"); n != float64(3) {
+		t.Errorf("remainingItemCount = %v, want 3", n)
+	}
+	m = expect(t, do(t, h, http.MethodGet, cms+"?limit=1&labelSelector=tier%3Deven", nil), 200, "")
+	if n := dig(m, "metadata", "remainingItemCount"); n != nil {
+		t.Errorf("remainingItemCount with a selector = %v, want none", n)
+	}
+	m = expect(t, do(t, h, http.MethodGet, cms+"?limit=5", nil), 200, "")
+	if n := dig(m, "metadata", "remainingItemCount"); n != nil {
+		t.Errorf("remainingItemCount on the last page = %v, want none", n)
+	}
 }
 
 func TestTables(t *testing.T) {

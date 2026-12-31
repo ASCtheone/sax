@@ -106,4 +106,10 @@ func TestAccessReviewWithoutAuthorizer(t *testing.T) {
 	if dig(m, "status", "incomplete") != true {
 		t.Fatalf("%v", m["status"])
 	}
+	// a review has no table: 406
+	review := map[string]any{"spec": map[string]any{"nonResourceAttributes": map[string]any{"path": "/", "verb": "get"}}}
+	rec := do(t, h, http.MethodPost, authzPath+"/selfsubjectaccessreviews", review, "Accept", "application/json;as=Table;v=v1;g=meta.k8s.io")
+	if rec.Code != http.StatusNotAcceptable {
+		t.Fatalf("table of a review: %d %s", rec.Code, rec.Body)
+	}
 }
