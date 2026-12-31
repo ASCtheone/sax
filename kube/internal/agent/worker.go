@@ -41,8 +41,10 @@ type worker struct {
 	// failure, a bad config), and backoff when it may try again
 	waiting map[string]corev1.ContainerStateWaiting
 	backoff map[string]time.Time
-	failed  bool // an init container failed and won't run again
-	started time.Time
+	failed  bool // an init container failed and won't run again, or the pod's deadline passed
+	// reason and message say why the pod failed, if the agent failed it
+	reason, message string
+	started         time.Time
 	// runtime is the pod's runtime handler, once known; vm: the pod runs
 	// in one micro-VM, its sandbox's (vmpod.go)
 	runtime string
@@ -99,7 +101,12 @@ func (w *worker) sync(ctx context.Context, p *corev1.Pod) (bool, error) {
 		return false, err
 	}
 	w.recordTerminations(ctx, p)
-	if !w.terminal(p) {
+	if w.pastDeadline(p) {
+		if err := w.exceedDeadline(ctx, p); err != nil {
+			return false, err
+		}
+	}
+	if !w.terminal(p) && !w.failed {
 		if err := w.resolveRuntime(ctx, p); err != nil {
 			w.waitAll(p, "ContainerCreating", err.Error())
 		} else if err := w.vol.ensure(ctx, p); err != nil {

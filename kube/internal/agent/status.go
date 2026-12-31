@@ -87,9 +87,13 @@ func (w *worker) status(p *corev1.Pod) corev1.PodStatus {
 	}
 	start := metav1.NewTime(w.started.Truncate(time.Second))
 	st.StartTime = &start
+	st.Reason, st.Message = w.reason, w.message
+	if w.terminal(p) && w.reason == "" {
+		st.Reason, st.Message = p.Status.Reason, p.Status.Message // as it ended
+	}
 	if ip := w.podIP(); ip != "" {
 		st.PodIP, st.PodIPs = ip, []corev1.PodIP{{IP: ip}}
-	} else if w.terminal(p) {
+	} else if w.terminal(p) || w.failed {
 		st.PodIP, st.PodIPs = p.Status.PodIP, p.Status.PodIPs
 	}
 	for i := range p.Spec.InitContainers {
