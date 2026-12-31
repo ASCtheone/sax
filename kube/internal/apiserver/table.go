@@ -35,9 +35,11 @@ func splitAccept(accept string) []map[string]string {
 func (s *Server) table(res *resource, objs []runtime.Object, includeObject string, columns bool) (*metav1.Table, error) {
 	tbl := &metav1.Table{TypeMeta: metav1.TypeMeta{Kind: "Table", APIVersion: "meta.k8s.io/v1"}, Rows: []metav1.TableRow{}}
 	if columns {
-		tbl.ColumnDefinitions = append([]metav1.TableColumnDefinition{
-			{Name: "Name", Type: "string", Format: "name", Description: metav1.ObjectMeta{}.SwaggerDoc()["name"]}},
-			res.columns...)
+		if !res.noName {
+			tbl.ColumnDefinitions = []metav1.TableColumnDefinition{
+				{Name: "Name", Type: "string", Format: "name", Description: metav1.ObjectMeta{}.SwaggerDoc()["name"]}}
+		}
+		tbl.ColumnDefinitions = append(tbl.ColumnDefinitions, res.columns...)
 		if !res.noAge {
 			tbl.ColumnDefinitions = append(tbl.ColumnDefinitions,
 				metav1.TableColumnDefinition{Name: "Age", Type: "string", Description: metav1.ObjectMeta{}.SwaggerDoc()["creationTimestamp"]})
@@ -48,7 +50,15 @@ func (s *Server) table(res *resource, objs []runtime.Object, includeObject strin
 		if err != nil {
 			return nil, apierrors.NewInternalError(err)
 		}
-		cells := append([]any{m.GetName()}, res.cells(obj)...)
+		var cells []any
+		if res.cellsAt != nil {
+			cells = res.cellsAt(obj, s.now())
+		} else {
+			cells = res.cells(obj)
+		}
+		if !res.noName {
+			cells = append([]any{m.GetName()}, cells...)
+		}
 		if !res.noAge {
 			cells = append(cells, s.age(m.GetCreationTimestamp()))
 		}
