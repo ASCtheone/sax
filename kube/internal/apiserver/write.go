@@ -486,6 +486,11 @@ func (s *Server) remove(t target, ns, name string, pre *metav1.Preconditions, o 
 		if err := checkPreconditions(t, cur, pre); err != nil {
 			return nil, err
 		}
+		if t.res.admitDelete != nil {
+			if err := t.res.admitDelete(cur); err != nil {
+				return nil, err
+			}
+		}
 		dt := t
 		dt.ns, dt.name = ns, name
 		if err := s.admitValidate(o, dt, OpDelete, nil, cur); err != nil {

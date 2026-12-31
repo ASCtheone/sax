@@ -27,6 +27,9 @@ func pods() *resource {
 				return nil // a pod's runtime class is fixed
 			}
 			defaultTolerations(obj.(*corev1.Pod), s.tolerationSeconds)
+			if err := s.admitPodPriority(obj.(*corev1.Pod)); err != nil {
+				return err
+			}
 			return s.admitPod(obj)
 		},
 		prepare: func(obj, old runtime.Object) {

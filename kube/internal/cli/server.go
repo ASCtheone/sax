@@ -202,7 +202,7 @@ func (e Env) startAPI(ctx context.Context, c apiConfig) (*apiserver.Server, erro
 		return nil, usageError{err}
 	}
 	srv.SetTolerationSeconds(c.tolerate)
-	for _, ensure := range []func() error{srv.Init, srv.EnsureStorageClass, srv.EnsureIngressClass} {
+	for _, ensure := range []func() error{srv.Init, srv.EnsureBuiltinObjects, srv.EnsureStorageClass, srv.EnsureIngressClass} {
 		if err := ensure(); err != nil {
 			return nil, err
 		}

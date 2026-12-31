@@ -80,6 +80,8 @@ type resource struct {
 	// the one written (a CSR's /approval takes only its conditions). One
 	// named status replaces status's own rule.
 	subWrites map[string]func(cur, obj runtime.Object) (runtime.Object, error)
+	// admitDelete refuses to delete an object (a system priority class).
+	admitDelete func(obj runtime.Object) error
 }
 
 // handler serves a request for a kind or subresource of its own.

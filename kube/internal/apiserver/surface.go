@@ -30,15 +30,18 @@ var surfaceSchemes = []func(*runtime.Scheme) error{
 	storagemigrationv1.AddToScheme, apiregistrationv1.AddToScheme,
 }
 
-// inits are what Init does after the namespaces and runtime classes:
-// the objects every cluster has (the system priority classes, the
-// mandatory flow schemas, the local APIServices), added with registerInit.
+// inits are what EnsureBuiltinObjects does: create the objects every
+// cluster has beyond Init's namespaces and runtime classes (the system
+// priority classes, the mandatory flow schemas, the local APIServices),
+// added with registerInit.
 var inits []func(*Server) error
 
-// registerInit adds to what Init does; call it from init.
+// registerInit adds to what EnsureBuiltinObjects does; call it from init.
 func registerInit(f func(*Server) error) { inits = append(inits, f) }
 
-func (s *Server) runInits() error {
+// EnsureBuiltinObjects creates the built-in objects that don't exist
+// yet, after Init.
+func (s *Server) EnsureBuiltinObjects() error {
 	for _, f := range inits {
 		if err := f(s); err != nil {
 			return err
