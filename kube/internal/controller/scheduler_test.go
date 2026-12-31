@@ -231,3 +231,35 @@ func TestRequestsAndScores(t *testing.T) {
 		t.Fatal("message")
 	}
 }
+
+// Pods that ask nothing count as asking Kubernetes' defaults when nodes
+// are scored, so they spread: the busier node ranks below the empty one.
+func TestScoringRequests(t *testing.T) {
+	q := resource.MustParse
+	empty := podWith("e", nil)
+	if r := scoringRequests(empty); r.cpu != defaultScoringCPU || r.memory != defaultScoringMemory {
+		t.Fatalf("nothing asked: %+v", r)
+	}
+	p := podWith("p", func(p *corev1.Pod) {
+		p.Spec.Containers[0].Resources = cpu("300m")
+		p.Spec.Containers = append(p.Spec.Containers, corev1.Container{Resources: corev1.ResourceRequirements{
+			Limits: corev1.ResourceList{corev1.ResourceMemory: q("1Gi")}}})
+		p.Spec.InitContainers = []corev1.Container{{Resources: corev1.ResourceRequirements{
+			Requests: corev1.ResourceList{corev1.ResourceCPU: q("0")}}}}
+		p.Spec.Overhead = corev1.ResourceList{corev1.ResourceCPU: q("10m")}
+	})
+	// CPU: 300m, the second container's default 100m and the overhead;
+	// memory: the first's default 200Mi and 1Gi (the init container's
+	// default is less)
+	if r := scoringRequests(p); r.cpu != 410 || r.memory != 200<<20+1<<30 {
+		t.Fatalf("mixed: %+v", r)
+	}
+	node := func(name string) *corev1.Node {
+		return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name}, Status: corev1.NodeStatus{
+			Allocatable: corev1.ResourceList{corev1.ResourceCPU: q("2"), corev1.ResourceMemory: q("4Gi")}}}
+	}
+	busy, idle := score(empty, node("a"), []*corev1.Pod{podWith("x", nil)}), score(empty, node("b"), nil)
+	if compareCandidates(idle, busy) >= 0 {
+		t.Fatalf("pods asking nothing pile up: idle %+v, busy %+v", idle, busy)
+	}
+}

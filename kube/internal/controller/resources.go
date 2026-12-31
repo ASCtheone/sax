@@ -206,7 +206,13 @@ func score(p *corev1.Pod, n *corev1.Node, on []*corev1.Pod) candidate {
 		}
 	}
 	cpu, mem, _ := allocatable(n)
-	need, have := podRequests(p), used(on)
+	need := scoringRequests(p)
+	var have requests
+	for _, o := range on {
+		r := scoringRequests(o)
+		have.cpu += r.cpu
+		have.memory += r.memory
+	}
 	share := func(total, taken int64) int64 {
 		if total <= 0 {
 			return 100
@@ -215,6 +221,52 @@ func score(p *corev1.Pod, n *corev1.Node, on []*corev1.Pod) candidate {
 	}
 	c.free = share(cpu, have.cpu+need.cpu) + share(mem, have.memory+need.memory)
 	return c
+}
+
+// What the scheduler counts, when it scores nodes, for a container that
+// asks no CPU or memory: Kubernetes' defaults, so pods that ask nothing
+// spread over the nodes instead of all landing on the first.
+const (
+	defaultScoringCPU    = 100       // millicores
+	defaultScoringMemory = 200 << 20 // bytes
+)
+
+// scoringRequests is p's CPU and memory for scoring: as podRequests, with
+// defaultScoringCPU and defaultScoringMemory for what a container leaves
+// out (as Kubernetes' non-zero requests).
+func scoringRequests(p *corev1.Pod) requests {
+	one := func(c *corev1.Container) requests {
+		var r requests
+		r.add(c.Resources.Requests, c.Resources.Limits, false)
+		if !asks(c, corev1.ResourceCPU) {
+			r.cpu = defaultScoringCPU
+		}
+		if !asks(c, corev1.ResourceMemory) {
+			r.memory = defaultScoringMemory
+		}
+		return r
+	}
+	var main, initMax requests
+	for i := range p.Spec.Containers {
+		r := one(&p.Spec.Containers[i])
+		main.cpu += r.cpu
+		main.memory += r.memory
+	}
+	for i := range p.Spec.InitContainers {
+		r := one(&p.Spec.InitContainers[i])
+		initMax.cpu = max(initMax.cpu, r.cpu)
+		initMax.memory = max(initMax.memory, r.memory)
+	}
+	r := requests{cpu: max(main.cpu, initMax.cpu), memory: max(main.memory, initMax.memory)}
+	r.add(p.Spec.Overhead, nil, false)
+	return requests{cpu: r.cpu, memory: r.memory}
+}
+
+// asks is whether c sets a request or limit for name.
+func asks(c *corev1.Container, name corev1.ResourceName) bool {
+	_, req := c.Resources.Requests[name]
+	_, lim := c.Resources.Limits[name]
+	return req || lim
 }
 
 // compareCandidates ranks the best node first: spread, then untolerated

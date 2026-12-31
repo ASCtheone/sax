@@ -3,14 +3,12 @@ package apiserver
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"slices"
 	"strings"
 
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
-	"k8s.io/apimachinery/pkg/fields"
 
 	saxingress "github.com/asc/sax/kube/internal/ingress"
 	"github.com/asc/sax/kube/internal/pki"
@@ -129,17 +127,6 @@ func rbacOf(a Authorizer) (*rbacAuthorizer, bool) {
 		}
 	}
 	return nil, false
-}
-
-// selectedName is the name a list or watch selects with fieldSelector
-// metadata.name=NAME, "" if none.
-func selectedName(r *http.Request) string {
-	sel, err := fields.ParseSelector(r.URL.Query().Get("fieldSelector"))
-	if err != nil {
-		return ""
-	}
-	name, _ := sel.RequiresExactMatch("metadata.name")
-	return name
 }
 
 // enableNodeAuthorization puts the Node authorizer before RBAC's, and

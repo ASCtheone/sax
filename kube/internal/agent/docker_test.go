@@ -1,11 +1,13 @@
 package agent
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -124,6 +126,27 @@ func (d *dockerAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, `{"status":"Pulling"}`+"\n"+`{"error":"manifest unknown"}`+"\n")
 			return
 		}
+		if img := r.URL.Query().Get("fromImage"); img == "stalls" || img == "slow" {
+			// a layer at the same offset again and again (stalls), or
+			// a bit further each time (slow), then done
+			for i := range 20 {
+				at := 10
+				if img == "slow" {
+					at += i
+				}
+				_, _ = fmt.Fprintf(w, `{"status":"Downloading","id":"l1","progressDetail":{"current":%d}}`+"\n", at)
+				http.NewResponseController(w).Flush()
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			if img == "stalls" {
+				<-r.Context().Done()
+				return
+			}
+		}
 		_, _ = io.WriteString(w, `{"status":"Pulling"}`+"\n"+`{"status":"Done"}`+"\n")
 	case key == "GET /images/there:1/json", key == "GET /images/"+PauseImage+"/json":
 		reply(map[string]any{"Id": "sha256:x"})
@@ -180,6 +203,12 @@ func (d *dockerAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case key == "PUT /sax/volumes/v1/import":
 		d.tar = b
 		reply(map[string]int{"Entries": 1})
+	case key == "PUT /sax/volumes/full/import":
+		w.WriteHeader(409)
+		reply(map[string]string{"message": "volume full is not empty"})
+	case key == "PUT /sax/volumes/broken/import":
+		w.WriteHeader(500)
+		reply(map[string]string{"message": "disk on fire"})
 	case key == "GET /networks/none":
 		w.WriteHeader(404)
 		reply(map[string]string{"message": "network none not found"})
@@ -221,6 +250,15 @@ func TestDockerEngine(t *testing.T) {
 	if err := e.Pull(ctx, "registry.example.com:5000/app:1.2"); err != nil {
 		t.Fatal(err)
 	}
+	// a pull without progress is given up; a slow one that moves isn't
+	e.(*dockerEngine).pullStall = 60 * time.Millisecond
+	if err := e.Pull(ctx, "stalls:1"); err == nil || !strings.Contains(err.Error(), "no progress for 60ms") {
+		t.Errorf("a stalled pull: %v", err)
+	}
+	if err := e.Pull(ctx, "slow:1"); err != nil {
+		t.Errorf("a slow pull: %v", err)
+	}
+	e.(*dockerEngine).pullStall = 0
 	if err := e.Pull(ctx, "bad"); err == nil || !strings.Contains(err.Error(), "manifest unknown") {
 		t.Errorf("pull error %v", err)
 	}
@@ -266,6 +304,25 @@ func TestDockerEngine(t *testing.T) {
 	}
 	if body := d.body["POST /containers/create"]; body["HostConfig"].(map[string]any)["Binds"].([]any)[0] != "old:/volume" {
 		t.Errorf("helper %v", body)
+	}
+	// an emptyDir opened: its top directory 0777, by an import without
+	// replace; one with files (409) or an old engine (404) left alone
+	if err := e.OpenVolume(ctx, "v1"); err != nil {
+		t.Errorf("open: %v", err)
+	}
+	if h, err := tar.NewReader(bytes.NewReader(d.tar)).Next(); err != nil || h.Name != "./" || h.Mode != 0o777 || h.Typeflag != tar.TypeDir {
+		t.Errorf("open's tar: %+v %v", h, err)
+	}
+	if !strings.HasSuffix(d.reqs[len(d.reqs)-1], "PUT /sax/volumes/v1/import?") {
+		t.Errorf("open's request %q", d.reqs[len(d.reqs)-1])
+	}
+	for _, name := range []string{"full", "old"} {
+		if err := e.OpenVolume(ctx, name); err != nil {
+			t.Errorf("open %s: %v", name, err)
+		}
+	}
+	if err := e.OpenVolume(ctx, "broken"); err == nil || !strings.Contains(err.Error(), "disk on fire") {
+		t.Errorf("open broken: %v", err)
 	}
 	st, err := e.Inspect(ctx, "c1")
 	if err != nil || !st.Running || st.IP != "10.88.0.2" || st.Name != "k8s_x" || st.StartedAt.Second() != 5 {

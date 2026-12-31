@@ -62,6 +62,11 @@ func (v *volumes) ensure(ctx context.Context, p *corev1.Pod) error {
 			if err := v.engine.CreateVolume(ctx, name, labels); err != nil {
 				return fmt.Errorf("volume %s: %w", vol.Name, err)
 			}
+			if vol.EmptyDir != nil {
+				if err := v.engine.OpenVolume(ctx, name); err != nil {
+					return fmt.Errorf("volume %s: %w", vol.Name, err)
+				}
+			}
 			v.made[name] = true
 		}
 		if files == nil {
@@ -97,7 +102,7 @@ func (v *volumes) configMapFiles(ctx context.Context, ns string, src *corev1.Con
 	for k, b := range cm.BinaryData {
 		data[k] = b
 	}
-	return volumeFiles(data, src.Items, src.DefaultMode)
+	return volumeFiles(data, src.Items, src.DefaultMode, src.Optional != nil && *src.Optional)
 }
 
 func (v *volumes) secretFiles(ctx context.Context, ns string, src *corev1.SecretVolumeSource) (map[string]file, error) {
@@ -108,7 +113,7 @@ func (v *volumes) secretFiles(ctx context.Context, ns string, src *corev1.Secret
 	if err != nil {
 		return nil, fmt.Errorf("secret %s: %w", src.SecretName, err)
 	}
-	return volumeFiles(s.Data, src.Items, src.DefaultMode)
+	return volumeFiles(s.Data, src.Items, src.DefaultMode, src.Optional != nil && *src.Optional)
 }
 
 // remove deletes the pod's engine volumes.

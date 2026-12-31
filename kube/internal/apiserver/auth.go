@@ -7,6 +7,8 @@ import (
 	"slices"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/validation/path"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
@@ -201,6 +203,22 @@ func (s *Server) authorize(r *http.Request, t target) error {
 		reason = err.Error()
 	}
 	return forbidden(a, reason)
+}
+
+// selectedName is the name a list or watch selects with a
+// metadata.name field selector: as in Kubernetes, a rule with
+// resourceNames lets it through (an informer on one Secret, as
+// cert-manager's webhook runs).
+func selectedName(r *http.Request) string {
+	sel, err := fields.ParseSelector(r.URL.Query().Get("fieldSelector"))
+	if err != nil {
+		return ""
+	}
+	name, ok := sel.RequiresExactMatch("metadata.name")
+	if !ok || len(path.IsValidPathSegmentName(name)) > 0 {
+		return ""
+	}
+	return name
 }
 
 // forbidden is Kubernetes' refusal of a, with the authorizer's reason.

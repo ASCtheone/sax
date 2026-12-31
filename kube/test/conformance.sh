@@ -1,9 +1,9 @@
 #!/bin/sh
 # Kubernetes' conformance suite against a 3-node sax k cluster
 # (cluster-up.sh): Kubernetes' own e2e.test, from its release, run from
-# this machine with the admin's kubeconfig. First ecosystem-smoke.sh
-# (helm and Argo CD), then the conformance tests that may run in
-# parallel, then the [Serial] ones. Failing tests do not fail the script:
+# this machine with the admin's kubeconfig: the conformance tests that
+# may run in parallel, then the [Serial] ones (helm and Argo CD are
+# ecosystem.sh's, kube-ecosystem.yml). Failing tests do not fail the script:
 # it reports how far the cluster is (docs/plan/sax-k.md, phase 4).
 #   kube/test/conformance.sh DIST OUT
 # OUT gets the JUnit reports, the logs and summary.md (failures by SIG).
@@ -26,8 +26,6 @@ suite=$work/kubernetes/test/bin
 say "the $version conformance suite"
 curl -fsSL --retry 5 "https://dl.k8s.io/$version/kubernetes-test-linux-amd64.tar.gz" |
 	tar -xz -C "$work" kubernetes/test/bin/e2e.test kubernetes/test/bin/ginkgo
-
-"$here/ecosystem-smoke.sh" "$kc" "$out" || true
 
 # run PASS FOCUS SKIP NODES TIMEOUT
 run() {

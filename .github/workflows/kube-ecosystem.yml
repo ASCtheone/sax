@@ -1,0 +1,65 @@
+name: Kube ecosystem
+
+# helm charts and Argo CD, unchanged, on a 3-node sax k cluster built from
+# this commit's packages (kube/test/ecosystem.sh, docs/plan/sax-k.md k5.8):
+# helm create's chart, cert-manager, a redis StatefulSet, and Argo CD
+# syncing an Application. Blocks on the steps that pass today; those
+# marked in ecosystem-smoke.sh (waiting for another lane) are reported only.
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/kube-ecosystem.yml"
+      - "kube/**"
+      - "packaging/linux/**"
+  push:
+    branches: [main]
+    paths:
+      - "kube/**"
+      - "packaging/linux/**"
+  schedule:
+    - cron: "47 5 * * *" # the charts' and Argo CD's images may move
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kube-ecosystem-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ecosystem:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # git describe names the version
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            engine/go.sum
+            kube/go.sum
+      - name: Build the packages
+        run: packaging/linux/build-tarball.sh --packages amd64 dist
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.19.0 # post-renderers are executables in helm 3
+      - name: Ecosystem
+        run: |
+          docker logout || true
+          kubectl version --client
+          helm version
+          kube/test/ecosystem.sh dist "$RUNNER_TEMP/ecosystem"
+      - name: Summary
+        if: always()
+        run: |
+          { echo "## sax k: helm charts and Argo CD"; echo; cat "$RUNNER_TEMP/ecosystem/ecosystem.md"; } >>"$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ecosystem
+          path: ${{ runner.temp }}/ecosystem
+          retention-days: 14

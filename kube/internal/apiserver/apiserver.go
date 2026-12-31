@@ -120,6 +120,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /apis", s.groupList)
 	mux.HandleFunc("GET /apis/{group}", s.group)
 	mux.HandleFunc("GET /apis/{group}/{version}", s.resourceList)
+	mux.HandleFunc("GET /openapi/v2", s.openAPIV2)
 	mux.HandleFunc("GET /openapi/v3", s.openAPIPaths)
 	mux.HandleFunc("GET /openapi/v3/api/v1", s.openAPI)
 	mux.HandleFunc("GET /openapi/v3/apis/{group}/{version}", s.openAPI)
