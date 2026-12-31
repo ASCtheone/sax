@@ -41,13 +41,38 @@ users:
   user: {token: test}
 `
 
-// stubNodeCert gives the agent no certificate of the CA's, or err.
+// stubNodeCert gives the agent a self-signed node certificate (not the
+// CA's), or err, and asks the API server nothing of who it is.
 func stubNodeCert(t *testing.T, err error) {
-	old := getNodeCert
-	t.Cleanup(func() { getNodeCert = old })
+	old, oldID := getNodeCert, reportIdentity
+	t.Cleanup(func() { getNodeCert, reportIdentity = old, oldID })
+	c := testNodeCert(t, "n1")
 	getNodeCert = func(context.Context, *rest.Config, *x509.CertPool, string, string, string, time.Time) (*tls.Certificate, error) {
-		return nil, err
+		if err != nil {
+			return nil, err
+		}
+		return c, nil
 	}
+	reportIdentity = func(context.Context, kubernetes.Interface, string, func(string, ...any)) {}
+}
+
+// testNodeCert is a self-signed certificate for system:node:name.
+func testNodeCert(t *testing.T, name string) *tls.Certificate {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "system:node:" + name, Organization: []string{"system:nodes"}},
+		NotBefore: time.Now(), NotAfter: time.Now().Add(time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key, Leaf: leaf}
 }
 
 func TestAgentCommand(t *testing.T) {
@@ -145,7 +170,7 @@ func TestAgentCAs(t *testing.T) {
 	}{
 		{"certificate-authority: " + caFile, ""},
 		{"insecure-skip-tls-verify: true", "has no certificate authority"},
-		{"certificate-authority: " + bad, "unable to load root certificates"},
+		{"certificate-authority: " + bad, "certificate authority has no certificate"},
 	} {
 		e, _, errOut := testEnv(t, "")
 		got = nil
