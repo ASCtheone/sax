@@ -20,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/managedfields"
 	"k8s.io/apimachinery/pkg/util/validation/field"
 	sigsjson "sigs.k8s.io/json"
 )
@@ -40,6 +41,8 @@ type customKind struct {
 	schema      *customSchema
 	// openAPI is the schema in /openapi/v3, for kubectl explain
 	openAPI map[string]any
+	// types convert its objects for server-side apply (nil: deduced)
+	types managedfields.TypeConverter
 }
 
 // customSchema is a version's openAPIV3Schema, compiled.

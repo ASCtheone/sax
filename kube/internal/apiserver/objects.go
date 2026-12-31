@@ -76,7 +76,6 @@ func encodeStored(obj runtime.Object) ([]byte, error) {
 		return nil, err
 	}
 	m.SetResourceVersion("")
-	m.SetManagedFields(nil) // no server-side apply yet
 	return json.Marshal(obj)
 }
 

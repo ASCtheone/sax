@@ -92,6 +92,18 @@ kubectl -n demo delete cm w >/dev/null
 sleep 1
 kill $wpid 2>/dev/null || true
 check 'DELETED' cat "$work/watch.txt"
+# server-side apply: managedFields kept, conflicts between managers,
+# --force-conflicts, and the upgrade from client-side apply
+printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: ssa, namespace: demo}\ndata: {owner: kubectl}\n' >"$work/ssa.yaml"
+sed 's/owner: kubectl/owner: other/' "$work/ssa.yaml" >"$work/ssa2.yaml"
+check 'configmap/ssa serverside-applied' kubectl apply --server-side -f "$work/ssa.yaml"
+check 'manager: kubectl' kubectl -n demo get cm ssa -o yaml --show-managed-fields
+check 'hidden' sh -c 'kubectl -n demo get cm ssa -o yaml | grep -q managedFields && echo shown || echo hidden'
+check 'conflict with "kubectl"' sh -c "kubectl apply --server-side --field-manager=other -f '$work/ssa2.yaml' 2>&1 || true"
+check 'configmap/ssa serverside-applied' kubectl apply --server-side --field-manager=other --force-conflicts -f "$work/ssa2.yaml"
+check 'other' kubectl -n demo get cm ssa -o 'jsonpath={.data.owner}'
+check 'configmap/web serverside-applied' kubectl apply --server-side -f "$work/cm2.yaml"
+check 'kubectl Apply' kubectl -n demo get cm web -o 'jsonpath={range .metadata.managedFields[*]}{.manager} {.operation}{"\n"}{end}'
 # a node (registered as k1's agent will), the scheduler, and workloads:
 # the controllers roll them out, the stand-in kubelet readies their pods
 cat >"$work/node.yaml" <<'YAML'
@@ -267,6 +279,30 @@ check 'unknown field "spec.bogus"' sh -c "kubectl -n demo patch widget w1 --type
 check 'Invalid value' sh -c "kubectl -n demo patch widget w1 --type=merge -p '{\"spec\":{\"replicas\":-1}}' 2>&1 || true"
 check 'widget.example.com "w1" deleted' kubectl -n demo delete widget w1
 kubectl -n demo apply -f "$work/widget.yaml" >/dev/null
+printf 'apiVersion: example.com/v1\nkind: Widget\nmetadata: {name: w2}\nspec: {replicas: 1}\n' >"$work/w2.yaml"
+check 'widget.example.com/w2 serverside-applied' kubectl -n demo apply --server-side -f "$work/w2.yaml"
+check 'small 1' kubectl -n demo get widget w2 -o 'jsonpath={.spec.size} {.spec.replicas}'
+check 'conflict with "kubectl"' sh -c "sed 's/replicas: 1/replicas: 3/' '$work/w2.yaml' | kubectl -n demo apply --server-side --field-manager=other -f - 2>&1 || true"
+check 'widget.example.com/w2 serverside-applied' sh -c "sed 's/replicas: 1/replicas: 3/' '$work/w2.yaml' | kubectl -n demo apply --server-side --field-manager=other --force-conflicts -f -"
+check '3' kubectl -n demo get widget w2 -o 'jsonpath={.spec.replicas}'
+# a Deployment applied server-side: its controller's status writes are
+# recorded beside the appliers
+cat >"$work/ssa-deploy.yaml" <<'YAML'
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: ssa-web, namespace: demo}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: ssa-web}}
+  template:
+    metadata: {labels: {app: ssa-web}}
+    spec: {containers: [{name: nginx, image: nginx:1.27}]}
+YAML
+check 'deployment.apps/ssa-web serverside-applied' kubectl apply --server-side -f "$work/ssa-deploy.yaml"
+sed 's/replicas: 1/replicas: 2/' "$work/ssa-deploy.yaml" >"$work/ssa-deploy2.yaml"
+check 'conflict with "kubectl"' sh -c "kubectl apply --server-side --field-manager=scaler -f '$work/ssa-deploy2.yaml' 2>&1 || true"
+check 'deployment.apps/ssa-web serverside-applied' kubectl apply --server-side --field-manager=scaler --force-conflicts -f "$work/ssa-deploy2.yaml"
+eventually 'status' kubectl -n demo get deploy ssa-web -o 'jsonpath={.metadata.managedFields[*].subresource}'
 check 'customresourcedefinition.apiextensions.k8s.io "widgets.example.com" deleted' kubectl delete crd widgets.example.com
 check 'NotFound' sh -c 'kubectl -n demo get widgets 2>&1 || true'
 kill $kpid 2>/dev/null || true

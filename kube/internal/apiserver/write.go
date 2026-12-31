@@ -16,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/meta"
 	apivalidation "k8s.io/apimachinery/pkg/api/validation"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	metav1validation "k8s.io/apimachinery/pkg/apis/meta/v1/validation"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilrand "k8s.io/apimachinery/pkg/util/rand"
 	"k8s.io/apimachinery/pkg/util/uuid"
@@ -36,6 +37,11 @@ type writeOptions struct {
 	// ctx and user are the request's, for admission
 	ctx  context.Context
 	user User
+	// manager is who managedFields record the write under; managerSub
+	// the subresource they record, if not the request's (scale)
+	manager, managerSub string
+	// applied: a server-side apply already set the managedFields
+	applied bool
 }
 
 // context is the request's context, or Background for a write the server
@@ -53,7 +59,13 @@ func parseWriteOptions(r *http.Request) (writeOptions, error) {
 	if err != nil {
 		return writeOptions{}, err
 	}
-	o := writeOptions{fv: fv, ctx: r.Context()}
+	o := writeOptions{fv: fv, ctx: r.Context(), manager: q.Get("fieldManager")}
+	if errs := metav1validation.ValidateFieldManager(o.manager, field.NewPath("fieldManager")); len(errs) > 0 {
+		return writeOptions{}, apierrors.NewInvalid(optionsGK(r.Method), "", errs)
+	}
+	if o.manager == "" {
+		o.manager = managerFromAgent(r)
+	}
 	o.user, _ = UserFrom(r.Context())
 	for _, d := range q["dryRun"] {
 		if d != metav1.DryRunAll {
@@ -125,12 +137,19 @@ func (s *Server) doCreate(r *http.Request, t target) (runtime.Object, []string, 
 	if err != nil {
 		return nil, nil, err
 	}
+	obj, err = s.createObject(t, o, obj)
+	return obj, warns, err
+}
+
+// createObject stores obj, a new object of t's kind, after admission.
+func (s *Server) createObject(t target, o writeOptions, obj runtime.Object) (runtime.Object, error) {
+	var err error
 	if c := t.res.custom; c != nil && c.terminating {
-		return nil, nil, apierrors.NewMethodNotSupported(t.res.groupResource(), "create")
+		return nil, apierrors.NewMethodNotSupported(t.res.groupResource(), "create")
 	}
 	m, _ := meta.Accessor(obj)
 	if err := placeIn(t, m); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if m.GetName() == "" && m.GetGenerateName() != "" {
 		m.SetName(m.GetGenerateName() + utilrand.String(5))
@@ -144,50 +163,52 @@ func (s *Server) doCreate(r *http.Request, t target) (runtime.Object, []string, 
 	if t.res.hasSpec {
 		m.SetGeneration(1)
 	}
-	m.SetManagedFields(nil)
 	if t.res.status && !t.res.statusOnCreate {
 		if obj, err = clearStatus(t.res, obj); err != nil {
-			return nil, nil, apierrors.NewInternalError(err)
+			return nil, apierrors.NewInternalError(err)
 		}
+		m, _ = meta.Accessor(obj)
+	}
+	if !o.applied {
+		obj = trackUpdate(t, o, emptyObject(t.res), obj)
 		m, _ = meta.Accessor(obj)
 	}
 	t.res.prepare(obj, nil)
 	if t.res.admit != nil {
 		if err := t.res.admit(s, obj, nil); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
 	if obj, err = s.mutate(o, t, OpCreate, obj, nil); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	m, _ = meta.Accessor(obj)
 	if err := validate(t.res, obj, nil); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if err := s.admitValidate(o, t, OpCreate, obj, nil); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if t.res.namespaced {
 		if err := s.namespaceOpen(t, m.GetNamespace()); err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 	}
 	data, err := t.res.encode(obj)
 	if err != nil {
-		return nil, nil, internalErr(err)
+		return nil, internalErr(err)
 	}
 	if o.dryRun {
-		return obj, warns, nil
+		return obj, nil
 	}
 	kv, err := s.st.Create(t.res.key(m.GetNamespace(), m.GetName()), data)
 	if err != nil {
-		return nil, nil, storeErr(t, m.GetName(), err)
+		return nil, storeErr(t, m.GetName(), err)
 	}
 	if t.res == s.crdResource() {
 		s.crdWritten(kv.ModRevision)
 	}
-	out, err := t.res.decodeStored(kv)
-	return out, warns, err
+	return t.res.decodeStored(kv)
 }
 
 // placeIn checks an object's namespace (and, for a named target, its
@@ -309,8 +330,14 @@ func (s *Server) update(t target, o writeOptions, mutate func(cur runtime.Object
 		m.SetDeletionGracePeriodSeconds(cm.GetDeletionGracePeriodSeconds())
 		m.SetGeneration(cm.GetGeneration())
 		m.SetResourceVersion(cm.GetResourceVersion())
+		applied := obj
 		if obj, err = keepServerFields(t, obj, cur); err != nil {
 			return nil, apierrors.NewInternalError(err)
+		}
+		if o.applied {
+			keepApplied(o, obj, applied)
+		} else {
+			obj = trackUpdate(t, o, cur, obj)
 		}
 		t.res.prepare(obj, cur)
 		if t.res.admit != nil {
