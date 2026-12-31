@@ -94,7 +94,7 @@ func (v *volumes) projection(ctx context.Context, p *corev1.Pod, s corev1.Volume
 		return v.secretFiles(ctx, p.Namespace, &corev1.SecretVolumeSource{SecretName: s.Secret.Name,
 			Items: s.Secret.Items, DefaultMode: mode, Optional: s.Secret.Optional})
 	case s.DownwardAPI != nil:
-		return downwardFiles(p, s.DownwardAPI.Items, mode)
+		return downwardFiles(p, s.DownwardAPI.Items, mode, v.allocatable())
 	case s.ServiceAccountToken != nil:
 		tok, err := v.token(ctx, p, s.ServiceAccountToken)
 		if err != nil {
@@ -136,19 +136,25 @@ func (v *volumes) token(ctx context.Context, p *corev1.Pod, src *corev1.ServiceA
 	return got.Status.Token, nil
 }
 
-// downwardFiles is a downward API volume's files: fields of the pod
-// (resource fields aren't supported yet).
-func downwardFiles(p *corev1.Pod, items []corev1.DownwardAPIVolumeFile, defaultMode *int32) (map[string]file, error) {
+// downwardFiles is a downward API volume's files: fields of the pod and
+// its containers' resources (alloc: the node's allocatable ones).
+func downwardFiles(p *corev1.Pod, items []corev1.DownwardAPIVolumeFile, defaultMode *int32, alloc corev1.ResourceList) (map[string]file, error) {
 	mode := int64(0o644)
 	if defaultMode != nil {
 		mode = int64(*defaultMode)
 	}
 	out := map[string]file{}
 	for _, it := range items {
-		if it.FieldRef == nil {
-			return nil, fmt.Errorf("downward API %s: only fieldRef is supported yet", it.Path)
+		var val string
+		var err error
+		switch {
+		case it.FieldRef != nil:
+			val, err = podField(p, it.FieldRef.FieldPath, p.Status.PodIP)
+		case it.ResourceFieldRef != nil:
+			val, err = resourceField(p, nil, it.ResourceFieldRef, alloc)
+		default:
+			err = errors.New("neither a fieldRef nor a resourceFieldRef")
 		}
-		val, err := podField(p, it.FieldRef.FieldPath, p.Status.PodIP)
 		if err != nil {
 			return nil, fmt.Errorf("downward API %s: %w", it.Path, err)
 		}

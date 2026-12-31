@@ -23,7 +23,11 @@ func terminated(st *ContainerState) *corev1.ContainerStateTerminated {
 	case st.ExitCode != 0:
 		reason = "Error"
 	}
-	return &corev1.ContainerStateTerminated{ExitCode: int32(st.ExitCode), Reason: reason, Message: st.Error,
+	msg := st.Message
+	if msg == "" {
+		msg = st.Error
+	}
+	return &corev1.ContainerStateTerminated{ExitCode: int32(st.ExitCode), Reason: reason, Message: msg,
 		StartedAt: metav1.NewTime(st.StartedAt.Truncate(time.Second)), FinishedAt: metav1.NewTime(st.FinishedAt.Truncate(time.Second)),
 		ContainerID: containerID(st.ID)}
 }
@@ -68,6 +72,7 @@ func (w *worker) containerStatus(p *corev1.Pod, c *corev1.Container, r *run, ini
 		}
 	default:
 		cs.State.Terminated = terminated(&r.state)
+		cs.Ready = init && r.state.ExitCode == 0 // kubelet's: a finished init container is ready
 	}
 	return cs
 }
@@ -75,7 +80,8 @@ func (w *worker) containerStatus(p *corev1.Pod, c *corev1.Container, r *run, ini
 // status is the pod's status now.
 func (w *worker) status(p *corev1.Pod) corev1.PodStatus {
 	ip := w.a.hostIP()
-	st := corev1.PodStatus{QOSClass: p.Status.QOSClass, HostIP: ip, Conditions: nil}
+	// the generation of the spec it reflects, as kubelet's
+	st := corev1.PodStatus{QOSClass: p.Status.QOSClass, HostIP: ip, Conditions: nil, ObservedGeneration: p.Generation}
 	if ip != "" {
 		st.HostIPs = []corev1.HostIP{{IP: ip}}
 	}
@@ -117,7 +123,9 @@ func (w *worker) status(p *corev1.Pod) corev1.PodStatus {
 		}
 	}
 	for _, c := range conds {
-		st.Conditions = append(st.Conditions, condition(p, c.t, c.ok, w.a.now()))
+		cond := condition(p, c.t, c.ok, w.a.now())
+		cond.ObservedGeneration = p.Generation
+		st.Conditions = append(st.Conditions, cond)
 	}
 	return st
 }

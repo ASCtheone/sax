@@ -46,6 +46,8 @@ type Engine interface {
 	// OpenVolume opens a new, empty volume to every user (an emptyDir's).
 	OpenVolume(ctx context.Context, name string) error
 	RemoveVolume(ctx context.Context, name string) error
+	// VolumePath is a volume's directory on the node.
+	VolumePath(ctx context.Context, name string) (string, error)
 	// RemovePodVolumes removes the volumes labeled with a pod's UID.
 	RemovePodVolumes(ctx context.Context, uid string) error
 	// EnsureNetwork makes the bridge network n unless it is there; one by
@@ -85,6 +87,10 @@ type ContainerSpec struct {
 	Privileged  bool
 	Isolation   string // "vm": in a micro-VM (a pod's sandbox boots it, its containers join)
 	ReadOnly    bool
+	// Sysctls are namespaced kernel parameters, set in its namespaces
+	Sysctls map[string]string
+	// SecurityOpt are Docker's --security-opt: no-new-privileges
+	SecurityOpt []string
 	Tty, Stdin  bool
 	// StdinOnce closes the container's stdin when its first attach ends.
 	StdinOnce bool
@@ -105,9 +111,12 @@ type ContainerState struct {
 	ExitCode          int
 	OOMKilled         bool
 	Error             string
-	StartedAt         time.Time
-	FinishedAt        time.Time
-	IP                string
+	// Message is the run's termination message, once the agent has read
+	// it (termination.go); the engine has none
+	Message    string
+	StartedAt  time.Time
+	FinishedAt time.Time
+	IP         string
 }
 
 // LogOptions are which of a container's output Logs gives.

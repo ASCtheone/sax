@@ -235,7 +235,7 @@ func (d *dockerEngine) Create(ctx context.Context, name string, s ContainerSpec)
 		"HostConfig": map[string]any{
 			"NetworkMode": s.NetworkMode, "IpcMode": s.IpcMode, "Binds": s.Binds, "Tmpfs": s.Tmpfs,
 			"PortBindings": bindings, "NanoCpus": s.NanoCPUs, "Memory": s.Memory, "Privileged": s.Privileged,
-			"ReadonlyRootfs": s.ReadOnly, "Isolation": s.Isolation,
+			"ReadonlyRootfs": s.ReadOnly, "Isolation": s.Isolation, "Sysctls": s.Sysctls, "SecurityOpt": s.SecurityOpt,
 		},
 	}
 	var out struct{ ID string }
@@ -421,6 +421,17 @@ func (d *dockerEngine) RemoveVolume(ctx context.Context, name string) error {
 		return nil
 	}
 	return err
+}
+
+func (d *dockerEngine) VolumePath(ctx context.Context, name string) (string, error) {
+	var out struct{ Mountpoint string }
+	if err := d.call(ctx, http.MethodGet, "/volumes/"+url.PathEscape(name), nil, nil, &out); err != nil {
+		return "", err
+	}
+	if out.Mountpoint == "" {
+		return "", fmt.Errorf("volume %s has no mountpoint", name)
+	}
+	return out.Mountpoint, nil
 }
 
 func (d *dockerEngine) RemovePodVolumes(ctx context.Context, uid string) error {

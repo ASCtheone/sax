@@ -81,7 +81,7 @@ func TestProjectedVolume(t *testing.T) {
 		cms:     map[string]*corev1.ConfigMap{"team/kube-root-ca.crt": {Data: map[string]string{"ca.crt": "CA"}}},
 		secrets: map[string]*corev1.Secret{"team/creds": {Data: map[string][]byte{"user": []byte("u")}}}}
 	e := newFakeEngine()
-	v := newVolumes(e, objs)
+	v := newVolumes(e, objs, nil)
 	v.tokens = newPodTokens(func() time.Time { return now })
 	p := projectedPod()
 	if err := v.ensure(context.Background(), p); err != nil {
@@ -126,7 +126,7 @@ func TestProjectedSources(t *testing.T) {
 	objs := &tokenObjects{now: time.Now}
 	p := projectedPod()
 	src := p.Spec.Volumes[0].Projected
-	v := newVolumes(newFakeEngine(), objs)
+	v := newVolumes(newFakeEngine(), objs, nil)
 	// a missing ConfigMap is an error, unless optional
 	if _, err := v.projectedFiles(context.Background(), p, src); err == nil {
 		t.Fatal("no CA: no error")
@@ -143,15 +143,15 @@ func TestProjectedSources(t *testing.T) {
 	if _, err := v.projectedFiles(context.Background(), p, src); err == nil {
 		t.Fatal("a resource field: no error")
 	}
-	files, err = downwardFiles(p, []corev1.DownwardAPIVolumeFile{{Path: "name", FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"}}}, nil)
+	files, err = downwardFiles(p, []corev1.DownwardAPIVolumeFile{{Path: "name", FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"}}}, nil, nil)
 	if err != nil || string(files["name"].data) != "web" || files["name"].mode != 0o644 {
 		t.Fatalf("%v %v", files, err)
 	}
-	if _, err := downwardFiles(p, []corev1.DownwardAPIVolumeFile{{Path: "../x", FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"}}}, nil); err == nil {
+	if _, err := downwardFiles(p, []corev1.DownwardAPIVolumeFile{{Path: "../x", FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"}}}, nil, nil); err == nil {
 		t.Fatal("a path out of the volume")
 	}
 	// an engine without tokens (not the API server's objects)
-	plain := newVolumes(newFakeEngine(), fakeObjectsWithoutTokens{objs})
+	plain := newVolumes(newFakeEngine(), fakeObjectsWithoutTokens{objs}, nil)
 	if _, err := plain.projectedFiles(context.Background(), p, src); err == nil {
 		t.Fatal("tokens without an issuer")
 	}
@@ -164,7 +164,7 @@ func (fakeObjectsWithoutTokens) ServiceAccountToken() {}
 func TestMountsProjected(t *testing.T) {
 	p := projectedPod()
 	c := &corev1.Container{Name: "c", VolumeMounts: []corev1.VolumeMount{{Name: "kube-api-access-abcde", MountPath: "/var/run/secrets/kubernetes.io/serviceaccount"}}}
-	binds, _, err := mounts(p, c, nil)
+	binds, _, err := mounts(p, c, nil, nil)
 	if err != nil || len(binds) != 1 || !strings.HasSuffix(binds[0], ":/var/run/secrets/kubernetes.io/serviceaccount:ro") {
 		t.Fatalf("%v %v", binds, err)
 	}

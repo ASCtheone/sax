@@ -46,6 +46,8 @@ func (a *Agent) nodeStatus(info EngineInfo, engineErr error, old *corev1.NodeSta
 	if info.VM {
 		res[MicroVMResource] = *resource.NewQuantity(a.maxMicroVMs(info), resource.DecimalSI)
 	}
+	alloc := res.DeepCopy()
+	a.alloc.Store(&alloc)
 	st := corev1.NodeStatus{
 		Capacity: res, Allocatable: res.DeepCopy(),
 		NodeInfo: corev1.NodeSystemInfo{

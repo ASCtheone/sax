@@ -319,8 +319,8 @@ func TestInitContainers(t *testing.T) {
 	e.create(p)
 	got := e.waitPod("init", "running", phase(corev1.PodRunning))
 	for _, cs := range got.Status.InitContainerStatuses {
-		if cs.State.Terminated == nil || cs.State.Terminated.Reason != "Completed" {
-			t.Errorf("init %s: %+v", cs.Name, cs.State)
+		if cs.State.Terminated == nil || cs.State.Terminated.Reason != "Completed" || !cs.Ready {
+			t.Errorf("init %s: ready %v, %+v", cs.Name, cs.Ready, cs.State)
 		}
 	}
 	// a failing init container fails a pod that never restarts

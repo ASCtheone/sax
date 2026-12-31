@@ -26,10 +26,13 @@ type volumes struct {
 	made   map[string]bool
 	// tokens are the pod's service account tokens (projected.go)
 	tokens *podTokens
+	// alloc is the node's allocatable resources, for downward API
+	// resource fields; nil: none known
+	alloc func() corev1.ResourceList
 }
 
-func newVolumes(e Engine, objs Objects) *volumes {
-	return &volumes{engine: e, objs: objs, filled: map[string]string{}, made: map[string]bool{}}
+func newVolumes(e Engine, objs Objects, alloc func() corev1.ResourceList) *volumes {
+	return &volumes{engine: e, objs: objs, filled: map[string]string{}, made: map[string]bool{}, alloc: alloc}
 }
 
 // ensure makes the pod's volumes and fills the ConfigMap and Secret ones.
@@ -50,7 +53,7 @@ func (v *volumes) ensure(ctx context.Context, p *corev1.Pod) error {
 		case vol.Projected != nil:
 			files, err = v.projectedFiles(ctx, p, vol.Projected)
 		case vol.DownwardAPI != nil:
-			files, err = downwardFiles(p, vol.DownwardAPI.Items, vol.DownwardAPI.DefaultMode)
+			files, err = downwardFiles(p, vol.DownwardAPI.Items, vol.DownwardAPI.DefaultMode, v.allocatable())
 		default:
 			continue // containerSpec says it isn't supported
 		}
@@ -168,4 +171,12 @@ func tarOf(files map[string]file) ([]byte, string, error) {
 	}
 	sum := sha256.Sum256(buf.Bytes())
 	return buf.Bytes(), fmt.Sprintf("%x", sum), nil
+}
+
+// allocatable is the node's allocatable resources, if known.
+func (v *volumes) allocatable() corev1.ResourceList {
+	if v.alloc == nil {
+		return nil
+	}
+	return v.alloc()
 }
