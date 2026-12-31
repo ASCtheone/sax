@@ -34,6 +34,14 @@ func TestSecuritySpec(t *testing.T) {
 	if got := sysctls(p); len(got) != 1 || got["net.ipv4.ip_forward"] != "" {
 		t.Errorf("a host-network pod's net sysctls: %v", got)
 	}
+	fs := int64(4000)
+	p.Spec.SecurityContext.FSGroup, p.Spec.SecurityContext.SupplementalGroups = &fs, []int64{5000}
+	if got := groupAdd(p); len(got) != 2 || got[0] != "4000" || got[1] != "5000" {
+		t.Errorf("groups %v", got)
+	}
+	if groupAdd(&corev1.Pod{}) != nil {
+		t.Error("groups without a context")
+	}
 	if sysctls(&corev1.Pod{}) != nil {
 		t.Error("sysctls of a pod without any")
 	}

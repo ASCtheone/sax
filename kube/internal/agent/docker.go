@@ -235,7 +235,7 @@ func (d *dockerEngine) Create(ctx context.Context, name string, s ContainerSpec)
 		"HostConfig": map[string]any{
 			"NetworkMode": s.NetworkMode, "IpcMode": s.IpcMode, "Binds": s.Binds, "Tmpfs": s.Tmpfs,
 			"PortBindings": bindings, "NanoCpus": s.NanoCPUs, "Memory": s.Memory, "Privileged": s.Privileged,
-			"ReadonlyRootfs": s.ReadOnly, "Isolation": s.Isolation, "Sysctls": s.Sysctls, "SecurityOpt": s.SecurityOpt,
+			"ReadonlyRootfs": s.ReadOnly, "Isolation": s.Isolation, "Sysctls": s.Sysctls, "SecurityOpt": s.SecurityOpt, "GroupAdd": s.GroupAdd,
 		},
 	}
 	var out struct{ ID string }

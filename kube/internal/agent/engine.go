@@ -91,7 +91,9 @@ type ContainerSpec struct {
 	Sysctls map[string]string
 	// SecurityOpt are Docker's --security-opt: no-new-privileges
 	SecurityOpt []string
-	Tty, Stdin  bool
+	// GroupAdd are supplementary groups, numeric (--group-add)
+	GroupAdd   []string
+	Tty, Stdin bool
 	// StdinOnce closes the container's stdin when its first attach ends.
 	StdinOnce bool
 }

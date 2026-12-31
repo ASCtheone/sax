@@ -150,6 +150,7 @@ func containerSpec(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.C
 		}
 	}
 	s.User = user(runAs(p, c))
+	s.GroupAdd = groupAdd(p)
 	nodeDirs, err := claimPaths(ctx, objs, p, c)
 	if err != nil {
 		return s, err
@@ -159,6 +160,23 @@ func containerSpec(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.C
 	}
 	s.Binds, s.Tmpfs, err = mounts(p, c, nodeDirs, vars)
 	return s, err
+}
+
+// groupAdd are the supplementary groups of the pod's processes, as
+// kubelet gives them: its fsGroup, then its supplementalGroups.
+func groupAdd(p *corev1.Pod) []string {
+	sc := p.Spec.SecurityContext
+	if sc == nil {
+		return nil
+	}
+	var out []string
+	if sc.FSGroup != nil {
+		out = append(out, strconv.FormatInt(*sc.FSGroup, 10))
+	}
+	for _, g := range sc.SupplementalGroups {
+		out = append(out, strconv.FormatInt(g, 10))
+	}
+	return out
 }
 
 // runAs is the user and group c runs as: its own, else the pod's.
