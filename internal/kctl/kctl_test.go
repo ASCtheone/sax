@@ -125,6 +125,15 @@ func TestApplyDelete(t *testing.T) {
 	if got := f.Lines()[1]; got != "delete deploy,svc --ignore-not-found --wait=false --namespace shop --selector a=b" {
 		t.Errorf("delete = %q", got)
 	}
+	if out, err := c.DeleteRefs(ctx, nil, "shop"); err != nil || out != "" || len(f.Calls()) != 2 {
+		t.Errorf("no refs: %v %q %d calls", err, out, len(f.Calls()))
+	}
+	if _, err := c.DeleteRefs(ctx, []string{"deployment/a", "service/a"}, "shop"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Lines()[2]; got != "delete deployment/a service/a --ignore-not-found --namespace shop" {
+		t.Errorf("delete refs = %q", got)
+	}
 	if _, err := c.Delete(ctx, "pods", kctl.Selector{Namespace: "x"}, true); err == nil {
 		t.Error("delete without selector: no error")
 	}
