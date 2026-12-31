@@ -12,6 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/uuid"
 )
 
@@ -43,11 +44,15 @@ func admissionOptions(op Operation, o writeOptions) runtime.Object {
 
 // admissionReview is the AdmissionReview v1 a webhook gets for req.
 func admissionReview(inv *webhookInvocation, req AdmissionRequest) (*admissionv1.AdmissionReview, error) {
-	obj, err := rawObject(inv.obj, inv)
+	kind := inv.res.gvk
+	if req.Operation == OpConnect { // the object is the connect's options
+		kind = req.Kind
+	}
+	obj, err := rawObject(inv.obj, kind)
 	if err != nil {
 		return nil, err
 	}
-	old, err := rawObject(inv.old, inv)
+	old, err := rawObject(inv.old, kind)
 	if err != nil {
 		return nil, err
 	}
@@ -71,7 +76,7 @@ func admissionReview(inv *webhookInvocation, req AdmissionRequest) (*admissionv1
 		TypeMeta: metav1.TypeMeta{APIVersion: admissionv1.SchemeGroupVersion.String(), Kind: "AdmissionReview"},
 		Request: &admissionv1.AdmissionRequest{
 			UID:  uuid.NewUUID(),
-			Kind: metav1.GroupVersionKind(inv.res.gvk), Resource: metav1.GroupVersionResource(inv.res.gvk.GroupVersion().WithResource(inv.res.plural)),
+			Kind: metav1.GroupVersionKind(kind), Resource: metav1.GroupVersionResource(inv.res.gvk.GroupVersion().WithResource(inv.res.plural)),
 			SubResource: req.Subresource, RequestKind: &rk, RequestResource: &rr, RequestSubResource: req.Subresource,
 			Name: req.Name, Namespace: ns, Operation: admissionv1.Operation(req.Operation),
 			UserInfo: authenticationv1.UserInfo{Username: req.User.Name, UID: req.User.UID, Groups: req.User.Groups, Extra: extra},
@@ -82,12 +87,12 @@ func admissionReview(inv *webhookInvocation, req AdmissionRequest) (*admissionv1
 
 // rawObject is obj's JSON, with its apiVersion and kind: a RawExtension
 // marshals only its Raw.
-func rawObject(obj runtime.Object, inv *webhookInvocation) (runtime.RawExtension, error) {
+func rawObject(obj runtime.Object, kind schema.GroupVersionKind) (runtime.RawExtension, error) {
 	if obj == nil {
 		return runtime.RawExtension{}, nil
 	}
 	o := obj.DeepCopyObject()
-	o.GetObjectKind().SetGroupVersionKind(inv.res.gvk)
+	o.GetObjectKind().SetGroupVersionKind(kind)
 	b, err := json.Marshal(o)
 	return runtime.RawExtension{Raw: b}, err
 }

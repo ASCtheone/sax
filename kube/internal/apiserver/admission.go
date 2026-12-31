@@ -17,6 +17,8 @@ const (
 	OpCreate Operation = "CREATE"
 	OpUpdate Operation = "UPDATE"
 	OpDelete Operation = "DELETE"
+	// OpConnect is an exec, attach or port-forward (validated only)
+	OpConnect Operation = "CONNECT"
 )
 
 // AdmissionRequest is a write, for admission: Object is the object as it
@@ -68,8 +70,10 @@ func (s *Server) admissionRequest(o writeOptions, t target, op Operation, obj, o
 }
 
 // mutate runs the mutating admitters on obj; they may not move it to
-// another name or namespace.
+// another name or namespace. An object they changed is defaulted again,
+// as Kubernetes does after mutating webhooks.
 func (s *Server) mutate(o writeOptions, t target, op Operation, obj, old runtime.Object) (runtime.Object, error) {
+	in := obj
 	for _, a := range s.admitters {
 		req := s.admissionRequest(o, t, op, obj, old)
 		out, err := a.Mutate(o.context(), req)
@@ -87,6 +91,9 @@ func (s *Server) mutate(o writeOptions, t target, op Operation, obj, old runtime
 			return nil, apierrors.NewBadRequest("admission may not change an object's name or namespace")
 		}
 		obj = out
+	}
+	if obj != in && !t.res.finalSubs[t.sub] {
+		t.res.prepare(obj, old)
 	}
 	return obj, nil
 }
