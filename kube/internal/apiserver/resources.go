@@ -98,8 +98,23 @@ func (r *resource) prefix(ns string) string {
 // verbs every resource supports, for discovery.
 var verbs = metav1.Verbs{"create", "delete", "get", "list", "patch", "update", "watch"}
 
+// registered are the kinds other files add with register (from init),
+// served after the built-in ones, so that a new kind needs no change here.
+var registered []func() *resource
+
+// register adds a kind to the server's; call it from init.
+func register(r func() *resource) { registered = append(registered, r) }
+
 // resources is what the server serves, in discovery's order.
 func resources() []*resource {
+	rs := builtinResources()
+	for _, r := range registered {
+		rs = append(rs, r())
+	}
+	return rs
+}
+
+func builtinResources() []*resource {
 	return []*resource{namespaces(), configMaps(), pods(), nodes(), secrets(), persistentVolumes(), persistentVolumeClaims(), deployments(), replicaSets(), statefulSets(), daemonSets(), controllerRevisions(), jobs(), cronJobs(), podDisruptionBudgets(), leases(), runtimeClasses(), storageClasses(), ingressClasses(), services(), ingresses(), endpointSlices()}
 }
 

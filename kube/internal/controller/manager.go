@@ -104,6 +104,21 @@ func Run(ctx context.Context, client kubernetes.Interface, o Options) error {
 	return nil
 }
 
+// starter makes a controller's loop on the shared informers.
+type starter struct {
+	name    string
+	workers int // zero: Options.Workers
+	start   func(client kubernetes.Interface, f informers.SharedInformerFactory, o Options) (*loop, error)
+}
+
+// registered are the controllers other files add with register (from
+// init), run after the built-in ones, so that a new controller needs no
+// change here.
+var registered []starter
+
+// register adds a controller; call it from init.
+func register(s starter) { registered = append(registered, s) }
+
 // runControllers runs the controllers until ctx ends.
 func runControllers(ctx context.Context, client kubernetes.Interface, o Options) error {
 	f := informers.NewSharedInformerFactory(client, 0)
@@ -168,6 +183,18 @@ func runControllers(ctx context.Context, client kubernetes.Interface, o Options)
 	if err != nil {
 		return err
 	}
+	loops := []*loop{rs.loop, d.loop, g.loop, sch.loop, ipam.loop, eps.loop, jobCtl.loop, cron.loop, ds.loop, sts.loop, pdb.loop, vols.loop, ingStatus.loop, certs.loop}
+	workers := map[*loop]int{sch.loop: 1, ipam.loop: 1} // one at a time: each placement or CIDR counts in the next
+	for _, st := range registered {
+		l, err := st.start(client, f, o)
+		if err != nil {
+			return fmt.Errorf("%s: %w", st.name, err)
+		}
+		loops = append(loops, l)
+		if st.workers > 0 {
+			workers[l] = st.workers
+		}
+	}
 	f.Start(ctx.Done())
 	defer f.Shutdown()
 	for typ, ok := range f.WaitForCacheSync(ctx.Done()) {
@@ -175,7 +202,6 @@ func runControllers(ctx context.Context, client kubernetes.Interface, o Options)
 			return fmt.Errorf("the %v cache didn't sync", typ)
 		}
 	}
-	loops := []*loop{rs.loop, d.loop, g.loop, sch.loop, ipam.loop, eps.loop, jobCtl.loop, cron.loop, ds.loop, sts.loop, pdb.loop, vols.loop, ingStatus.loop, certs.loop}
 	done := make(chan struct{}, len(loops)+1)
 	go func() {
 		lifecycle.run(ctx, min(5*time.Second, o.NodeGracePeriod/4))
@@ -183,8 +209,8 @@ func runControllers(ctx context.Context, client kubernetes.Interface, o Options)
 	}()
 	for _, l := range loops {
 		n := o.Workers
-		if l == sch.loop || l == ipam.loop {
-			n = 1 // one at a time: each placement or CIDR counts in the next
+		if w, ok := workers[l]; ok {
+			n = w
 		}
 		go func() {
 			l.run(ctx, n)
