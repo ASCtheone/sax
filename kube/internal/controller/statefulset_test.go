@@ -202,3 +202,22 @@ func TestOrdinal(t *testing.T) {
 		}
 	}
 }
+
+func TestStatefulSetPodReplacedInOneUpdate(t *testing.T) {
+	c := &statefulSets{exp: newExpectations(time.Now)}
+	c.loop = newLoop("statefulset", func(string, ...any) {}, nil)
+	yes := true
+	pod := func(uid string) *corev1.Pod {
+		return &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "db-1", UID: types.UID(uid),
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "StatefulSet", Name: "db", Controller: &yes}}}}
+	}
+	c.exp.expect("default/db", 1, 1)
+	c.podReplaced(pod("a"), pod("a"))
+	if c.exp.satisfied("default/db") {
+		t.Fatal("a plain update satisfied the expectations")
+	}
+	c.podReplaced(pod("a"), pod("b"))
+	if !c.exp.satisfied("default/db") {
+		t.Fatal("a pod replaced under its name, seen as one update, left the expectations waiting")
+	}
+}
