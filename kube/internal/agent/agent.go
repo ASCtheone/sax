@@ -139,6 +139,7 @@ type Agent struct {
 	mu      sync.Mutex
 	workers map[types.UID]chan struct{} // each pod's wake-up
 	pullMu  sync.Mutex                  // one image pull at a time
+	usage   usageCache                  // /metrics/resource's last collection
 }
 
 // New is an agent for client's cluster, running pods on engine.

@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv1 "k8s.io/api/autoscaling/v1"
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	batchv1 "k8s.io/api/batch/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -36,7 +38,13 @@ const maxBody = 3 << 20
 // decodeStored is a stored object, at revision rev.
 func (r *resource) decodeStored(kv store.KeyValue) (runtime.Object, error) {
 	obj := r.newObj()
-	if err := json.Unmarshal(kv.Value, obj); err != nil {
+	var err error
+	if r.fromStorage != nil {
+		obj, err = r.fromStorage(kv.Value)
+	} else {
+		err = json.Unmarshal(kv.Value, obj)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("stored %s: %w", kv.Key, err)
 	}
 	m, err := meta.Accessor(obj)
@@ -52,6 +60,9 @@ func (r *resource) decodeStored(kv store.KeyValue) (runtime.Object, error) {
 // store's revision.
 func encodeStored(obj runtime.Object) ([]byte, error) {
 	obj = obj.DeepCopyObject()
+	if conv := storageConverters[reflect.TypeOf(obj)]; conv != nil {
+		obj = conv(obj)
+	}
 	m, err := meta.Accessor(obj)
 	if err != nil {
 		return nil, err
@@ -60,6 +71,10 @@ func encodeStored(obj runtime.Object) ([]byte, error) {
 	m.SetManagedFields(nil) // no server-side apply yet
 	return json.Marshal(obj)
 }
+
+// storageConverters convert an object served in one version to the one
+// it is stored in, by its Go type (registered from init).
+var storageConverters = map[reflect.Type]func(runtime.Object) runtime.Object{}
 
 // fieldValidation is how unknown and duplicate fields are handled:
 // Kubernetes' fieldValidation parameter (default Warn).
@@ -84,7 +99,7 @@ func parseFieldValidation(s string) (fieldValidation, error) {
 // codecs decode protobuf bodies (kubectl's typed clients send them).
 var codecs = func() serializer.CodecFactory {
 	scheme := runtime.NewScheme()
-	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, appsv1.AddToScheme, batchv1.AddToScheme, policyv1.AddToScheme, storagev1.AddToScheme, networkingv1.AddToScheme, autoscalingv1.AddToScheme, coordinationv1.AddToScheme, nodev1.AddToScheme, discoveryv1.AddToScheme} {
+	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, appsv1.AddToScheme, batchv1.AddToScheme, policyv1.AddToScheme, storagev1.AddToScheme, networkingv1.AddToScheme, autoscalingv1.AddToScheme, autoscalingv2.AddToScheme, coordinationv1.AddToScheme, nodev1.AddToScheme, discoveryv1.AddToScheme} {
 		if err := add(scheme); err != nil {
 			panic(err)
 		}

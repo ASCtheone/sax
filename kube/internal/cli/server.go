@@ -136,6 +136,7 @@ func server(ctx context.Context, args []string, e Env) error {
 		return err
 	}
 	go srv.Compact(ctx, compactEvery, logf)
+	go srv.ScrapeMetrics(ctx, apiserver.MetricsResolution, logf)
 	if *controllers {
 		stop, err := startControllers(ctx, srv, controller.Options{Logf: logf, ClusterCIDR: *clusterCIDR, NodeCIDRSize: *nodeCIDRSize,
 			NodeGracePeriod: *nodeGrace, ACME: controller.ACME{Directory: *acmeDir, Email: *acmeEmail}}, e.ErrOut)
