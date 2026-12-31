@@ -207,7 +207,7 @@ func TestDiscovery(t *testing.T) {
 		}
 		return strings.Join(got, ";")
 	}
-	if got := resources("/api/v1"); got != "namespaces Namespace false [ns] <nil>;namespaces/status Namespace false <nil> <nil>;"+
+	if got := resources("/api/v1"); got != "namespaces Namespace false [ns] <nil>;namespaces/status Namespace false <nil> <nil>;namespaces/finalize Namespace false <nil> <nil>;"+
 		"configmaps ConfigMap true [cm] <nil>;pods Pod true [po] [all];pods/status Pod true <nil> <nil>;pods/attach PodAttachOptions true <nil> <nil>;pods/binding Binding true <nil> <nil>;"+
 		"pods/eviction Eviction true <nil> <nil>;pods/exec PodExecOptions true <nil> <nil>;pods/log Pod true <nil> <nil>;pods/portforward PodPortForwardOptions true <nil> <nil>;pods/proxy PodProxyOptions true <nil> <nil>;"+
 		"nodes Node false [no] <nil>;nodes/status Node false <nil> <nil>;nodes/proxy NodeProxyOptions false <nil> <nil>;secrets Secret true <nil> <nil>;"+

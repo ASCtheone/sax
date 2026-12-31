@@ -342,7 +342,9 @@ func (s *Server) update(t target, o writeOptions, mutate func(cur runtime.Object
 		} else {
 			obj = trackUpdate(t, o, cur, obj)
 		}
-		t.res.prepare(obj, cur)
+		if !t.res.finalSubs[t.sub] {
+			t.res.prepare(obj, cur)
+		}
 		if t.res.admit != nil {
 			if err := t.res.admit(s, obj, cur); err != nil {
 				return nil, err

@@ -91,6 +91,10 @@ type resource struct {
 	// the one written (a CSR's /approval takes only its conditions). One
 	// named status replaces status's own rule.
 	subWrites map[string]func(cur, obj runtime.Object) (runtime.Object, error)
+	// finalSubs are the subWrites whose result is final: prepare, which
+	// keeps the server's fields, doesn't run after them (a namespace's
+	// finalize subresource writes the spec prepare otherwise keeps)
+	finalSubs map[string]bool
 	// admitDelete refuses to delete an object (a system priority class).
 	admitDelete func(obj runtime.Object) error
 	// creator records who creates an object (a CSR's requestor).
@@ -197,9 +201,11 @@ func namespaces() *resource {
 			// the spec (finalizers) is the server's: the finalize subresource
 			ns.Spec = old.(*corev1.Namespace).Spec
 		},
-		validate: func(runtime.Object, runtime.Object) field.ErrorList { return nil },
-		columns:  []metav1.TableColumnDefinition{{Name: "Status", Type: "string", Description: "The phase of the namespace."}},
-		cells:    func(obj runtime.Object) []any { return []any{string(obj.(*corev1.Namespace).Status.Phase)} },
+		subWrites: map[string]func(cur, obj runtime.Object) (runtime.Object, error){"finalize": finalizeNamespace},
+		finalSubs: map[string]bool{"finalize": true},
+		validate:  func(runtime.Object, runtime.Object) field.ErrorList { return nil },
+		columns:   []metav1.TableColumnDefinition{{Name: "Status", Type: "string", Description: "The phase of the namespace."}},
+		cells:     func(obj runtime.Object) []any { return []any{string(obj.(*corev1.Namespace).Status.Phase)} },
 	}
 }
 
