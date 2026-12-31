@@ -219,7 +219,7 @@ type eventRow struct {
 
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	list, err := s.c.Kube.CoreV1().Events(r.URL.Query().Get("ns")).List(r.Context(), metav1.ListOptions{})
-	if apierrors.IsNotFound(err) { // a server that keeps no events (sax k's, so far)
+	if apierrors.IsNotFound(err) { // a server that keeps no events (sax k's before k8.1)
 		writeJSON(w, http.StatusOK, []eventRow{})
 		return
 	}
@@ -230,6 +230,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	out := make([]eventRow, 0, len(list.Items))
 	for _, e := range list.Items {
 		count := e.Count
+		if e.Series != nil { // events.k8s.io/v1's repeats
+			count = e.Series.Count
+		}
 		if count == 0 {
 			count = 1
 		}
@@ -245,6 +248,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 }
 
 func eventTime(e *corev1.Event) time.Time {
+	if e.Series != nil && !e.Series.LastObservedTime.IsZero() {
+		return e.Series.LastObservedTime.Time
+	}
 	for _, t := range []time.Time{e.LastTimestamp.Time, e.EventTime.Time, e.FirstTimestamp.Time} {
 		if !t.IsZero() {
 			return t

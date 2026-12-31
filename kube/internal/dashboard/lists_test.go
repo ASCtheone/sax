@@ -183,11 +183,17 @@ func TestEventsNewestFirstAndBounded(t *testing.T) {
 	}
 	objs = append(objs, &corev1.Event{ObjectMeta: meta("default", "newest"), InvolvedObject: corev1.ObjectReference{Kind: "Node", Name: "n"},
 		EventTime: metav1.NewMicroTime(testNow.Add(time.Hour))})
+	// an events.k8s.io/v1 series: its count and last time are the series'
+	objs = append(objs, &corev1.Event{ObjectMeta: meta("default", "repeated"), InvolvedObject: corev1.ObjectReference{Kind: "Pod", Name: "web-2"},
+		EventTime: metav1.NewMicroTime(testNow), Series: &corev1.EventSeries{Count: 5, LastObservedTime: metav1.NewMicroTime(testNow.Add(30 * time.Minute))}})
 	r := newRig(t, objs)
 	var rows []eventRow
 	r.get(t, "/api/events", &rows)
 	if len(rows) != maxEvents || rows[0].Ref.Name != "newest" || rows[0].Object != "node/n" || rows[0].Count != 1 {
 		t.Errorf("%d rows, first %+v", len(rows), rows[0])
+	}
+	if rows[1].Ref.Name != "repeated" || rows[1].Count != 5 {
+		t.Errorf("second %+v", rows[1])
 	}
 	r.kube.PrependReactor("list", "events", func(k8stesting.Action) (bool, runtime.Object, error) {
 		return true, nil, apierrors.NewNotFound(schema.GroupResource{Resource: "events"}, "")
