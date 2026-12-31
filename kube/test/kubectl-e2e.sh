@@ -206,6 +206,37 @@ check 'pod/tokpod created' kubectl -n demo run tokpod --image=busybox -- sleep 3
 check 'default' kubectl -n demo get pod tokpod -o 'jsonpath={.spec.serviceAccountName}'
 check '/var/run/secrets/kubernetes.io/serviceaccount' kubectl -n demo get pod tokpod -o 'jsonpath={.spec.containers[0].volumeMounts[*].mountPath}'
 check 'kube-root-ca.crt' kubectl -n demo get pod tokpod -o 'jsonpath={.spec.volumes[*].projected.sources[*].configMap.name}'
+# TokenReview, issuer discovery, and a legacy token Secret
+check 'serviceaccount/reviewer created' kubectl -n demo create serviceaccount reviewer
+rtoken=$(kubectl -n demo create token reviewer) || fail "create token"
+cat >"$work/review.yaml" <<YAML
+apiVersion: authentication.k8s.io/v1
+kind: TokenReview
+spec: {token: "$rtoken"}
+YAML
+check 'true system:serviceaccount:demo:reviewer' kubectl create -f "$work/review.yaml" -o 'jsonpath={.status.authenticated} {.status.user.username}'
+sed "s/$rtoken/forged/" "$work/review.yaml" >"$work/forged.yaml"
+check 'not a token this cluster issued' kubectl create -f "$work/forged.yaml" -o 'jsonpath={.status.error}'
+check '"issuer":"https://kubernetes.default.svc.cluster.local"' kubectl get --raw /.well-known/openid-configuration
+check '"jwks_uri":"https://kubernetes.default.svc.cluster.local/openid/v1/jwks"' kubectl get --raw /.well-known/openid-configuration
+check '"kty":"EC"' kubectl get --raw /openid/v1/jwks
+cat >"$work/legacy.yaml" <<'YAML'
+apiVersion: v1
+kind: Secret
+metadata:
+  name: reviewer-token
+  annotations: {kubernetes.io/service-account.name: reviewer}
+type: kubernetes.io/service-account-token
+YAML
+check 'secret/reviewer-token created' kubectl -n demo apply -f "$work/legacy.yaml"
+ltoken=$(kubectl -n demo get secret reviewer-token -o 'jsonpath={.data.token}' | base64 -d) || fail "the legacy token"
+check 'system:serviceaccount:demo:reviewer' kubectl --kubeconfig=/dev/null --server="$server" --insecure-skip-tls-verify --token="$ltoken" auth whoami
+check 'serviceaccount "reviewer" deleted' kubectl -n demo delete serviceaccount reviewer
+eventually 'NotFound' sh -c 'kubectl -n demo get secret reviewer-token 2>&1 || true'
+# a node reads only what its own pods use (the Node authorizer)
+check yes kubectl auth can-i list pods --as=system:node:k1 --as-group=system:nodes
+check no sh -c 'kubectl -n demo auth can-i get secrets --as=system:node:k1 --as-group=system:nodes 2>&1 || true'
+check no sh -c 'kubectl auth can-i create pods -n demo --as=system:node:k1 --as-group=system:nodes 2>&1 || true'
 # custom resources: a CRD with a schema, status and scale, and printer
 # columns; its objects applied, read, patched, scaled and deleted, as
 # kubectl does them; deleting the CRD deletes them and the kind

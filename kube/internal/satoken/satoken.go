@@ -13,7 +13,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"slices"
 	"strings"
 	"time"
@@ -70,12 +69,16 @@ func KeyID(pub *ecdsa.PublicKey) string {
 }
 
 // Sign is c as a JWT signed with key (ES256).
-func Sign(key *ecdsa.PrivateKey, c Claims) (string, error) {
+func Sign(key *ecdsa.PrivateKey, c Claims) (string, error) { return signJSON(key, c) }
+
+// signJSON is claims as a JWT signed with key (ES256), the key's id in
+// its header.
+func signJSON(key *ecdsa.PrivateKey, claims any) (string, error) {
 	h, err := json.Marshal(header{Alg: "ES256", Typ: "JWT", Kid: KeyID(&key.PublicKey)})
 	if err != nil {
 		return "", err
 	}
-	p, err := json.Marshal(c)
+	p, err := json.Marshal(claims)
 	if err != nil {
 		return "", err
 	}
@@ -107,26 +110,8 @@ func Peek(token string) (Claims, bool) {
 
 // Verify is a token's claims once its ES256 signature by pub checks.
 func Verify(pub *ecdsa.PublicKey, token string) (Claims, error) {
-	parts := strings.Split(token, ".")
-	if len(parts) != 3 {
-		return Claims{}, errors.New("satoken: not a JWT")
-	}
-	var h header
-	hb, err := enc.DecodeString(parts[0])
-	if err != nil || json.Unmarshal(hb, &h) != nil {
-		return Claims{}, errors.New("satoken: a bad header")
-	}
-	if h.Alg != "ES256" {
-		return Claims{}, fmt.Errorf("satoken: algorithm %q, not ES256", h.Alg)
-	}
-	sig, err := enc.DecodeString(parts[2])
-	if err != nil || len(sig) != 64 {
-		return Claims{}, errors.New("satoken: a bad signature")
-	}
-	sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
-	r, s := new(big.Int).SetBytes(sig[:32]), new(big.Int).SetBytes(sig[32:])
-	if !ecdsa.Verify(pub, sum[:], r, s) {
-		return Claims{}, errors.New("satoken: the signature doesn't check")
+	if err := verifySignature(pub, token); err != nil {
+		return Claims{}, err
 	}
 	c, ok := Peek(token)
 	if !ok {
