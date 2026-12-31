@@ -36,6 +36,9 @@ func newProber(c *corev1.Container) *prober {
 type verdict struct {
 	kill bool   // liveness or startup failed: restart the container
 	why  string // and why
+	// unhealthy are this round's failed probes, as the kubelet's
+	// Unhealthy events say them ("Readiness probe failed: ...")
+	unhealthy []string
 }
 
 // probeFunc runs one probe once: nil is a success.
@@ -43,30 +46,46 @@ type probeFunc func(ctx context.Context, p *corev1.Probe) error
 
 // run runs the probes that are due, for a container started at since.
 func (pr *prober) run(ctx context.Context, c *corev1.Container, since, now time.Time, do probeFunc) verdict {
+	var v verdict
 	if !pr.started {
-		if ok, fail, why := pr.startup.step(ctx, c.StartupProbe, since, now, do); fail {
-			return verdict{kill: true, why: "startup probe failed: " + why}
+		ok, fail, why := pr.startup.step(ctx, c.StartupProbe, since, now, do)
+		v.failed("Startup", why)
+		if fail {
+			v.kill, v.why = true, "startup probe failed: "+why
+			return v
 		} else if ok {
 			pr.started = true
 		}
 		if !pr.started {
-			return verdict{}
+			return v
 		}
 	}
 	if c.LivenessProbe != nil {
-		if _, fail, why := pr.liveness.step(ctx, c.LivenessProbe, since, now, do); fail {
-			return verdict{kill: true, why: "liveness probe failed: " + why}
+		_, fail, why := pr.liveness.step(ctx, c.LivenessProbe, since, now, do)
+		v.failed("Liveness", why)
+		if fail {
+			v.kill, v.why = true, "liveness probe failed: "+why
+			return v
 		}
 	}
 	if c.ReadinessProbe != nil {
-		pr.readiness.step(ctx, c.ReadinessProbe, since, now, do)
+		_, _, why := pr.readiness.step(ctx, c.ReadinessProbe, since, now, do)
+		v.failed("Readiness", why)
 		pr.ready = pr.readiness.passing
 	}
-	return verdict{}
+	return v
+}
+
+// failed notes a failed attempt of the kind of probe, if why says one.
+func (v *verdict) failed(kind, why string) {
+	if why != "" {
+		v.unhealthy = append(v.unhealthy, probeFailed(kind, why))
+	}
 }
 
 // step runs the probe if it is due, and is whether it has passed (its
-// success threshold reached) or failed (its failure threshold).
+// success threshold reached) or failed (its failure threshold); why is
+// set for every failed attempt.
 func (s *probeState) step(ctx context.Context, p *corev1.Probe, since, now time.Time, do probeFunc) (passed, failed bool, why string) {
 	period := orDefault(p.PeriodSeconds, 10)
 	if now.Before(since.Add(time.Duration(p.InitialDelaySeconds)*time.Second)) || (!s.last.IsZero() && now.Sub(s.last) < time.Duration(period)*time.Second) {
@@ -90,7 +109,7 @@ func (s *probeState) step(ctx context.Context, p *corev1.Probe, since, now time.
 		s.passing = false
 		return false, true, err.Error()
 	}
-	return false, false, ""
+	return false, false, err.Error()
 }
 
 func orDefault(v, d int32) int32 {

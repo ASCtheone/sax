@@ -141,12 +141,15 @@ func (a *Agent) register(ctx context.Context, info EngineInfo) error {
 	if apierrors.IsNotFound(err) {
 		n = &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: a.opts.NodeName, Labels: a.nodeLabels(info)},
 			Status: a.nodeStatus(info, nil, nil)}
-		_, err = nodes.Create(ctx, n, metav1.CreateOptions{})
+		if _, err = nodes.Create(ctx, n, metav1.CreateOptions{}); err == nil {
+			a.started(nil, n.Status)
+		}
 		return err
 	}
 	if err != nil {
 		return err
 	}
+	a.started(&n.Status, n.Status) // its readiness changes below, if it does
 	if n.Labels == nil {
 		n.Labels = map[string]string{}
 	}
@@ -196,9 +199,13 @@ func (a *Agent) updateNodeStatus(ctx context.Context, info EngineInfo, engineErr
 	if apiequality.Semantic.DeepEqual(st, n.Status) {
 		return nil
 	}
+	old := n.Status
 	n.Status = st
-	_, err = nodes.UpdateStatus(ctx, n, metav1.UpdateOptions{})
-	return err
+	if _, err = nodes.UpdateStatus(ctx, n, metav1.UpdateOptions{}); err != nil {
+		return err
+	}
+	a.readyChanged(&old, st)
+	return nil
 }
 
 // renewLease is the node's heartbeat: its Lease in kube-node-lease.

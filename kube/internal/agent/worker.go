@@ -42,6 +42,8 @@ type worker struct {
 	// in one micro-VM, its sandbox's (vmpod.go)
 	runtime string
 	vm      bool
+	// mountErr is the last FailedMount event's message, not to repeat it
+	mountErr string
 }
 
 func newWorker(a *Agent, uid types.UID) *worker {
@@ -92,6 +94,7 @@ func (w *worker) sync(ctx context.Context, p *corev1.Pod) (bool, error) {
 		if err := w.resolveRuntime(ctx, p); err != nil {
 			w.waitAll(p, "ContainerCreating", err.Error())
 		} else if err := w.vol.ensure(ctx, p); err != nil {
+			w.failedMount(p, err)
 			w.waitAll(p, "ContainerCreating", err.Error())
 		} else if err := w.step(ctx, p); err != nil {
 			return false, err
@@ -183,11 +186,11 @@ func (w *worker) ensureSandbox(ctx context.Context, p *corev1.Pod) error {
 	if w.sandbox != nil {
 		attempt = w.sandbox.attempt + 1
 		w.a.logf("pod %s/%s: its sandbox stopped; starting it again", p.Namespace, p.Name)
-		if err := w.removeAll(ctx, w.a.grace(p)); err != nil {
+		if err := w.removeAll(ctx, p, w.a.grace(p)); err != nil {
 			return err
 		}
 	}
-	if err := w.a.ensureImage(ctx, w.a.opts.PauseImage, corev1.PullIfNotPresent); err != nil {
+	if _, err := w.a.ensureImage(ctx, w.a.opts.PauseImage, corev1.PullIfNotPresent, nil); err != nil {
 		w.waitAll(p, "ContainerCreating", "pull the sandbox image: "+err.Error())
 		return nil
 	}
@@ -201,6 +204,7 @@ func (w *worker) ensureSandbox(ctx context.Context, p *corev1.Pod) error {
 		err = w.a.engine.Start(ctx, id)
 	}
 	if err != nil {
+		w.a.recorder().Eventf(p, corev1.EventTypeWarning, reasonFailedCreateSandB, "Failed to create pod sandbox: %v", err)
 		w.waitAll(p, "ContainerCreating", "start the sandbox: "+err.Error())
 		if id != "" {
 			_ = w.a.engine.Remove(ctx, id)
@@ -257,8 +261,12 @@ func (w *worker) stepContainer(ctx context.Context, p *corev1.Pod, c *corev1.Con
 			return nil
 		}
 		v := r.probes.run(ctx, c, r.state.StartedAt, w.a.now(), w.a.probe(r.id, c, w.podIP()))
+		for _, msg := range v.unhealthy {
+			w.containerEvent(p, c, init, corev1.EventTypeWarning, reasonUnhealthy, "%s", msg)
+		}
 		if v.kill {
 			w.a.logf("pod %s/%s: container %s: %s; restarting it", p.Namespace, p.Name, c.Name, v.why)
+			w.containerEvent(p, c, init, corev1.EventTypeNormal, reasonKilling, "Container %s %s, will be restarted", c.Name, v.why)
 			return w.a.engine.Stop(ctx, r.id, w.a.grace(p))
 		}
 		return nil
@@ -269,6 +277,9 @@ func (w *worker) stepContainer(ctx context.Context, p *corev1.Pod, c *corev1.Con
 	}
 	if until, ok := w.backoff[c.Name]; !ok {
 		w.backoff[c.Name] = r.state.FinishedAt.Add(w.a.backoffFor(r.attempt))
+		if w.a.now().Before(w.backoff[c.Name]) {
+			w.containerEvent(p, c, init, corev1.EventTypeWarning, reasonBackOff, "Back-off restarting failed container %s in pod %s_%s(%s)", c.Name, p.Name, p.Namespace, p.UID)
+		}
 		return nil
 	} else if w.a.now().Before(until) {
 		return nil
@@ -291,11 +302,13 @@ func restarts(policy corev1.RestartPolicy, code int, init bool) bool {
 // (for its exit) and removing older ones.
 func (w *worker) start(ctx context.Context, p *corev1.Pod, c *corev1.Container, runs map[string]*run, attempt int, init bool) error {
 	delete(w.backoff, c.Name)
-	if err := w.a.ensureImage(ctx, c.Image, c.ImagePullPolicy); err != nil {
+	if err := w.pullImage(ctx, p, c, init); err != nil {
 		reason := "ErrImagePull"
 		if errors.Is(err, errNeverPull) {
 			reason = "ErrImageNeverPull"
 		}
+		w.containerEvent(p, c, init, corev1.EventTypeWarning, reasonFailed, "Error: %s", reason)
+		w.containerEvent(p, c, init, corev1.EventTypeNormal, reasonBackOff, "Back-off pulling image %q", c.Image)
 		w.waiting[c.Name] = corev1.ContainerStateWaiting{Reason: reason, Message: err.Error()}
 		w.backoff[c.Name] = w.a.now().Add(w.a.backoffFor(attempt))
 		return nil
@@ -311,6 +324,7 @@ func (w *worker) start(ctx context.Context, p *corev1.Pod, c *corev1.Container, 
 		}
 	}
 	if err != nil {
+		w.containerEvent(p, c, init, corev1.EventTypeWarning, reasonFailed, "Error: %v", err)
 		w.waiting[c.Name] = corev1.ContainerStateWaiting{Reason: "CreateContainerConfigError", Message: err.Error()}
 		return nil
 	}
@@ -320,6 +334,7 @@ func (w *worker) start(ctx context.Context, p *corev1.Pod, c *corev1.Container, 
 		err = w.a.engine.Start(ctx, id)
 	}
 	if err != nil {
+		w.containerEvent(p, c, init, corev1.EventTypeWarning, reasonFailed, "Error: %v", err)
 		w.waiting[c.Name] = corev1.ContainerStateWaiting{Reason: "CreateContainerError", Message: err.Error()}
 		if id != "" {
 			_ = w.a.engine.Remove(ctx, id)
@@ -327,6 +342,8 @@ func (w *worker) start(ctx context.Context, p *corev1.Pod, c *corev1.Container, 
 		return nil
 	}
 	delete(w.waiting, c.Name)
+	w.containerEvent(p, c, init, corev1.EventTypeNormal, reasonCreated, "Created container: %s", c.Name)
+	w.containerEvent(p, c, init, corev1.EventTypeNormal, reasonStarted, "Started container %s", c.Name)
 	st, err := w.a.engine.Inspect(ctx, id)
 	if err != nil {
 		return err
@@ -381,7 +398,7 @@ func (w *worker) terminate(ctx context.Context, p *corev1.Pod) (bool, error) {
 			grace = time.Duration(*g) * time.Second
 		}
 	}
-	if err := w.removeAll(ctx, grace); err != nil {
+	if err := w.removeAll(ctx, p, grace); err != nil {
 		return false, err
 	}
 	if w.sandbox != nil {
@@ -400,11 +417,12 @@ func (w *worker) terminate(ctx context.Context, p *corev1.Pod) (bool, error) {
 }
 
 // removeAll stops (within grace) and removes every container of the pod
-// but the sandbox.
-func (w *worker) removeAll(ctx context.Context, grace time.Duration) error {
-	for _, runs := range []map[string]*run{w.main, w.inits} {
+// (nil: gone) but the sandbox.
+func (w *worker) removeAll(ctx context.Context, p *corev1.Pod, grace time.Duration) error {
+	for i, runs := range []map[string]*run{w.main, w.inits} {
 		for name, r := range runs {
 			if r.state.Running {
+				w.killing(p, name, i == 1)
 				if err := w.a.engine.Stop(ctx, r.id, grace); err != nil && !isNotFound(err) {
 					return fmt.Errorf("stop %s: %w", name, err)
 				}
