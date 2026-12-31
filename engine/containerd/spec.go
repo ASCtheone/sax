@@ -2,8 +2,11 @@ package containerd
 
 import (
 	"context"
+	"fmt"
 	"path"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/containerd/containerd/v2/core/containers"
@@ -62,6 +65,9 @@ func specOpts(s saxc.CreateSpec) []oci.SpecOpts {
 	if len(s.Sysctls) > 0 {
 		opts = append(opts, withSysctls(s.Sysctls))
 	}
+	if len(s.GroupAdd) > 0 {
+		opts = append(opts, withGroupAdd(s.GroupAdd))
+	}
 	if s.VMSandbox != "" { // the VM runtime runs a pod's containers in one VM
 		opts = append(opts, oci.WithAnnotations(map[string]string{saxc.VMSandboxAnnotation: s.VMSandbox}))
 	}
@@ -87,6 +93,26 @@ func withSysctls(sysctls map[string]string) oci.SpecOpts {
 		}
 		for k, v := range sysctls {
 			s.Linux.Sysctl[k] = v
+		}
+		return nil
+	}
+}
+
+// withGroupAdd adds the process's supplementary groups (--group-add):
+// numeric IDs; a name is refused, as the image's /etc/group isn't read.
+func withGroupAdd(groups []string) oci.SpecOpts {
+	return func(_ context.Context, _ oci.Client, _ *containers.Container, s *specs.Spec) error {
+		if s.Process == nil {
+			s.Process = &specs.Process{}
+		}
+		for _, g := range groups {
+			gid, err := strconv.ParseUint(g, 10, 32)
+			if err != nil {
+				return fmt.Errorf("group-add %q: only numeric groups are supported", g)
+			}
+			if !slices.Contains(s.Process.User.AdditionalGids, uint32(gid)) {
+				s.Process.User.AdditionalGids = append(s.Process.User.AdditionalGids, uint32(gid))
+			}
 		}
 		return nil
 	}

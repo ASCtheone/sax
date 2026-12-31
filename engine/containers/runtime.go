@@ -40,6 +40,7 @@ type CreateSpec struct {
 	HostsFile, ResolvFile, HostnameFile string
 	CapAdd, CapDrop                     []string
 	Sysctls                             map[string]string // namespaced kernel parameters (--sysctl)
+	GroupAdd                            []string          // supplementary groups, numeric (--group-add)
 	Labels                              map[string]string
 	Mounts                              []MountSpec           // parents before children
 	Resources                           *specs.LinuxResources // cgroup limits; nil: none

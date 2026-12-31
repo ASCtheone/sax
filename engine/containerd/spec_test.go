@@ -42,6 +42,17 @@ func TestSpecOpts(t *testing.T) {
 	}
 }
 
+func TestSpecGroupAdd(t *testing.T) {
+	s := applySpec(t, specOpts(saxc.CreateSpec{Path: "/x", GroupAdd: []string{"1001", "1002", "1001"}}))
+	if got := s.Process.User.AdditionalGids; len(got) != 2 || got[0] != 1001 || got[1] != 1002 {
+		t.Fatalf("gids %v", got)
+	}
+	bad := &oci.Spec{}
+	if err := withGroupAdd([]string{"wheel"})(context.Background(), nil, &containers.Container{}, bad); err == nil {
+		t.Fatal("a group name passed")
+	}
+}
+
 func TestSpecSysctls(t *testing.T) {
 	s := applySpec(t, specOpts(saxc.CreateSpec{Path: "/x", Sysctls: map[string]string{"kernel.shm_rmid_forced": "1"}}))
 	if s.Linux.Sysctl["kernel.shm_rmid_forced"] != "1" {
