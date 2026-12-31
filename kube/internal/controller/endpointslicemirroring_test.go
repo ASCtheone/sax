@@ -72,6 +72,19 @@ func TestSliceMirroring(t *testing.T) {
 	c.eventually("deleted", func() (bool, string) { s := c.mirrorSummary("ext"); return s == "", s })
 }
 
+func TestMirroredEndpoint(t *testing.T) {
+	node := "n1"
+	e := mirroredEndpoint(corev1.EndpointAddress{IP: "10.0.0.1", Hostname: "h", NodeName: &node,
+		TargetRef: &corev1.ObjectReference{Kind: "Pod", Name: "p"}}, false)
+	if *e.Hostname != "h" || *e.NodeName != "n1" || e.TargetRef.Name != "p" || *e.Conditions.Ready {
+		t.Fatalf("%+v", e)
+	}
+	node = "changed" // a copy, not the Endpoints' own
+	if *e.NodeName != "n1" {
+		t.Fatal("shares the address's node name")
+	}
+}
+
 func TestMirroredOnlyWithoutSelector(t *testing.T) {
 	c := newCluster(t)
 	c.run("one")
