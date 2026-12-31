@@ -247,6 +247,7 @@ func validatePodSpec(s *corev1.PodSpec, path *field.Path) field.ErrorList {
 		errs = append(errs, field.NotSupported(path.Child("dnsPolicy"), s.DNSPolicy, sets.List(dnsPolicies)))
 	}
 	errs = append(errs, validateSysctls(s.SecurityContext, s.HostNetwork, path.Child("securityContext", "sysctls"))...)
+	errs = append(errs, validateTrustProjections(s.Volumes, path.Child("volumes"))...)
 	return errs
 }
 

@@ -7,6 +7,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
+	certificatesv1 "k8s.io/api/certificates/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -60,6 +61,11 @@ func moreDependents(client kubernetes.Interface, f informers.SharedInformerFacto
 		"cronjobs": typedDependent(f.Batch().V1().CronJobs().Informer(), func(ns string) typedClient[*batchv1.CronJob] {
 			return client.BatchV1().CronJobs(ns)
 		}),
+		// the agent's, owned by their pods
+		"podcertificaterequests": typedDependent(f.Certificates().V1().PodCertificateRequests().Informer(),
+			func(ns string) typedClient[*certificatesv1.PodCertificateRequest] {
+				return client.CertificatesV1().PodCertificateRequests(ns)
+			}),
 	}
 }
 
