@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -125,6 +126,27 @@ func (d *dockerAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, `{"status":"Pulling"}`+"\n"+`{"error":"manifest unknown"}`+"\n")
 			return
 		}
+		if img := r.URL.Query().Get("fromImage"); img == "stalls" || img == "slow" {
+			// a layer at the same offset again and again (stalls), or
+			// a bit further each time (slow), then done
+			for i := range 20 {
+				at := 10
+				if img == "slow" {
+					at += i
+				}
+				_, _ = fmt.Fprintf(w, `{"status":"Downloading","id":"l1","progressDetail":{"current":%d}}`+"\n", at)
+				http.NewResponseController(w).Flush()
+				select {
+				case <-r.Context().Done():
+					return
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+			if img == "stalls" {
+				<-r.Context().Done()
+				return
+			}
+		}
 		_, _ = io.WriteString(w, `{"status":"Pulling"}`+"\n"+`{"status":"Done"}`+"\n")
 	case key == "GET /images/there:1/json", key == "GET /images/"+PauseImage+"/json":
 		reply(map[string]any{"Id": "sha256:x"})
@@ -228,6 +250,15 @@ func TestDockerEngine(t *testing.T) {
 	if err := e.Pull(ctx, "registry.example.com:5000/app:1.2"); err != nil {
 		t.Fatal(err)
 	}
+	// a pull without progress is given up; a slow one that moves isn't
+	e.(*dockerEngine).pullStall = 60 * time.Millisecond
+	if err := e.Pull(ctx, "stalls:1"); err == nil || !strings.Contains(err.Error(), "no progress for 60ms") {
+		t.Errorf("a stalled pull: %v", err)
+	}
+	if err := e.Pull(ctx, "slow:1"); err != nil {
+		t.Errorf("a slow pull: %v", err)
+	}
+	e.(*dockerEngine).pullStall = 0
 	if err := e.Pull(ctx, "bad"); err == nil || !strings.Contains(err.Error(), "manifest unknown") {
 		t.Errorf("pull error %v", err)
 	}
