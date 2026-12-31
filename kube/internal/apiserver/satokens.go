@@ -40,6 +40,7 @@ const (
 	extraPodName      = "authentication.kubernetes.io/pod-name"
 	extraPodUID       = "authentication.kubernetes.io/pod-uid"
 	extraNodeName     = "authentication.kubernetes.io/node-name"
+	extraNodeUID      = "authentication.kubernetes.io/node-uid"
 	extraCredentialID = "authentication.kubernetes.io/credential-id"
 )
 
@@ -180,6 +181,9 @@ func tokenUser(c satoken.Claims, sa *corev1.ServiceAccount) User {
 	}
 	if n := c.Kubernetes.Node; n != nil {
 		u.Extra[extraNodeName] = []string{n.Name}
+		if n.UID != "" {
+			u.Extra[extraNodeUID] = []string{n.UID}
+		}
 	}
 	return u
 }
