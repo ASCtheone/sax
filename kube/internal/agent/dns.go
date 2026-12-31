@@ -134,6 +134,9 @@ func (a *Agent) resolvConf(p *corev1.Pod) string {
 		}
 	}
 	for _, line := range strings.Split(a.hostResolvConf(), "\n") {
+		if policy == corev1.DNSNone {
+			break // its DNSConfig alone, as kubelet's
+		}
 		if f := strings.Fields(line); len(f) > 1 && (f[0] == "search" || f[0] == "domain") {
 			for _, d := range f[1:] {
 				if d = strings.TrimSuffix(d, "."); d != "" { // systemd-resolved's "search ." is the root

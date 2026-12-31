@@ -30,9 +30,9 @@ func TestResolvConf(t *testing.T) {
 		"default with config": {corev1.PodSpec{DNSPolicy: corev1.DNSDefault, DNSConfig: &corev1.PodDNSConfig{Searches: []string{"x.example"}}},
 			"nameserver 192.0.2.53\nsearch corp.example.com x.example\n"},
 		"none": {corev1.PodSpec{DNSPolicy: corev1.DNSNone, DNSConfig: &corev1.PodDNSConfig{
-			Nameservers: []string{"198.51.100.1", "198.51.100.2", "198.51.100.3", "198.51.100.4"},
-			Options:     []corev1.PodDNSConfigOption{{Name: "ndots", Value: &two}, {Name: "rotate"}}}},
-			"nameserver 198.51.100.1\nnameserver 198.51.100.2\nnameserver 198.51.100.3\nsearch corp.example.com\noptions ndots:2 rotate\n"},
+			Nameservers: []string{"198.51.100.1", "198.51.100.2", "198.51.100.3", "198.51.100.4"}, Searches: []string{"resolv.conf.local"},
+			Options: []corev1.PodDNSConfigOption{{Name: "ndots", Value: &two}, {Name: "rotate"}}}},
+			"nameserver 198.51.100.1\nnameserver 198.51.100.2\nnameserver 198.51.100.3\nsearch resolv.conf.local\noptions ndots:2 rotate\n"}, // only its own: not the host's search
 		"cluster first, options": {corev1.PodSpec{DNSConfig: &corev1.PodDNSConfig{Options: []corev1.PodDNSConfigOption{{Name: "ndots", Value: &two}}}},
 			"nameserver 10.244.0.0\nsearch ns.svc.cluster.local svc.cluster.local cluster.local corp.example.com\noptions ndots:2\n"},
 	} {
