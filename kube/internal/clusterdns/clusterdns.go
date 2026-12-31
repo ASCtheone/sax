@@ -270,7 +270,14 @@ func (s *Server) forward(r *dns.Msg, from net.Addr) *dns.Msg {
 // Upstreams are the nameservers in a resolv.conf's text, as host:port,
 // leaving out loopback ones (systemd-resolved's stub: pods can't reach
 // it); see UpstreamFiles for where to read them.
-func Upstreams(resolvConf string) []string {
+func Upstreams(resolvConf string) []string { return nameservers(resolvConf, false) }
+
+// LoopbackUpstreams are a resolv.conf's loopback nameservers, as
+// host:port: for a forwarder on the node itself, which reaches them (in a
+// node that is a container, Docker's 127.0.0.11 is often the only one).
+func LoopbackUpstreams(resolvConf string) []string { return nameservers(resolvConf, true) }
+
+func nameservers(resolvConf string, loopback bool) []string {
 	var out []string
 	for _, line := range strings.Split(resolvConf, "\n") {
 		f := strings.Fields(line)
@@ -278,7 +285,7 @@ func Upstreams(resolvConf string) []string {
 			continue
 		}
 		ip, err := netip.ParseAddr(f[1])
-		if err != nil || ip.IsLoopback() {
+		if err != nil || ip.IsLoopback() != loopback {
 			continue
 		}
 		out = append(out, net.JoinHostPort(ip.String(), strconv.Itoa(53)))

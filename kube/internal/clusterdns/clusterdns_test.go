@@ -175,4 +175,7 @@ func TestUpstreams(t *testing.T) {
 	if len(got) != 2 || got[0] != "192.0.2.53:53" || got[1] != "198.51.100.53:53" {
 		t.Errorf("upstreams %v", got)
 	}
+	if got := LoopbackUpstreams(conf + "nameserver ::1\n"); len(got) != 2 || got[0] != "127.0.0.53:53" || got[1] != "[::1]:53" {
+		t.Errorf("loopback upstreams %v", got)
+	}
 }

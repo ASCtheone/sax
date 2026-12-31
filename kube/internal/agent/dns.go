@@ -56,7 +56,7 @@ func (a *Agent) startDNS(ctx context.Context, svcs corelisters.ServiceLister, ep
 	}
 	ap, _ := netip.ParseAddrPort(pc.LocalAddr().String())
 	a.dnsAddr = ap
-	s := clusterdns.New(a.opts.ClusterDomain, svcs, eps, clusterdns.Upstreams(a.hostResolvConf()))
+	s := clusterdns.New(a.opts.ClusterDomain, svcs, eps, a.upstreams())
 	go func() {
 		if err := s.Serve(ctx, pc, l); err != nil && ctx.Err() == nil {
 			a.logf("cluster DNS: %v", err)
@@ -66,13 +66,35 @@ func (a *Agent) startDNS(ctx context.Context, svcs corelisters.ServiceLister, ep
 	return nil
 }
 
+// upstreams are where the cluster DNS forwards other names: the node's
+// resolvers; its loopback ones only when it has no other (a node that is
+// a container, with Docker's 127.0.0.11): the agent, unlike a pod,
+// reaches those. Without either, pods resolved no name outside the
+// cluster (Argo CD could not reach github.com).
+func (a *Agent) upstreams() []string {
+	if ups := clusterdns.Upstreams(a.hostResolvConf()); len(ups) > 0 {
+		return ups
+	}
+	for _, f := range a.resolvConfFiles() {
+		if b, err := os.ReadFile(f); err == nil {
+			if ups := clusterdns.LoopbackUpstreams(string(b)); len(ups) > 0 {
+				return ups
+			}
+		}
+	}
+	return nil
+}
+
+func (a *Agent) resolvConfFiles() []string {
+	if a.opts.ResolvConf != "" {
+		return []string{a.opts.ResolvConf}
+	}
+	return clusterdns.UpstreamFiles
+}
+
 // hostResolvConf is the node's own resolvers' configuration.
 func (a *Agent) hostResolvConf() string {
-	files := clusterdns.UpstreamFiles
-	if a.opts.ResolvConf != "" {
-		files = []string{a.opts.ResolvConf}
-	}
-	for _, f := range files {
+	for _, f := range a.resolvConfFiles() {
 		if b, err := os.ReadFile(f); err == nil && len(clusterdns.Upstreams(string(b))) > 0 {
 			return string(b)
 		}

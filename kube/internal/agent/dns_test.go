@@ -50,6 +50,29 @@ func TestResolvConf(t *testing.T) {
 	}
 }
 
+// The cluster DNS forwards to the node's resolvers; to its loopback ones
+// only when it has no other (Docker's embedded one, in a node container).
+func TestUpstreams(t *testing.T) {
+	dir := t.TempDir()
+	for name, c := range map[string]struct{ conf, want string }{
+		"real ones first": {"nameserver 127.0.0.11\nnameserver 192.0.2.53\n", "192.0.2.53:53"},
+		"loopback only":   {"nameserver 127.0.0.11\noptions ndots:0\n", "127.0.0.11:53"},
+		"none":            {"search example.com\n", ""},
+	} {
+		f := filepath.Join(dir, strings.ReplaceAll(name, " ", "-"))
+		if err := os.WriteFile(f, []byte(c.conf), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		a := &Agent{opts: Options{ResolvConf: f}}
+		if got := strings.Join(a.upstreams(), ","); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+	if got := (&Agent{opts: Options{ResolvConf: filepath.Join(dir, "missing")}}).upstreams(); got != nil {
+		t.Errorf("no file: %v", got)
+	}
+}
+
 func TestServiceEnv(t *testing.T) {
 	svc := func(ns, name, ip string, ports ...corev1.ServicePort) corev1.Service {
 		return corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: name}, Spec: corev1.ServiceSpec{ClusterIP: ip, Ports: ports}}
