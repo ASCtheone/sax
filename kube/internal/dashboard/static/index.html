@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>sax k dashboard</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <h1>sax k</h1>
+  <nav aria-label="Pages">
+    <ul id="nav">
+      <li><a href="#/overview">Overview</a></li>
+      <li><a href="#/workloads">Workloads</a></li>
+      <li><a href="#/pods">Pods</a></li>
+      <li><a href="#/network">Services</a></li>
+      <li><a href="#/storage">Claims</a></li>
+      <li><a href="#/events">Events</a></li>
+      <li><a href="#/crds">Custom resources</a></li>
+    </ul>
+  </nav>
+  <label class="ns">Namespace
+    <select id="ns"><option value="">All namespaces</option></select>
+  </label>
+  <span id="live" class="live" role="status" aria-live="polite">Connecting…</span>
+</header>
+<main id="main" tabindex="-1">
+  <h2 id="title">Overview</h2>
+  <div id="error" class="error" role="alert" hidden></div>
+  <div id="content" aria-busy="true"></div>
+</main>
+<footer class="foot">This dashboard acts with the rights of the kubeconfig it was started with.</footer>
+<dialog id="dlg" aria-labelledby="dlg-title">
+  <div class="dlg-head">
+    <h2 id="dlg-title"></h2>
+    <button type="button" id="dlg-close" class="icon" aria-label="Close">×</button>
+  </div>
+  <div id="dlg-body" class="dlg-body"></div>
+  <div id="dlg-actions" class="dlg-actions"></div>
+</dialog>
+</body>
+</html>

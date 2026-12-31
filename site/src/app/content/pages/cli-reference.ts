@@ -252,6 +252,19 @@ export const cliReference: Page = {
       text: 'Details: [Compose on a sax k cluster](/guide/compose-cluster#a-tab-per-pod).',
     },
 
+    { kind: 'h2', text: 'sax k dashboard' },
+    {
+      kind: 'table',
+      head: ['Command', 'What it does'],
+      rows: [
+        ['`sax k dashboard [--listen 127.0.0.1:PORT] [--kubeconfig F] [--context C]`', 'A web dashboard of the cluster, at the URL with a token it prints. It acts with the kubeconfig\'s rights.'],
+      ],
+    },
+    {
+      kind: 'p',
+      text: 'Details: [The sax k dashboard](/guide/cluster-dashboard).',
+    },
+
     { kind: 'h2', text: 'sax vm' },
     {
       kind: 'table',

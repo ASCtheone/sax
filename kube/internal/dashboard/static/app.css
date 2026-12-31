@@ -1,0 +1,92 @@
+:root {
+  --bg: #ffffff;
+  --fg: #1b1f24;
+  --muted: #57606a;
+  --line: #d0d7de;
+  --panel: #f6f8fa;
+  --accent: #0a58ca;
+  --ok: #1a7f37;
+  --warn: #9a6700;
+  --bad: #cf222e;
+  --focus: #0a58ca;
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117;
+    --fg: #e6edf3;
+    --muted: #9da7b3;
+    --line: #30363d;
+    --panel: #161b22;
+    --accent: #58a6ff;
+    --ok: #3fb950;
+    --warn: #d29922;
+    --bad: #ff7b72;
+    --focus: #79c0ff;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); }
+a { color: var(--accent); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.skip { position: absolute; left: -999px; }
+.skip:focus { left: 8px; top: 8px; background: var(--bg); padding: 4px 8px; z-index: 10; }
+
+.top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 10px 20px;
+  border-bottom: 1px solid var(--line); background: var(--panel); }
+.top h1 { font-size: 16px; margin: 0; }
+.top ul { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; margin: 0; padding: 0; }
+.top nav a { display: block; padding: 4px 10px; border-radius: 6px; color: var(--fg); text-decoration: none; }
+.top nav a:hover { background: var(--line); }
+.top nav a[aria-current="page"] { background: var(--accent); color: var(--bg); }
+.ns { margin-left: auto; color: var(--muted); }
+select, button { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; padding: 3px 8px; }
+button { cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button.danger { color: var(--bad); }
+button.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); }
+button.icon { border: 0; font-size: 20px; line-height: 1; padding: 0 6px; }
+.live { color: var(--muted); font-size: 12px; }
+.live.on::before { content: "● "; color: var(--ok); }
+
+main { padding: 16px 20px; }
+main:focus { outline: none; }
+main h2 { font-size: 18px; margin: 0 0 12px; }
+main h3 { font-size: 15px; margin: 20px 0 8px; }
+.error { border: 1px solid var(--bad); color: var(--bad); border-radius: 6px; padding: 8px 12px;
+  margin-bottom: 12px; white-space: pre-wrap; }
+.muted { color: var(--muted); }
+.foot { padding: 8px 20px 16px; color: var(--muted); font-size: 12px; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.card { border: 1px solid var(--line); border-radius: 8px; padding: 12px; background: var(--panel); }
+.card h3 { margin: 0 0 6px; font-size: 14px; }
+.meter { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; margin: 2px 0 6px; }
+.meter > span { display: block; height: 100%; background: var(--accent); }
+
+.wrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; color: var(--muted); font-size: 12px; white-space: nowrap; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+td.actions { white-space: nowrap; }
+td.actions button { margin-right: 4px; }
+.ok { color: var(--ok); }
+.warn { color: var(--warn); }
+.bad { color: var(--bad); }
+code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+
+dialog { width: min(1000px, 94vw); max-height: 88vh; border: 1px solid var(--line); border-radius: 8px;
+  padding: 0; background: var(--bg); color: var(--fg); }
+dialog::backdrop { background: rgb(0 0 0 / 50%); }
+.dlg-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px;
+  border-bottom: 1px solid var(--line); }
+.dlg-head h2 { font-size: 15px; margin: 0; }
+.dlg-body { padding: 12px 14px; overflow: auto; max-height: 68vh; }
+.dlg-body pre { margin: 0; white-space: pre-wrap; word-break: break-all; }
+.dlg-actions { display: flex; gap: 8px; justify-content: flex-end; padding: 10px 14px; }
+.dlg-actions:empty { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .meter > span { transition: width .3s; }
+}
