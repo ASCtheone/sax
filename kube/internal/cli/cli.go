@@ -55,6 +55,7 @@ const usage = `usage: sax k version                 this module's version
                     [--advertise-address IP] [--node-grace-period 40s]
                     [--acme-directory URL] [--acme-email ADDR]
                     [--default-toleration-seconds 300]
+                    [--service-account-issuer URL] [--service-account-jwks-uri URL]
                                      run the control plane (default 127.0.0.1:6443),
                                      its controllers unless told not to; each node
                                      gets a /N (24) of the pods' CIDR (10.244.0.0/16);

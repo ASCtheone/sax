@@ -82,18 +82,20 @@ func TestNodeRole(t *testing.T) {
 	for _, r := range []Request{
 		res("watch", "", "pods", "", ""), res("delete", "", "pods", "", "ns"), res("update", "", "pods", "status", "ns"),
 		res("create", "", "nodes", "", ""), res("patch", "", "nodes", "", ""), res("update", "", "nodes", "status", ""),
-		res("update", "coordination.k8s.io", "leases", "", "kube-node-lease"),
-		res("get", "", "configmaps", "", "ns"), res("watch", "", "secrets", "", ""), res("list", "", "services", "", ""),
-		res("watch", "discovery.k8s.io", "endpointslices", "", ""), res("delete", "", "persistentvolumes", "", ""),
-		res("get", "", "persistentvolumeclaims", "", "ns"), res("get", "node.k8s.io", "runtimeclasses", "", ""),
+		res("list", "", "services", "", ""), res("watch", "", "namespaces", "", ""),
+		res("watch", "discovery.k8s.io", "endpointslices", "", ""), res("list", "", "persistentvolumes", "", ""),
+		res("get", "node.k8s.io", "runtimeclasses", "", ""), res("watch", "networking.k8s.io", "networkpolicies", "", ""),
 		res("watch", "networking.k8s.io", "ingresses", "", ""), res("watch", "networking.k8s.io", "ingressclasses", "", ""),
-		res("create", "", "serviceaccounts", "token", "ns"),
 	} {
 		if !allows(node.Rules, r) {
 			t.Errorf("the node role can't %+v", r)
 		}
 	}
-	for _, r := range []Request{res("create", "", "pods", "", "ns"), res("delete", "", "secrets", "", "ns"), res("create", rbacv1.GroupName, "clusterrolebindings", "", "")} {
+	// what nodes do only for their own pods is the Node authorizer's
+	for _, r := range []Request{res("create", "", "pods", "", "ns"), res("delete", "", "secrets", "", "ns"),
+		res("watch", "", "secrets", "", ""), res("get", "", "configmaps", "", "ns"), res("get", "", "persistentvolumeclaims", "", "ns"),
+		res("create", "", "serviceaccounts", "token", "ns"), res("update", "coordination.k8s.io", "leases", "", "kube-node-lease"),
+		res("delete", "", "persistentvolumes", "", ""), res("create", rbacv1.GroupName, "clusterrolebindings", "", "")} {
 		if allows(node.Rules, r) {
 			t.Errorf("the node role can %+v", r)
 		}
@@ -111,7 +113,8 @@ func TestNodeRole(t *testing.T) {
 
 func TestBootstrapBindings(t *testing.T) {
 	want := map[string]string{"cluster-admin": "system:masters", "system:discovery": "system:authenticated",
-		"system:basic-user": "system:authenticated", "system:public-info-viewer": "system:unauthenticated"}
+		"system:basic-user": "system:authenticated", "system:public-info-viewer": "system:unauthenticated",
+		IssuerDiscoveryRole: ServiceAccountsGroup}
 	roles := map[string]bool{}
 	for _, r := range ClusterRoles() {
 		roles[r.Name] = true

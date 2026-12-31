@@ -35,7 +35,11 @@ func (s *Server) terminatePod(t target, pre *metav1.Preconditions, grace *int64,
 		p := cur.(*corev1.Pod)
 		g := gracePeriod(p, grace)
 		if g == 0 {
-			return nil, false, nil
+			return nil, false, nil // removed now, admitted there
+		}
+		// a graceful delete is a delete to admission too (NodeRestriction)
+		if err := s.admitValidate(o, t, OpDelete, nil, cur); err != nil {
+			return nil, false, err
 		}
 		if old := p.DeletionGracePeriodSeconds; p.DeletionTimestamp != nil && old != nil && *old <= g {
 			return p, true, nil // going already, as soon or sooner

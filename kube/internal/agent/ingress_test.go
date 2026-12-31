@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -14,6 +15,7 @@ import (
 	discoveryv1 "k8s.io/api/discovery/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 func TestIngress(t *testing.T) {
@@ -76,4 +78,19 @@ func TestIngress(t *testing.T) {
 		}
 		return nil
 	})
+}
+
+// A node reads the Ingresses' TLS secrets by name, one by one: an opaque
+// or missing one is none.
+func TestTLSSecrets(t *testing.T) {
+	secret := func(name string, typ corev1.SecretType) *corev1.Secret {
+		return &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: name}, Type: typ}
+	}
+	a := &Agent{client: fake.NewClientset(secret("tls", corev1.SecretTypeTLS), secret("plain", corev1.SecretTypeOpaque))}
+	ing := &networkingv1.Ingress{ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "web"},
+		Spec: networkingv1.IngressSpec{TLS: []networkingv1.IngressTLS{{SecretName: "tls"}, {SecretName: "plain"}, {SecretName: "gone"}, {}}}}
+	got := a.tlsSecrets(context.Background(), []*networkingv1.Ingress{ing, ing})
+	if got["default/tls"] == nil || got["default/plain"] != nil || got["default/gone"] != nil || len(got) != 3 {
+		t.Fatalf("%v", got)
+	}
 }

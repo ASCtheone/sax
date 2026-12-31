@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"runtime"
+	"strings"
 	"time"
 
 	coordinationv1 "k8s.io/api/coordination/v1"
@@ -124,6 +125,10 @@ func (a *Agent) nodeLabels(info EngineInfo) map[string]string {
 		l[RuntimeLabelPrefix+RuntimeSaxVM] = "true"
 	}
 	for k, v := range a.opts.Labels {
+		if lockedLabel(k, nil) {
+			a.logf("label %s: only the cluster's admins set it on nodes; left out", k)
+			continue
+		}
 		l[k] = v
 	}
 	return l
@@ -148,6 +153,9 @@ func (a *Agent) register(ctx context.Context, info EngineInfo) error {
 	changed := false
 	labels := a.nodeLabels(info)
 	for k, v := range labels {
+		if lockedLabel(k, n.Labels) {
+			continue // NodeRestriction refuses a node's change to it
+		}
 		if n.Labels[k] != v {
 			n.Labels[k], changed = v, true
 		}
@@ -163,6 +171,19 @@ func (a *Agent) register(ctx context.Context, info EngineInfo) error {
 	}
 	return a.updateNodeStatus(ctx, info, nil)
 }
+
+// lockedLabel is whether a node may not change label k of a node with
+// labels have: its hostname, once set, and the node-restriction ones.
+func lockedLabel(k string, have map[string]string) bool {
+	if _, set := have[k]; set && k == corev1.LabelHostname {
+		return true
+	}
+	domain, _, ok := strings.Cut(k, "/")
+	return ok && (domain == nodeRestrictionDomain || strings.HasSuffix(domain, "."+nodeRestrictionDomain))
+}
+
+// nodeRestrictionDomain is the labels only the admins set on nodes.
+const nodeRestrictionDomain = "node-restriction.kubernetes.io"
 
 // updateNodeStatus writes the node's status.
 func (a *Agent) updateNodeStatus(ctx context.Context, info EngineInfo, engineErr error) error {

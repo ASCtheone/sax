@@ -92,7 +92,7 @@ func TestRBACAuthorizerBootstrap(t *testing.T) {
 	_, _, as := rbacServer(t)
 	node := as("system:node:n1", "system:nodes")
 	expect(t, do(t, node, http.MethodGet, "/api/v1/pods?fieldSelector=spec.nodeName%3Dn1", nil), 200, "")
-	expect(t, do(t, node, http.MethodGet, "/api/v1/secrets", nil), 200, "")
+	expect(t, do(t, node, http.MethodGet, "/api/v1/secrets", nil), 403, metav1.StatusReasonForbidden) // the Node authorizer
 	expect(t, do(t, node, http.MethodPost, "/api/v1/namespaces/default/pods", map[string]any{"metadata": map[string]any{"name": "x"}}), 403, metav1.StatusReasonForbidden)
 	masters := as("someone", GroupMasters)
 	expect(t, do(t, masters, http.MethodPost, rbacPath+"/clusterroles", roleBody("any")), 201, "")

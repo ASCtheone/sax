@@ -67,7 +67,10 @@ func (s *Server) EnableRBAC(ctx context.Context, logf func(string, ...any)) erro
 	}
 	go cache.follow(ctx, rev)
 	authz := &rbacAuthorizer{cache: cache}
-	s.SetAuthorizer(authz)
+	// as Kubernetes: Node, then RBAC
+	if err := s.enableNodeAuthorization(ctx, authz, logf); err != nil {
+		return err
+	}
 	s.AddAdmitter(escalationCheck{s: s, authz: authz})
 	return nil
 }

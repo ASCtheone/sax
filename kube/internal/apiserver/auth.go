@@ -190,6 +190,9 @@ func (s *Server) authorize(r *http.Request, t target) error {
 	gv := t.res.gvk.GroupVersion()
 	a := Attributes{User: u, Verb: requestVerb(r, t), APIGroup: gv.Group, APIVersion: gv.Version,
 		Resource: t.res.plural, Subres: t.sub, Namespace: t.ns, Name: t.name, ResourceRequest: true}
+	if a.Name == "" && (a.Verb == "list" || a.Verb == "watch") {
+		a.Name = selectedName(r) // as Kubernetes: one object's list or watch is by its name
+	}
 	d, reason, err := s.authorizer.Authorize(r.Context(), a)
 	if d == DecisionAllow {
 		return nil
