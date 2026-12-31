@@ -205,6 +205,7 @@ func (s *Server) serveResource(w http.ResponseWriter, r *http.Request) {
 		writeStatus(w, err)
 		return
 	}
+	r = r.WithContext(withWarnings(r.Context(), w))
 	if t.res.serve != nil {
 		t.res.serve(s, w, r, t)
 		return

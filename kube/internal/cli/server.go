@@ -211,6 +211,9 @@ func (e Env) startAPI(ctx context.Context, c apiConfig) (*apiserver.Server, erro
 	if err := srv.EnableServiceAccountTokens(apiserver.ServiceAccountTokens{Key: saKey}); err != nil {
 		return nil, err
 	}
+	if err := srv.EnableAdmissionPolicies(ctx, c.logf); err != nil {
+		return nil, err
+	}
 	// every server serves the CRDs in the store, whichever made them
 	go srv.SyncCRDs(ctx, c.logf)
 	advertise := c.advertise
