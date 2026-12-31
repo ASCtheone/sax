@@ -11,7 +11,9 @@ mkdir -p "$work"
 "$bin" k server --listen "127.0.0.1:$port" --data-dir "$work/data" >"$work/server.log" 2>&1 &
 pid=$!
 kpid=
-trap 'kill $pid $kpid 2>/dev/null || true' EXIT
+whpid=
+here=$(cd "$(dirname "$0")" && pwd)
+trap 'kill $pid $kpid $whpid 2>/dev/null || true' EXIT
 i=0
 until "$bin" k kubeconfig --data-dir "$work/data" >"$work/kubeconfig" 2>/dev/null && curl -fsk "https://127.0.0.1:$port/readyz" >/dev/null 2>&1; do
 	i=$((i + 1))
@@ -302,6 +304,50 @@ eventually "ValidatingAdmissionPolicy 'max-replicas' with binding 'max-replicas'
 check 'deployment.apps/small created' kubectl -n demo create deployment small --image=nginx --replicas=2
 check 'validatingadmissionpolicybinding.admissionregistration.k8s.io "max-replicas" deleted' kubectl delete validatingadmissionpolicybinding max-replicas
 kubectl delete validatingadmissionpolicy max-replicas >/dev/null
+# admission webhooks: a ValidatingWebhookConfiguration pointing at a URL
+# webhook (kube/test/webhook, with a certificate made here) refuses a
+# ConfigMap labelled deny=true in demo, and lets the others through
+if command -v go >/dev/null && command -v openssl >/dev/null; then
+	whport=${WEBHOOK_PORT:-18443}
+	(cd "$here/.." && CGO_ENABLED=0 go build -o "$work/webhook" ./test/webhook) || fail "build the test webhook"
+	openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=webhook-ca -addext basicConstraints=critical,CA:TRUE \
+		-addext keyUsage=keyCertSign -keyout "$work/wh-ca.key" -out "$work/wh-ca.crt" 2>/dev/null || fail "the webhook's CA"
+	openssl req -newkey rsa:2048 -nodes -subj /CN=webhook -keyout "$work/wh.key" -out "$work/wh.csr" 2>/dev/null
+	printf 'subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\n' >"$work/wh.ext"
+	openssl x509 -req -in "$work/wh.csr" -CA "$work/wh-ca.crt" -CAkey "$work/wh-ca.key" -CAcreateserial -days 1 \
+		-extfile "$work/wh.ext" -out "$work/wh.crt" 2>/dev/null || fail "the webhook's certificate"
+	"$work/webhook" --listen "127.0.0.1:$whport" --cert "$work/wh.crt" --key "$work/wh.key" >"$work/webhook.log" 2>&1 &
+	whpid=$!
+	cat >"$work/vwc.yaml" <<YAML
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata: {name: deny-labelled}
+webhooks:
+- name: deny.webhook.example.com
+  clientConfig:
+    url: https://127.0.0.1:$whport/validate
+    caBundle: $(base64 <"$work/wh-ca.crt" | tr -d '\n')
+  rules: [{operations: [CREATE], apiGroups: [""], apiVersions: [v1], resources: [configmaps]}]
+  namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: demo}}
+  sideEffects: None
+  admissionReviewVersions: [v1]
+  timeoutSeconds: 5
+YAML
+	printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: refused, namespace: demo, labels: {deny: "true"}}\n' >"$work/deny.yaml"
+	check 'validatingwebhookconfiguration.admissionregistration.k8s.io/deny-labelled created' kubectl apply -f "$work/vwc.yaml"
+	check 'deny-labelled   1' kubectl get validatingwebhookconfigurations
+	# the servers' webhook cache follows the store: the first refusal may lag
+	eventually 'denied the request' sh -c "kubectl apply --dry-run=server -f $work/deny.yaml 2>&1 || true"
+	check 'refused by the test webhook' sh -c "kubectl apply -f $work/deny.yaml 2>&1 || true"
+	check 'NotFound' sh -c 'kubectl -n demo get cm refused 2>&1 || true'
+	check 'configmap/allowed created' kubectl -n demo create configmap allowed --from-literal=a=1
+	check 'deleted' kubectl delete validatingwebhookconfiguration deny-labelled
+	eventually 'configmap/refused created' sh -c "kubectl apply -f $work/deny.yaml 2>&1 || true"
+	kill $whpid 2>/dev/null || true
+	wait $whpid 2>/dev/null || true
+else
+	echo "kubectl-e2e: no go or openssl: skipping the admission webhook"
+fi
 kill $kpid 2>/dev/null || true
 wait $kpid 2>/dev/null || true
 check 'namespace "demo" deleted' kubectl delete ns demo

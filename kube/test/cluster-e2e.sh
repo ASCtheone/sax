@@ -8,7 +8,7 @@
 # server, losing node-2, and a backup restored.
 #   kube/test/cluster-e2e.sh DIST
 # DIST has the amd64 sax, sax-cm and sax-k .debs (and sax-vm's, for VM=1:
-# saxvm pods too; needs /dev/kvm). Needs docker and kubectl on the host,
+# saxvm pods too; needs /dev/kvm). Needs docker, kubectl, go and openssl on the host,
 # and the host's kernel's WireGuard and br_netfilter (loaded here). KEEP=1
 # keeps the machines afterwards (docker exec -it saxk-node-1 bash).
 #

@@ -214,6 +214,10 @@ func (e Env) startAPI(ctx context.Context, c apiConfig) (*apiserver.Server, erro
 	if err := srv.EnableAdmissionPolicies(ctx, c.logf); err != nil {
 		return nil, err
 	}
+	// webhooks last: Kubernetes calls them after its built-in admission
+	if err := srv.EnableAdmissionWebhooks(ctx, c.logf); err != nil {
+		return nil, err
+	}
 	// every server serves the CRDs in the store, whichever made them
 	go srv.SyncCRDs(ctx, c.logf)
 	advertise := c.advertise

@@ -119,6 +119,11 @@ jobs:
         with:
           name: sax-linux-amd64
           path: dist
+      # the admission webhook step builds its test webhook (kube/test/webhook)
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: kube/go.mod
+          cache-dependency-path: kube/go.sum
       - name: KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
