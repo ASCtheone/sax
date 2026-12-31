@@ -187,7 +187,7 @@ func TestPatch(t *testing.T) {
 		"bad result":    {"application/merge-patch+json", `{"data":{"a":1}}`, cms + "/app", 400, metav1.StatusReasonBadRequest},
 		"invalid":       {"application/merge-patch+json", `{"data":{"a b":"1"}}`, cms + "/app", 422, metav1.StatusReasonInvalid},
 		"rename":        {"application/merge-patch+json", `{"metadata":{"name":"other"}}`, cms + "/app", 400, metav1.StatusReasonBadRequest},
-		"apply":         {"application/apply-patch+yaml", `{}`, cms + "/app", 415, ""},
+		"apply, no mgr": {"application/apply-patch+yaml", `{}`, cms + "/app", 422, metav1.StatusReasonInvalid},
 		"other type":    {"text/plain", `{}`, cms + "/app", 415, ""},
 		"no type":       {"", `{}`, cms + "/app", 415, ""},
 		"missing":       {"application/merge-patch+json", `{}`, cms + "/nope", 404, metav1.StatusReasonNotFound},

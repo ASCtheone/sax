@@ -17,6 +17,9 @@ func crdResources(crd *apiextensionsv1.CustomResourceDefinition) ([]*resource, e
 		return nil, nil
 	}
 	storage := storageVersion(crd)
+	// a schema apply can't read still serves, its objects merged as
+	// deduced (lists atomic)
+	types, _ := crdTypeConverter(crd, crd.Status.AcceptedNames.Kind)
 	var rs []*resource
 	for _, v := range crd.Spec.Versions {
 		if !v.Served {
@@ -25,6 +28,9 @@ func crdResources(crd *apiextensionsv1.CustomResourceDefinition) ([]*resource, e
 		r, err := versionResource(crd, v, storage)
 		if err != nil {
 			return nil, fmt.Errorf("%s %s: %w", crd.Name, v.Name, err)
+		}
+		if types != nil {
+			r.custom.types = types
 		}
 		if v.Name == storage {
 			rs = append([]*resource{r}, rs...)
