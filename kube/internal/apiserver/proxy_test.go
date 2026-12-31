@@ -142,6 +142,19 @@ func TestNodeProxyLocation(t *testing.T) {
 	}
 }
 
+// A write to a built-in kind's /status keeps the labels and annotations
+// it brings, not its spec (conformance's service status lifecycle).
+func TestStatusWriteMetadata(t *testing.T) {
+	_, h := testServer(t)
+	expect(t, do(t, h, http.MethodPost, svcPath, svc("st", web(80))), 201, "")
+	m := expect(t, do(t, h, http.MethodPatch, svcPath+"/st/status", `{"metadata":{"annotations":{"patchedstatus":"true"},"labels":{"l":"v"}},`+
+		`"spec":{"ports":[{"port":81}]},"status":{"loadBalancer":{"ingress":[{"ip":"203.0.113.1"}]}}}`, "Content-Type", mergePatch), 200, "")
+	if dig(m, "metadata", "annotations", "patchedstatus") != "true" || dig(m, "metadata", "labels", "l") != "v" ||
+		port0(m)["port"] != 80.0 || dig(m, "status", "loadBalancer", "ingress").([]any)[0].(map[string]any)["ip"] != "203.0.113.1" {
+		t.Fatalf("status write: %v", m)
+	}
+}
+
 func TestProxyPath(t *testing.T) {
 	for in, want := range map[string]string{
 		"/api/v1/namespaces/a/pods/p/proxy":        "",

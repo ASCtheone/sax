@@ -176,8 +176,8 @@ func TestCustomResources(t *testing.T) {
 	if dig(p, "status") != nil {
 		t.Fatalf("status through the object: %v", p)
 	}
-	p = expect(t, do(t, h, http.MethodPatch, base+"/a/status", `{"status":{"phase":"Ready","replicas":3}}`, "Content-Type", "application/merge-patch+json"), 200, "")
-	if dig(p, "status", "phase") != "Ready" || dig(p, "metadata", "generation") != 3.0 {
+	p = expect(t, do(t, h, http.MethodPatch, base+"/a/status", `{"metadata":{"annotations":{"via":"status"}},"status":{"phase":"Ready","replicas":3}}`, "Content-Type", "application/merge-patch+json"), 200, "")
+	if dig(p, "status", "phase") != "Ready" || dig(p, "metadata", "generation") != 3.0 || dig(p, "metadata", "annotations", "via") != nil {
 		t.Fatalf("status: %v", p)
 	}
 	// scale

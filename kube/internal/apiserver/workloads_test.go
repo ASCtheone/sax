@@ -55,7 +55,8 @@ func TestPods(t *testing.T) {
 		t.Fatalf("status through the object %v", m)
 	}
 	m = expect(t, do(t, h, http.MethodPatch, podsPath+"/p/status", `{"status":{"phase":"Running","containerStatuses":[{"name":"c","ready":true,"restartCount":2,"image":"x","imageID":"","state":{}}]},"metadata":{"labels":{"a":"c"}}}`, "Content-Type", mergePatch), 200, "")
-	if dig(m, "status", "phase") != "Running" || dig(m, "metadata", "labels", "a") != "b" || dig(m, "metadata", "generation") != 2.0 {
+	// its labels too, as upstream's status strategy keeps them; not the spec
+	if dig(m, "status", "phase") != "Running" || dig(m, "metadata", "labels", "a") != "c" || dig(m, "metadata", "generation") != 2.0 {
 		t.Fatalf("status %v", m)
 	}
 	expect(t, do(t, h, http.MethodGet, podsPath+"/p/status", nil), 200, "")
