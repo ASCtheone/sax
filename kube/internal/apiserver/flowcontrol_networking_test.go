@@ -90,12 +90,15 @@ func TestIPAddresses(t *testing.T) {
 	if c := tbl["rows"].([]any)[0].(map[string]any)["cells"].([]any)[1]; c != "services/default/web" {
 		t.Fatalf("cell %v", c)
 	}
-	for name, obj := range map[string]map[string]any{"not-an-ip": ref("default"), "2001:DB8::1": ref("default"), "127.0.0.1": ref("default"),
+	for name, obj := range map[string]map[string]any{"not-an-ip": ref("default"), "2001:DB8::1": ref("default"),
 		"10.0.0.1": {"spec": map[string]any{}}, "10.0.0.2": ref("Bad_NS")} {
 		if rec := do(t, h, http.MethodPost, path, named(name, obj)); rec.Code != 422 {
 			t.Fatalf("%s: %d %s", name, rec.Code, rec.Body)
 		}
 	}
+	// any canonical address, as upstream's (conformance names one link-local)
+	expect(t, do(t, h, http.MethodPost, path, named("fe80::42:1dff:fe84:f9e2", ref("default"))), 201, "")
+	expect(t, do(t, h, http.MethodGet, path+"/fe80::42:1dff:fe84:f9e2", nil), 200, "")
 	expect(t, do(t, h, http.MethodPatch, path+"/10.96.0.10", `{"spec":{"parentRef":{"name":"other"}}}`, "Content-Type", mergePatch), 422, "")
 	expect(t, do(t, h, http.MethodPost, path, named("2001:db8::1", map[string]any{"spec": map[string]any{"parentRef": map[string]any{
 		"group": "example.com", "resource": "gateways", "name": "gw"}}})), 201, "")
