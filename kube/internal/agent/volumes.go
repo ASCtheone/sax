@@ -82,12 +82,32 @@ func (v *volumes) ensure(ctx context.Context, p *corev1.Pod) error {
 		if v.filled[name] == sum {
 			continue
 		}
-		if err := v.engine.FillVolume(ctx, name, data); err != nil {
+		if err := v.fill(ctx, p, name, files, data); err != nil {
 			return fmt.Errorf("volume %s: %w", vol.Name, err)
 		}
 		v.filled[name] = sum
 	}
 	return nil
+}
+
+// fill writes a volume's files: atomically in its directory on the node,
+// where the engine says where that is (running containers see updates,
+// as kubelet's), else through the engine's import (a volume no running
+// container mounts).
+func (v *volumes) fill(ctx context.Context, p *corev1.Pod, name string, files map[string]file, data []byte) error {
+	dir, err := v.engine.VolumePath(ctx, name)
+	if err != nil {
+		return v.engine.FillVolume(ctx, name, data)
+	}
+	return writeAtomic(dir, files, fsGroup(p))
+}
+
+// fsGroup is the pod's fsGroup, or -1.
+func fsGroup(p *corev1.Pod) int {
+	if sc := p.Spec.SecurityContext; sc != nil && sc.FSGroup != nil {
+		return int(*sc.FSGroup)
+	}
+	return -1
 }
 
 func (v *volumes) configMapFiles(ctx context.Context, ns string, src *corev1.ConfigMapVolumeSource) (map[string]file, error) {
