@@ -46,6 +46,7 @@ func main() {
 		DataDir: cli.DefaultDataDir(os.Geteuid(), os.Getenv("HOME")),
 		Out:     os.Stdout,
 		ErrOut:  os.Stderr,
+		In:      os.Stdin,
 		Listen:  func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
 		Host:    cli.DefaultHost(),
 	}))

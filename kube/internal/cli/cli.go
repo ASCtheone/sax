@@ -66,6 +66,15 @@ const usage = `usage: sax k version                 this module's version
                                      stopped; the replaced one is kept beside it,
                                      and the server is a control plane of one
                                      until the others join it again
+       sax k volume backup CLAIM|pv/NAME FILE [-n NS] [--kubeconfig FILE]
+       sax k volume restore CLAIM|pv/NAME FILE [-n NS] [--replace]
+                                     back a persistent volume's files up to FILE
+                                     (a tar, gzipped unless FILE ends in .tar;
+                                     - for stdout or stdin), or restore them
+                                     into it, through its node's agent (the
+                                     admin only); a restore needs the pods that
+                                     use the volume stopped, and --replace for
+                                     a volume with files
        sax k agent [--kubeconfig FILE] [--node-name NAME] [--node-ip IP]
                    [--engine SOCKET] [--labels K=V,...] [--pause-image IMAGE]
                    [--listen ADDR] [--max-micro-vms N]
@@ -110,6 +119,8 @@ type Env struct {
 	Getenv func(string) string
 	Out    io.Writer
 	ErrOut io.Writer
+	// In is the standard input (sax k volume restore NAME -).
+	In io.Reader
 	// DataDir is the server's directory without --data-dir.
 	DataDir string
 	// Listen opens the server's listener; tests use a free port.
@@ -179,6 +190,8 @@ func Run(ctx context.Context, args []string, e Env) int {
 		return e.fail("backup", backupCmd(ctx, args[1:], e))
 	case "restore":
 		return e.fail("restore", restoreCmd(args[1:], e))
+	case "volume":
+		return e.fail("volume", volumeCmd(ctx, args[1:], e))
 	}
 	if args[0] == "kubectl" {
 		return runKubectl(ctx, args[1:], e)

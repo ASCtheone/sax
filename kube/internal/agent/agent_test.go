@@ -29,6 +29,7 @@ type env struct {
 	dataDir, resolvConf string
 	// options, if set, changes the agent's options
 	options func(*Options)
+	agent   *Agent
 }
 
 func start(t *testing.T) *env {
@@ -63,6 +64,7 @@ func startWith(t *testing.T, setup func(*env)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.agent = a
 	go func() { done <- a.Run(ctx) }()
 	t.Cleanup(func() {
 		cancel()

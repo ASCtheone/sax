@@ -281,7 +281,8 @@ say "a statefulset: ordered pods with stable names"
 
 # 9. a persistent volume: a StatefulSet's claim, provisioned by the
 # default local-path class on the node its pod went to, keeps its data
-# when the pod is replaced; deleted with the claim, its directory goes
+# when the pod is replaced, is backed up and restored with sax k volume;
+# deleted with the claim, its directory goes
 cat <<'YAML' | k apply -f - >/dev/null
 apiVersion: apps/v1
 kind: StatefulSet
@@ -315,13 +316,23 @@ stamp=$(k exec vol-0 -- cat /data/stamp)
 [ -n "$stamp" ] || dump "nothing written to the volume"
 k delete pod vol-0 --wait=false >/dev/null
 until_ok 120 "vol-0 back with its data" "[ \"\$(kubectl --kubeconfig $kc exec vol-0 -- cat /data/stamp)\" = '$stamp' ]"
+# back the volume up (from node-1, whichever node holds it), change it,
+# restore it: refused while vol-0 uses it, then the backup's data again
+on 1 'sax k volume backup data-vol-0 /root/vol.tar.gz' || dump "volume backup"
+k exec vol-0 -- sh -c 'echo changed > /data/stamp' || dump "change the volume"
+on 1 'sax k volume restore data-vol-0 /root/vol.tar.gz --replace' 2>&1 | grep -q 'in use by pod default/vol-0' || dump "a restore under a running pod"
+k scale sts vol --replicas=0 >/dev/null
+until_ok 60 "vol-0 stopped" "! kubectl --kubeconfig $kc get pod vol-0"
+on 1 'sax k volume restore data-vol-0 /root/vol.tar.gz --replace' || dump "volume restore"
+k scale sts vol --replicas=1 >/dev/null
+until_ok 120 "vol-0 back with the backup's data" "[ \"\$(kubectl --kubeconfig $kc exec vol-0 -- cat /data/stamp)\" = '$stamp' ]"
 dir=$(k get pv "$pv" -o jsonpath='{.spec.hostPath.path}')
 k delete sts/vol >/dev/null
 until_ok 60 "vol-0 gone" "! kubectl --kubeconfig $kc get pod vol-0"
 k delete pvc data-vol-0 >/dev/null
 until_ok 60 "volume $pv reclaimed" "! kubectl --kubeconfig $kc get pv $pv"
 on "${host#node-}" "[ ! -e '$dir' ]" || dump "$dir is still on $host"
-say "a persistent volume, provisioned, kept across pods, reclaimed"
+say "a persistent volume, provisioned, kept across pods, backed up and restored, reclaimed"
 
 # 10. drain node-3 under a disruption budget: its pods are evicted one at
 # a time, web keeps its replicas available, then node-3 comes back
