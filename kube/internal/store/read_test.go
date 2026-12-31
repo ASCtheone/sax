@@ -114,3 +114,26 @@ func TestCompact(t *testing.T) {
 		t.Errorf("compact future: %v", err)
 	}
 }
+
+func TestListRemaining(t *testing.T) {
+	s := history(t)
+	cases := []struct {
+		o    ListOptions
+		want int64
+	}{
+		{ListOptions{Limit: 1}, 2},
+		{ListOptions{Limit: 2}, 1},
+		{ListOptions{Limit: 3}, 0},
+		{ListOptions{Revision: 2, Limit: 1}, 1},
+		{ListOptions{Revision: 4, Limit: 1, After: "/pods/a"}, 1},
+	}
+	for _, c := range cases {
+		res, err := s.List("/", c.o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Remaining != c.want {
+			t.Errorf("%+v: remaining %d, want %d", c.o, res.Remaining, c.want)
+		}
+	}
+}

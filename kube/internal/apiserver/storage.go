@@ -180,8 +180,13 @@ func validatePV(s *corev1.PersistentVolumeSpec, spec *field.Path) field.ErrorLis
 		if s.NodeAffinity == nil || s.NodeAffinity.Required == nil {
 			errs = append(errs, field.Required(spec.Child("nodeAffinity"), "Local volume requires node affinity"))
 		}
+	case s.CSI != nil:
+		errs = append(errs, validateCSISource(s.CSI, spec.Child("csi"))...)
 	default:
-		errs = append(errs, field.Forbidden(spec, "only hostPath and local volumes are supported yet"))
+		errs = append(errs, field.Forbidden(spec, "only hostPath, local and csi volumes are supported yet"))
+	}
+	if pvSources(s) > 1 {
+		errs = append(errs, field.Forbidden(spec, "may not specify more than 1 volume type"))
 	}
 	switch p := s.PersistentVolumeReclaimPolicy; p {
 	case corev1.PersistentVolumeReclaimRetain, corev1.PersistentVolumeReclaimDelete:
@@ -191,6 +196,38 @@ func validatePV(s *corev1.PersistentVolumeSpec, spec *field.Path) field.ErrorLis
 	}
 	if m := *s.VolumeMode; m != corev1.PersistentVolumeFilesystem {
 		errs = append(errs, field.NotSupported(spec.Child("volumeMode"), m, []corev1.PersistentVolumeMode{corev1.PersistentVolumeFilesystem}))
+	}
+	return errs
+}
+
+// pvSources is how many of the sources sax k knows a volume has.
+func pvSources(s *corev1.PersistentVolumeSpec) int {
+	n := 0
+	for _, set := range []bool{s.HostPath != nil, s.Local != nil, s.CSI != nil} {
+		if set {
+			n++
+		}
+	}
+	return n
+}
+
+// validateCSISource checks a CSI volume as Kubernetes does: a driver
+// name (a DNS-1123 subdomain of at most 63 characters) and a handle.
+// sax k mounts no CSI volume itself; a driver's node plugin would.
+func validateCSISource(c *corev1.CSIPersistentVolumeSource, p *field.Path) field.ErrorList {
+	var errs field.ErrorList
+	switch d := c.Driver; {
+	case d == "":
+		errs = append(errs, field.Required(p.Child("driver"), ""))
+	case len(d) > 63:
+		errs = append(errs, field.TooLong(p.Child("driver"), d, 63))
+	default:
+		for _, msg := range validation.IsDNS1123Subdomain(strings.ToLower(d)) {
+			errs = append(errs, field.Invalid(p.Child("driver"), d, msg))
+		}
+	}
+	if c.VolumeHandle == "" {
+		errs = append(errs, field.Required(p.Child("volumeHandle"), ""))
 	}
 	return errs
 }

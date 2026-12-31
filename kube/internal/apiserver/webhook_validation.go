@@ -255,6 +255,9 @@ func validateWebhookURL(raw string, p *field.Path) field.ErrorList {
 }
 
 func validateWebhookPath(path string, p *field.Path) field.ErrorList {
+	if path == "" { // as "/", in Kubernetes
+		return nil
+	}
 	if !strings.HasPrefix(path, "/") {
 		return field.ErrorList{field.Invalid(p, path, "must start with a '/'")}
 	}

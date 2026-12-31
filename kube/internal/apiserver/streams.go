@@ -200,6 +200,10 @@ func (s *Server) podExec(w http.ResponseWriter, r *http.Request, t target) {
 		writeStatus(w, apierrors.NewMethodNotSupported(t.res.groupResource(), strings.ToLower(r.Method)))
 		return
 	}
+	if err := s.admitConnect(r, t); err != nil {
+		writeStatus(w, err)
+		return
+	}
 	q := r.URL.Query()
 	agentQuery, err := execQuery(q)
 	if err != nil {
@@ -223,6 +227,10 @@ func (s *Server) podAttach(w http.ResponseWriter, r *http.Request, t target) {
 		writeStatus(w, apierrors.NewMethodNotSupported(t.res.groupResource(), strings.ToLower(r.Method)))
 		return
 	}
+	if err := s.admitConnect(r, t); err != nil {
+		writeStatus(w, err)
+		return
+	}
 	q := r.URL.Query()
 	agentQuery, err := streamQuery(q)
 	if err != nil {
@@ -243,6 +251,10 @@ func (s *Server) podAttach(w http.ResponseWriter, r *http.Request, t target) {
 func (s *Server) podPortForward(w http.ResponseWriter, r *http.Request, t target) {
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
 		writeStatus(w, apierrors.NewMethodNotSupported(t.res.groupResource(), strings.ToLower(r.Method)))
+		return
+	}
+	if err := s.admitConnect(r, t); err != nil {
+		writeStatus(w, err)
 		return
 	}
 	loc, rt, err := s.podStream(t, "portForward", "")

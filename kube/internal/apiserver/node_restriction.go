@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	certificatesv1 "k8s.io/api/certificates/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
@@ -28,7 +29,7 @@ func (nodeRestriction) Mutate(context.Context, AdmissionRequest) (runtime.Object
 
 func (nodeRestriction) Validate(_ context.Context, req AdmissionRequest) error {
 	node, ok := nodeOf(req.User)
-	if !ok {
+	if !ok || req.Operation == OpConnect {
 		return nil
 	}
 	switch gr := req.Resource.GroupResource(); {
@@ -36,6 +37,10 @@ func (nodeRestriction) Validate(_ context.Context, req AdmissionRequest) error {
 		return nodeWrite(node, req)
 	case gr.Group == "" && gr.Resource == "pods":
 		return podWrite(node, req)
+	case gr.Group == certificatesv1.GroupName && gr.Resource == "podcertificaterequests":
+		if r, ok := req.Object.(*certificatesv1.PodCertificateRequest); ok && req.Operation == OpCreate && string(r.Spec.NodeName) != node {
+			return fmt.Errorf("node %q may only ask for certificates of its own pods", node)
+		}
 	case gr.Group == coordinationv1.GroupName && gr.Resource == "leases":
 		if req.Namespace != corev1.NamespaceNodeLease || req.Name != node {
 			return fmt.Errorf("node %q may only write its own lease", node)

@@ -92,7 +92,8 @@ func TestWebhookConfigValidation(t *testing.T) {
 func TestWebhookConfigDefaults(t *testing.T) {
 	_, h := testServer(t)
 	hook := configMapHook("svc.example.com", "", nil)
-	hook["clientConfig"] = map[string]any{"service": map[string]any{"name": "hook", "namespace": "default"}}
+	// an empty path is "/", as in Kubernetes (the e2e tests use it)
+	hook["clientConfig"] = map[string]any{"service": map[string]any{"name": "hook", "namespace": "default", "path": ""}}
 	got := expect(t, do(t, h, http.MethodPost, mutatingPath, webhookConfig("Mutating", "m", hook)), 201, "")
 	w := got["webhooks"].([]any)[0].(map[string]any)
 	want := map[string]any{"failurePolicy": "Fail", "matchPolicy": "Equivalent", "timeoutSeconds": float64(10), "reinvocationPolicy": "Never"}

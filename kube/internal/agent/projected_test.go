@@ -128,19 +128,19 @@ func TestProjectedSources(t *testing.T) {
 	src := p.Spec.Volumes[0].Projected
 	v := newVolumes(newFakeEngine(), objs, nil)
 	// a missing ConfigMap is an error, unless optional
-	if _, err := v.projectedFiles(context.Background(), p, src); err == nil {
+	if _, err := v.projectedFiles(context.Background(), p, "v", src); err == nil {
 		t.Fatal("no CA: no error")
 	}
 	yes := true
 	src.Sources[1].ConfigMap.Optional, src.Sources[2].Secret.Optional = &yes, &yes
-	files, err := v.projectedFiles(context.Background(), p, src)
+	files, err := v.projectedFiles(context.Background(), p, "v", src)
 	if err != nil || files["token"].mode != 0o640 {
 		t.Fatalf("%v %v", files, err)
 	}
 	// resource fields aren't supported; a downward API volume of its own
 	src.Sources[3].DownwardAPI.Items = append(src.Sources[3].DownwardAPI.Items, corev1.DownwardAPIVolumeFile{Path: "cpu",
 		ResourceFieldRef: &corev1.ResourceFieldSelector{Resource: "limits.cpu"}})
-	if _, err := v.projectedFiles(context.Background(), p, src); err == nil {
+	if _, err := v.projectedFiles(context.Background(), p, "v", src); err == nil {
 		t.Fatal("a resource field: no error")
 	}
 	files, err = downwardFiles(p, []corev1.DownwardAPIVolumeFile{{Path: "name", FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"}}}, nil, nil)
@@ -152,7 +152,7 @@ func TestProjectedSources(t *testing.T) {
 	}
 	// an engine without tokens (not the API server's objects)
 	plain := newVolumes(newFakeEngine(), fakeObjectsWithoutTokens{objs}, nil)
-	if _, err := plain.projectedFiles(context.Background(), p, src); err == nil {
+	if _, err := plain.projectedFiles(context.Background(), p, "v", src); err == nil {
 		t.Fatal("tokens without an issuer")
 	}
 }

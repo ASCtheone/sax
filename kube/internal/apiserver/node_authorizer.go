@@ -36,7 +36,9 @@ type nodeAuthorizer struct {
 }
 
 // Tracked kinds, by resource.
-var nodeTracked = map[string]int{"secrets": refSecret, "configmaps": refConfigMap, "persistentvolumeclaims": refClaim}
+// (A pod's account: its UID goes in its PodCertificateRequests.)
+var nodeTracked = map[string]int{"secrets": refSecret, "configmaps": refConfigMap, "persistentvolumeclaims": refClaim,
+	"serviceaccounts": refServiceAccount}
 
 func (a *nodeAuthorizer) Authorize(_ context.Context, at Attributes) (Decision, string, error) {
 	node, ok := nodeOf(at.User)

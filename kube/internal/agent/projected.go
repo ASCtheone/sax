@@ -70,12 +70,13 @@ func (t *podTokens) keep(key string, c cachedToken) {
 	t.by[key] = c
 }
 
-// projectedFiles is a projected volume's files: its tokens, ConfigMaps,
-// Secrets and downward API fields, together.
-func (v *volumes) projectedFiles(ctx context.Context, p *corev1.Pod, src *corev1.ProjectedVolumeSource) (map[string]file, error) {
+// projectedFiles is projected volume vol's files: its tokens, ConfigMaps,
+// Secrets, downward API fields, cluster trust bundles and pod
+// certificates, together.
+func (v *volumes) projectedFiles(ctx context.Context, p *corev1.Pod, vol string, src *corev1.ProjectedVolumeSource) (map[string]file, error) {
 	out := map[string]file{}
-	for _, s := range src.Sources {
-		files, err := v.projection(ctx, p, s, src.DefaultMode)
+	for i, s := range src.Sources {
+		files, err := v.projection(ctx, p, vol, i, s, src.DefaultMode)
 		if err != nil {
 			return nil, err
 		}
@@ -86,7 +87,7 @@ func (v *volumes) projectedFiles(ctx context.Context, p *corev1.Pod, src *corev1
 	return out, nil
 }
 
-func (v *volumes) projection(ctx context.Context, p *corev1.Pod, s corev1.VolumeProjection, mode *int32) (map[string]file, error) {
+func (v *volumes) projection(ctx context.Context, p *corev1.Pod, vol string, idx int, s corev1.VolumeProjection, mode *int32) (map[string]file, error) {
 	switch {
 	case s.ConfigMap != nil:
 		return v.configMapFiles(ctx, p.Namespace, &corev1.ConfigMapVolumeSource{LocalObjectReference: s.ConfigMap.LocalObjectReference,
@@ -102,8 +103,29 @@ func (v *volumes) projection(ctx context.Context, p *corev1.Pod, s corev1.Volume
 			return nil, err
 		}
 		return volumeFiles(map[string][]byte{"token": []byte(tok)}, []corev1.KeyToPath{{Key: "token", Path: s.ServiceAccountToken.Path}}, mode, false)
+	case s.ClusterTrustBundle != nil:
+		return v.trustBundleFiles(s.ClusterTrustBundle, mode)
+	case s.PodCertificate != nil:
+		return v.podCertificateFiles(ctx, p, vol, idx, s.PodCertificate, mode)
 	}
-	return nil, nil // a cluster trust bundle, or a pod certificate: not yet
+	return nil, nil
+}
+
+// trustBundleFiles is a clusterTrustBundle source's file.
+func (v *volumes) trustBundleFiles(src *corev1.ClusterTrustBundleProjection, mode *int32) (map[string]file, error) {
+	ts, ok := v.objs.(trustBundleSource)
+	if !ok {
+		return nil, errors.New("ClusterTrustBundles: no source")
+	}
+	l, err := ts.TrustBundles()
+	if err != nil {
+		return nil, err
+	}
+	data, err := trustAnchors(l, src)
+	if err != nil {
+		return nil, err
+	}
+	return volumeFiles(map[string][]byte{"bundle": data}, []corev1.KeyToPath{{Key: "bundle", Path: src.Path}}, mode, false)
 }
 
 // token is a token of p's account, bound to p, as src asks: the one

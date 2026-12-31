@@ -46,6 +46,8 @@ type ListResult struct {
 	// Revision is the revision listed at.
 	Revision int64
 	More     bool
+	// Remaining is how many keys follow the page, when More.
+	Remaining int64
 }
 
 // List lists the keys starting with prefix, in key order.
@@ -86,6 +88,9 @@ func listLive(tx *bolt.Tx, prefix string, o ListOptions) (ListResult, error) {
 	for ; k != nil && bytes.HasPrefix(k, []byte(prefix)); k, v = c.Next() {
 		if o.Limit > 0 && len(res.Items) == o.Limit {
 			res.More = true
+			for ; k != nil && bytes.HasPrefix(k, []byte(prefix)); k, _ = c.Next() {
+				res.Remaining++
+			}
 			break
 		}
 		rev, err := revOf(v)
@@ -141,6 +146,7 @@ func listAt(tx *bolt.Tx, prefix string, rev int64, o ListOptions) (ListResult, e
 	sort.Strings(keys)
 	var res ListResult
 	if o.Limit > 0 && len(keys) > o.Limit {
+		res.Remaining = int64(len(keys) - o.Limit)
 		keys, res.More = keys[:o.Limit], true
 	}
 	for _, k := range keys {
