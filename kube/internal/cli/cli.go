@@ -80,6 +80,11 @@ const usage = `usage: sax k version                 this module's version
                                      admin only); a restore needs the pods that
                                      use the volume stopped, and --replace for
                                      a volume with files
+       sax k dashboard [--listen 127.0.0.1:PORT] [--kubeconfig FILE] [--context NAME]
+                                     a web dashboard of the cluster, on this machine
+                                     (a free port unless --listen), at the URL it
+                                     prints with this run's token: it acts with the
+                                     kubeconfig's rights (often the admin's)
        sax k agent [--kubeconfig FILE] [--node-name NAME] [--node-ip IP]
                    [--engine SOCKET] [--labels K=V,...] [--pause-image IMAGE]
                    [--listen ADDR] [--max-micro-vms N]
@@ -201,6 +206,8 @@ func Run(ctx context.Context, args []string, e Env) int {
 		return e.fail("restore", restoreCmd(args[1:], e))
 	case "volume":
 		return e.fail("volume", volumeCmd(ctx, args[1:], e))
+	case "dashboard":
+		return e.fail("dashboard", dashboardCmd(ctx, args[1:], e))
 	}
 	if args[0] == "kubectl" {
 		return runKubectl(ctx, args[1:], e)
