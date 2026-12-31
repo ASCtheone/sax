@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"archive/tar"
 	"bufio"
 	"bytes"
 	"context"
@@ -320,6 +321,34 @@ func (d *dockerEngine) FillVolume(ctx context.Context, name string, tar []byte) 
 	resp.Body.Close()
 	return nil
 }
+
+// OpenVolume opens a new volume's top directory to every user (0777), as
+// Kubernetes makes an emptyDir, so that a container running as a user of
+// its own can write there (Argo CD's copy its binary into one). It goes
+// through the engine's import without replace, which refuses a volume
+// that has files: one a pod already wrote to is left as it is (when the
+// agent restarts), as is any volume on an engine without the import.
+func (d *dockerEngine) OpenVolume(ctx context.Context, name string) error {
+	resp, err := d.do(ctx, http.MethodPut, "/sax/volumes/"+url.PathEscape(name)+"/import", nil, openDirTar, "application/x-tar")
+	var apiErr *apiError
+	switch {
+	case err == nil:
+		resp.Body.Close()
+		return nil
+	case isNotFound(err), errors.As(err, &apiErr) && apiErr.Status == http.StatusConflict:
+		return nil
+	}
+	return fmt.Errorf("open volume %s: %w", name, err)
+}
+
+// openDirTar is a tar of one entry: its top directory, mode 0777.
+var openDirTar = func() []byte {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	_ = tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: "./", Mode: 0o777, ModTime: time.Unix(0, 0)})
+	_ = tw.Close()
+	return buf.Bytes()
+}()
 
 // copyIntoVolume extracts tar into the volume, through a container that
 // mounts it and is never started.

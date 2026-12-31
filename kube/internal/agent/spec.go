@@ -161,6 +161,11 @@ func claimPaths(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.Cont
 		}
 		switch {
 		case pv.Spec.HostPath != nil:
+			if pv.Annotations[provisionedByAnnotation] == localPathProvisioner {
+				if err := makeLocalPathDir(pv.Spec.HostPath.Path); err != nil {
+					return nil, fmt.Errorf("volume %q: %w", v.Name, err)
+				}
+			}
 			out[v.Name] = pv.Spec.HostPath.Path
 		case pv.Spec.Local != nil:
 			out[v.Name] = pv.Spec.Local.Path
@@ -388,8 +393,10 @@ func expandAll(in []string, vars map[string]string) []string {
 }
 
 // volumeFiles is a ConfigMap or Secret volume's files: its keys (or the
-// items asked for, at their paths), with their modes.
-func volumeFiles(data map[string][]byte, items []corev1.KeyToPath, defaultMode *int32) (map[string]file, error) {
+// items asked for, at their paths), with their modes. An item whose key
+// is missing is left out of an optional volume, as Kubernetes does (Argo
+// CD's server maps an optional key of its params ConfigMap so).
+func volumeFiles(data map[string][]byte, items []corev1.KeyToPath, defaultMode *int32, optional bool) (map[string]file, error) {
 	mode := int64(0o644)
 	if defaultMode != nil {
 		mode = int64(*defaultMode)
@@ -403,6 +410,9 @@ func volumeFiles(data map[string][]byte, items []corev1.KeyToPath, defaultMode *
 	}
 	for _, it := range items {
 		v, ok := data[it.Key]
+		if !ok && optional {
+			continue
+		}
 		if !ok {
 			return nil, fmt.Errorf("no key %s", it.Key)
 		}

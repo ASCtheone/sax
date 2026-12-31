@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -180,6 +181,12 @@ func (d *dockerAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case key == "PUT /sax/volumes/v1/import":
 		d.tar = b
 		reply(map[string]int{"Entries": 1})
+	case key == "PUT /sax/volumes/full/import":
+		w.WriteHeader(409)
+		reply(map[string]string{"message": "volume full is not empty"})
+	case key == "PUT /sax/volumes/broken/import":
+		w.WriteHeader(500)
+		reply(map[string]string{"message": "disk on fire"})
 	case key == "GET /networks/none":
 		w.WriteHeader(404)
 		reply(map[string]string{"message": "network none not found"})
@@ -266,6 +273,25 @@ func TestDockerEngine(t *testing.T) {
 	}
 	if body := d.body["POST /containers/create"]; body["HostConfig"].(map[string]any)["Binds"].([]any)[0] != "old:/volume" {
 		t.Errorf("helper %v", body)
+	}
+	// an emptyDir opened: its top directory 0777, by an import without
+	// replace; one with files (409) or an old engine (404) left alone
+	if err := e.OpenVolume(ctx, "v1"); err != nil {
+		t.Errorf("open: %v", err)
+	}
+	if h, err := tar.NewReader(bytes.NewReader(d.tar)).Next(); err != nil || h.Name != "./" || h.Mode != 0o777 || h.Typeflag != tar.TypeDir {
+		t.Errorf("open's tar: %+v %v", h, err)
+	}
+	if !strings.HasSuffix(d.reqs[len(d.reqs)-1], "PUT /sax/volumes/v1/import?") {
+		t.Errorf("open's request %q", d.reqs[len(d.reqs)-1])
+	}
+	for _, name := range []string{"full", "old"} {
+		if err := e.OpenVolume(ctx, name); err != nil {
+			t.Errorf("open %s: %v", name, err)
+		}
+	}
+	if err := e.OpenVolume(ctx, "broken"); err == nil || !strings.Contains(err.Error(), "disk on fire") {
+		t.Errorf("open broken: %v", err)
 	}
 	st, err := e.Inspect(ctx, "c1")
 	if err != nil || !st.Running || st.IP != "10.88.0.2" || st.Name != "k8s_x" || st.StartedAt.Second() != 5 {

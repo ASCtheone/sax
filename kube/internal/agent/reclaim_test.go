@@ -94,7 +94,8 @@ func TestReclaimLocalPath(t *testing.T) {
 
 func TestClaimMounts(t *testing.T) {
 	e := start(t)
-	e.volume("data", "/srv/k/data", node, func(pv *corev1.PersistentVolume) { pv.Spec.ClaimRef = nil })
+	data := filepath.Join(t.TempDir(), "k", "data") // made at the pod's start
+	e.volume("data", data, node, func(pv *corev1.PersistentVolume) { pv.Spec.ClaimRef = nil })
 	claim := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: "data", Namespace: "default"},
 		Spec: corev1.PersistentVolumeClaimSpec{AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}, VolumeName: "data",
 			Resources: corev1.VolumeResourceRequirements{Requests: corev1.ResourceList{corev1.ResourceStorage: resource.MustParse("1Gi")}}}}
@@ -122,7 +123,32 @@ func TestClaimMounts(t *testing.T) {
 	}
 	e.waitPod("db", "running", phase(corev1.PodRunning))
 	specs := e.engine.running("c0")
-	if len(specs) != 1 || !slices.Equal(specs[0].Binds, []string{"/srv/k/data:/var/lib/db", "/srv/k/data:/ro:ro"}) {
+	if len(specs) != 1 || !slices.Equal(specs[0].Binds, []string{data + ":/var/lib/db", data + ":/ro:ro"}) {
 		t.Fatalf("binds %+v", specs)
+	}
+	// a local-path volume's directory is open to the pod's user
+	if fi, err := os.Stat(data); err != nil || fi.Mode().Perm() != 0o777 {
+		t.Fatalf("its directory: %v %v", fi, err)
+	}
+}
+
+func TestMakeLocalPathDir(t *testing.T) {
+	base := t.TempDir()
+	mine := filepath.Join(base, "mine")
+	if err := os.Mkdir(mine, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := makeLocalPathDir(mine); err != nil {
+		t.Fatal(err)
+	}
+	if fi, _ := os.Stat(mine); fi.Mode().Perm() != 0o700 {
+		t.Errorf("an existing directory changed: %v", fi.Mode())
+	}
+	file := filepath.Join(base, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := makeLocalPathDir(filepath.Join(file, "under")); err == nil {
+		t.Error("a directory under a file")
 	}
 }

@@ -100,7 +100,7 @@ func (v *volumes) projection(ctx context.Context, p *corev1.Pod, s corev1.Volume
 		if err != nil {
 			return nil, err
 		}
-		return volumeFiles(map[string][]byte{"token": []byte(tok)}, []corev1.KeyToPath{{Key: "token", Path: s.ServiceAccountToken.Path}}, mode)
+		return volumeFiles(map[string][]byte{"token": []byte(tok)}, []corev1.KeyToPath{{Key: "token", Path: s.ServiceAccountToken.Path}}, mode, false)
 	}
 	return nil, nil // a cluster trust bundle, or a pod certificate: not yet
 }
