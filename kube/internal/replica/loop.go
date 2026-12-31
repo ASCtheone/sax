@@ -88,6 +88,15 @@ func (r *Replica) ready(rd raft.Ready) error {
 			return err
 		}
 	}
+	// a leader sends before it saves: its followers save the entries
+	// while it does (Raft allows it; etcd does it). Others must save
+	// first: their votes and acknowledgements promise what is on disk.
+	lead := r.IsLeader()
+	if lead {
+		if err := r.send(rd.Messages); err != nil {
+			return err
+		}
+	}
 	if err := r.log.save(rd.Snapshot, rd.HardState, rd.Entries); err != nil {
 		return err
 	}
@@ -104,13 +113,13 @@ func (r *Replica) ready(rd raft.Ready) error {
 	if err := r.ms.Append(rd.Entries); err != nil {
 		return err
 	}
-	if err := r.send(rd.Messages); err != nil {
-		return err
-	}
-	for _, e := range rd.CommittedEntries {
-		if err := r.apply(e); err != nil {
+	if !lead {
+		if err := r.send(rd.Messages); err != nil {
 			return err
 		}
+	}
+	if err := r.applyEntries(rd.CommittedEntries); err != nil {
+		return err
 	}
 	r.readStates(rd.ReadStates)
 	return r.maybeSnapshot()
@@ -204,43 +213,72 @@ func (r *Replica) setMembers(ms map[uint64]Member) error {
 	return nil
 }
 
-// apply applies a committed entry.
-func (r *Replica) apply(e *pb.Entry) error {
-	if e.GetType() != pb.EntryNormal || len(e.GetData()) == 0 {
-		if err := r.st.MarkApplied(e.GetIndex()); err != nil && !errors.Is(err, store.ErrApplied) {
-			return fmt.Errorf("apply entry %d: %w", e.GetIndex(), err)
+// applyEntries applies committed entries: the store writes among them in
+// one store transaction (one commit, not one per entry), up to each
+// membership change, which applies after the entries before it.
+func (r *Replica) applyEntries(ents []*pb.Entry) error {
+	for len(ents) > 0 {
+		n := len(ents)
+		for i, e := range ents {
+			if e.GetType() != pb.EntryNormal {
+				n = i + 1
+				break
+			}
+		}
+		if err := r.applyRun(ents[:n]); err != nil {
+			return err
+		}
+		ents = ents[n:]
+	}
+	return nil
+}
+
+// applyRun applies entries of which only the last may change the
+// membership, and answers the callers of the writes that are ours. The
+// store's own outcome of a write (a conflict, say) is the write's, the
+// same on every server; a write the store already has (replayed after a
+// restart or a snapshot) is skipped.
+func (r *Replica) applyRun(run []*pb.Entry) error {
+	batch := make([]store.ApplyEntry, len(run))
+	props := make([]*proposal, len(run))
+	for i, e := range run {
+		batch[i].Index = e.GetIndex()
+		if e.GetType() != pb.EntryNormal || len(e.GetData()) == 0 {
+			continue
+		}
+		p := &proposal{}
+		if err := json.Unmarshal(e.GetData(), p); err != nil {
+			r.cfg.Logf("replica: entry %d: %v", e.GetIndex(), err)
+			continue // no write: only its index applies
+		}
+		batch[i].Cmd, props[i] = &p.Cmd, p
+	}
+	res, err := r.st.ApplyBatch(batch)
+	if err != nil {
+		return fmt.Errorf("apply entries %d-%d: %w", batch[0].Index, batch[len(batch)-1].Index, err)
+	}
+	for i, p := range props {
+		if p != nil {
+			r.answer(p, result{kv: res[i].KV, err: res[i].Err})
+		} else if res[i].Err != nil && !errors.Is(res[i].Err, store.ErrApplied) {
+			return fmt.Errorf("apply entry %d: %w", batch[i].Index, res[i].Err)
 		}
 	}
-	switch e.GetType() {
-	case pb.EntryNormal:
-		if len(e.GetData()) > 0 {
-			r.applyWrite(e)
-		}
-	case pb.EntryConfChange:
+	if last := run[len(run)-1]; last.GetType() == pb.EntryConfChange {
 		cc := &pb.ConfChange{}
-		if err := proto.Unmarshal(e.GetData(), cc); err != nil {
-			return fmt.Errorf("apply conf change %d: %w", e.GetIndex(), err)
+		if err := proto.Unmarshal(last.GetData(), cc); err != nil {
+			return fmt.Errorf("apply conf change %d: %w", last.GetIndex(), err)
 		}
 		if err := r.applyConfChange(cc); err != nil {
 			return err
 		}
 	}
-	r.setApplied(e.GetIndex())
+	r.setApplied(run[len(run)-1].GetIndex())
 	return nil
 }
 
-// applyWrite applies a store write and answers its caller if it is ours.
-// The store's own outcome (a conflict, say) is the write's, the same on
-// every server; a write the store already has (replayed after a restart
-// or a snapshot) is skipped.
-func (r *Replica) applyWrite(e *pb.Entry) {
-	var p proposal
-	var res result
-	if err := json.Unmarshal(e.GetData(), &p); err != nil {
-		res.err = fmt.Errorf("entry %d: %w", e.GetIndex(), err)
-	} else {
-		res.kv, res.err = r.st.Apply(e.GetIndex(), p.Cmd)
-	}
+// answer hands a write's outcome to its caller, if it is ours and waits.
+func (r *Replica) answer(p *proposal, res result) {
 	if p.From != r.cfg.ID {
 		return
 	}

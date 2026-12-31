@@ -95,6 +95,9 @@ type resource struct {
 	// keeps the server's fields, doesn't run after them (a namespace's
 	// finalize subresource writes the spec prepare otherwise keeps)
 	finalSubs map[string]bool
+	// subValidate checks a write to a subresource instead of validate (a
+	// pod's resize may change what its other writes may not)
+	subValidate map[string]func(obj, old runtime.Object) field.ErrorList
 	// admitDelete refuses to delete an object (a system priority class).
 	admitDelete func(obj runtime.Object) error
 	// creator records who creates an object (a CSR's requestor).

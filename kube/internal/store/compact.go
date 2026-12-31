@@ -10,35 +10,42 @@ import (
 // from, an earlier revision then fail with ErrCompacted. Each key's last
 // record up to rev stays, unless it is a deletion. Compacting to a
 // revision already compacted does nothing.
-func (s *Store) Compact(rev int64) error { return s.compact(rev, 0) }
-
-// compact is Compact, with the log index of a replicated write (see write).
-func (s *Store) compact(rev int64, index uint64) error {
-	err := s.update(func(tx *bolt.Tx) error {
-		if err := markApplied(tx, index); err != nil {
-			return err
-		}
-		cur, done := metaInt(tx, revKey), metaInt(tx, compactKey)
-		if rev > cur {
-			return fmt.Errorf("%w: %d (at %d)", ErrFutureRevision, rev, cur)
-		}
-		if rev <= done {
-			return nil
-		}
-		drop, err := superseded(tx, rev)
-		if err != nil {
-			return err
-		}
-		log := tx.Bucket(logBucket)
-		for _, r := range drop {
-			if err := log.Delete(revBytes(r)); err != nil {
-				return err
-			}
-		}
-		return putMetaInt(tx, compactKey, rev)
-	})
+func (s *Store) Compact(rev int64) error {
+	if rev <= 0 {
+		return nil
+	}
+	o := &op{compact: rev}
+	err := s.submit([]*op{o})
+	if err == nil {
+		err = o.err
+	}
 	if err != nil {
-		return fmt.Errorf("compact to %d: %w", rev, s.skip(index, err))
+		return fmt.Errorf("compact to %d: %w", rev, err)
+	}
+	return nil
+}
+
+// compactTx compacts to rev in tx. The database's errors are errFatal.
+func compactTx(tx *bolt.Tx, rev int64) error {
+	cur, done := metaInt(tx, revKey), metaInt(tx, compactKey)
+	if rev > cur {
+		return fmt.Errorf("%w: %d (at %d)", ErrFutureRevision, rev, cur)
+	}
+	if rev <= done {
+		return nil
+	}
+	drop, err := superseded(tx, rev)
+	if err != nil {
+		return errFatal{err}
+	}
+	log := tx.Bucket(logBucket)
+	for _, r := range drop {
+		if err := log.Delete(revBytes(r)); err != nil {
+			return errFatal{err}
+		}
+	}
+	if err := putMetaInt(tx, compactKey, rev); err != nil {
+		return errFatal{err}
 	}
 	return nil
 }
@@ -62,14 +69,14 @@ func superseded(tx *bolt.Tx, rev int64) ([]int64, error) {
 		if at > rev {
 			break
 		}
-		r, err := decodeAt(v, at)
+		flags, _, key, _, err := header(v) // the key only: values stay put
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("revision %d: %w", at, err)
 		}
-		if prev, ok := last[r.key]; ok {
+		if prev, ok := last[string(key)]; ok {
 			drop = append(drop, prev.rev)
 		}
-		last[r.key] = latest{rev: at, deleted: r.deleted}
+		last[string(key)] = latest{rev: at, deleted: flags == recordDeleted}
 	}
 	for _, l := range last {
 		if l.deleted {

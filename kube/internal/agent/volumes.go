@@ -29,6 +29,8 @@ type volumes struct {
 	// alloc is the node's allocatable resources, for downward API
 	// resource fields; nil: none known
 	alloc func() corev1.ResourceList
+	// pull fetches an image volume's image, by its pull policy
+	pull func(ctx context.Context, image string, policy corev1.PullPolicy) error
 }
 
 func newVolumes(e Engine, objs Objects, alloc func() corev1.ResourceList) *volumes {
@@ -45,6 +47,11 @@ func (v *volumes) ensure(ctx context.Context, p *corev1.Pod) error {
 		switch {
 		case vol.EmptyDir != nil && vol.EmptyDir.Medium == corev1.StorageMediumMemory, vol.HostPath != nil, vol.PersistentVolumeClaim != nil:
 			continue // tmpfs, or a path on the node
+		case vol.Image != nil:
+			if err := v.fillImage(ctx, p, vol, name); err != nil {
+				return fmt.Errorf("volume %s: %w", vol.Name, err)
+			}
+			continue
 		case vol.EmptyDir != nil:
 		case vol.ConfigMap != nil:
 			files, err = v.configMapFiles(ctx, p.Namespace, vol.ConfigMap)

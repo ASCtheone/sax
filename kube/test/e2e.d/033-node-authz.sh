@@ -1,7 +1,8 @@
 # shellcheck shell=sh
 # sourced by cluster-e2e.sh, after cluster-up.sh and the steps before
 # 2d. the Node authorizer: with node-1's own certificate (the one its
-# agent serves with, CN=system:node:node-1 in system:nodes), node-1
+# agent serves with and, since k9.3, authenticates with even on a
+# control-plane server: CN=system:node:node-1 in system:nodes), node-1
 # reads the secret of its pod, not the secret of a pod on node-2, lists
 # no secrets, and can't change node-2
 ns=node-authz
@@ -25,6 +26,15 @@ EOF
 done
 for n in 1 2; do
 	k -n $ns wait --for=condition=Ready "pod/p$n" --timeout=120s >/dev/null || dump "pod p$n"
+done
+# every server's own agent (given the admin's kubeconfig by init and
+# join --control-plane) acts as its node: at its start it asks the API
+# server who it is (a SelfSubjectReview, as kubectl auth whoami) and logs
+# the answer, the server's word
+for n in $nodes; do
+	until_ok 60 "node-$n's agent acting as system:node:node-$n" \
+		"docker exec $(node "$n") sh -c 'journalctl -u sax-k-agent --no-pager | grep -q \"acting as system:node:node-$n (system:nodes\"'"
+	! on "$n" 'journalctl -u sax-k-agent --no-pager | grep -q "isn.t held to its own node"' || dump "node-$n's agent isn't held to its node"
 done
 # a kubeconfig on node-1 with its node certificate, to its own server
 cat >"$work/node-1.kubeconfig" <<'EOF'

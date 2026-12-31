@@ -402,12 +402,20 @@ func TestCronJobReplaceAndDeadline(t *testing.T) {
 	}), metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
+	// a run is late by the controller's clock when it started it: the
+	// job's (real) creation plus the offset then, before or after the tick
+	before, jumped := time.Duration(k.offset.Load()), time.Now()
 	c.tick(&k, 65*time.Second, "late")
 	time.Sleep(300 * time.Millisecond)
 	for _, j := range c.cronJobs("late") {
 		ts, _ := time.Parse(time.RFC3339, j.Annotations[batchv1.CronJobScheduledTimestampAnnotation])
-		if k.now().Sub(ts) > 5*time.Second+time.Second {
-			t.Errorf("started a run %s past its deadline", k.now().Sub(ts))
+		offset := before
+		if !j.CreationTimestamp.Time.Before(jumped.Truncate(time.Second)) {
+			offset += 65 * time.Second
+		}
+		// creation times are to the second: a second's slack each way
+		if late := j.CreationTimestamp.Time.Add(offset).Sub(ts); late > 5*time.Second+2*time.Second {
+			t.Errorf("started a run %s past its deadline", late)
 		}
 	}
 	// suspended: nothing new

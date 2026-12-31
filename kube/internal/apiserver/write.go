@@ -251,6 +251,17 @@ func validate(res *resource, obj, old runtime.Object) error {
 	return nil
 }
 
+// validateWrite checks an update of t's object: by its subresource's own
+// rules, if it has them.
+func validateWrite(t target, obj, old runtime.Object) error {
+	if v := t.res.subValidate[t.sub]; v != nil {
+		res := *t.res
+		res.validate = v
+		return validate(&res, obj, old)
+	}
+	return validate(t.res, obj, old)
+}
+
 // namespaceOpen checks that namespace ns exists and takes new objects.
 func (s *Server) namespaceOpen(t target, ns string) error {
 	nsRes := s.namespaces
@@ -335,6 +346,9 @@ func (s *Server) update(t target, o writeOptions, mutate func(cur runtime.Object
 		m.SetResourceVersion(cm.GetResourceVersion())
 		applied := obj
 		if obj, err = keepServerFields(t, obj, cur); err != nil {
+			if _, ok := err.(apierrors.APIStatus); ok { // a subresource's refusal
+				return nil, err
+			}
 			return nil, apierrors.NewInternalError(err)
 		}
 		if o.applied {
@@ -353,7 +367,7 @@ func (s *Server) update(t target, o writeOptions, mutate func(cur runtime.Object
 		if obj, err = s.mutate(o, t, OpUpdate, obj, cur); err != nil {
 			return nil, err
 		}
-		if err := validate(t.res, obj, cur); err != nil {
+		if err := validateWrite(t, obj, cur); err != nil {
 			return nil, err
 		}
 		if err := s.admitValidate(o, t, OpUpdate, obj, cur); err != nil {

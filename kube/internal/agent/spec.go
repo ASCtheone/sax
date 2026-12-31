@@ -163,12 +163,7 @@ func containerSpec(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.C
 	if len(c.Args) > 0 {
 		s.Cmd = expandAll(c.Args, vars)
 	}
-	if q, ok := c.Resources.Limits[corev1.ResourceCPU]; ok {
-		s.NanoCPUs = q.MilliValue() * 1_000_000
-	}
-	if q, ok := c.Resources.Limits[corev1.ResourceMemory]; ok {
-		s.Memory = q.Value()
-	}
+	s.Resources = cgroupResources(c.Resources)
 	if sc := c.SecurityContext; sc != nil {
 		s.Privileged = sc.Privileged != nil && *sc.Privileged
 		s.ReadOnly = sc.ReadOnlyRootFilesystem != nil && *sc.ReadOnlyRootFilesystem
@@ -308,9 +303,9 @@ func mounts(p *corev1.Pod, c *corev1.Container, nodeDirs, vars map[string]string
 			if src == "" {
 				return nil, nil, fmt.Errorf("volume %q: its claim has no volume", v.Name)
 			}
-		case v.EmptyDir != nil, v.ConfigMap != nil, v.Secret != nil, v.Projected != nil, v.DownwardAPI != nil:
+		case v.EmptyDir != nil, v.ConfigMap != nil, v.Secret != nil, v.Projected != nil, v.DownwardAPI != nil, v.Image != nil:
 		default:
-			return nil, nil, fmt.Errorf("volume %q: only emptyDir, hostPath, configMap, secret, projected, downwardAPI and persistentVolumeClaim volumes are supported yet", v.Name)
+			return nil, nil, fmt.Errorf("volume %q: only emptyDir, hostPath, configMap, secret, projected, downwardAPI, image and persistentVolumeClaim volumes are supported yet", v.Name)
 		}
 		if sub != "" {
 			root := src
@@ -325,7 +320,7 @@ func mounts(p *corev1.Pod, c *corev1.Container, nodeDirs, vars map[string]string
 			}
 		}
 		bind := src + ":" + m.MountPath
-		if m.ReadOnly || v.ConfigMap != nil || v.Secret != nil || v.Projected != nil || v.DownwardAPI != nil || v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ReadOnly {
+		if m.ReadOnly || v.Image != nil || v.ConfigMap != nil || v.Secret != nil || v.Projected != nil || v.DownwardAPI != nil || v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ReadOnly {
 			bind += ":ro"
 		}
 		binds = append(binds, bind)

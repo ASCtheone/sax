@@ -28,6 +28,47 @@ type fakeEngine struct {
 	vm         bool // it has a micro-VM runtime
 	networks   map[string]NetworkSpec
 	volRoot    string // VolumePath's directories' parent; "": none
+	updates    int    // Update calls that took
+	updateErr  error  // Update fails with it
+}
+
+// FillVolumeFromImage puts the image's one file, "from", in the volume,
+// unless it has files.
+func (f *fakeEngine) FillVolumeFromImage(_ context.Context, name, image string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	v, ok := f.volumes[name]
+	switch {
+	case !ok:
+		return fmt.Errorf("%w: volume %s", ErrNotFound, name)
+	case !f.images[image]:
+		return fmt.Errorf("%w: image %s", ErrNotFound, image)
+	case len(v.files) == 0:
+		v.files = map[string]string{"from": image}
+	}
+	return nil
+}
+
+// Update merges r's set fields into the container's resources, as docker
+// update does; updateErr, if set, refuses it.
+func (f *fakeEngine) Update(_ context.Context, id string, r Resources) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c, ok := f.containers[id]
+	if !ok {
+		return fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	if f.updateErr != nil {
+		return f.updateErr
+	}
+	f.updates++
+	for _, p := range []struct{ dst, src *int64 }{{&c.spec.NanoCPUs, &r.NanoCPUs}, {&c.spec.CPUShares, &r.CPUShares},
+		{&c.spec.Memory, &r.Memory}, {&c.spec.MemorySwap, &r.MemorySwap}} {
+		if *p.src != 0 {
+			*p.dst = *p.src
+		}
+	}
+	return nil
 }
 
 type fakeContainer struct {

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"sort"
-	"strings"
 
 	bolt "go.etcd.io/bbolt"
 )
@@ -105,10 +104,14 @@ func listLive(tx *bolt.Tx, prefix string, o ListOptions) (ListResult, error) {
 // listAt lists as of an earlier revision, from the log: each key's last
 // record up to rev. (The log since the last compaction is scanned: fine
 // for small clusters; an index by key can replace it.)
+//
+// Only the records' keys are read in the scan; the values listed are
+// decoded at the end.
 func listAt(tx *bolt.Tx, prefix string, rev int64, o ListOptions) (ListResult, error) {
-	last := map[string]KeyValue{}
-	gone := map[string]bool{}
-	c := tx.Bucket(logBucket).Cursor()
+	last := map[string]int64{} // key -> its last record's revision; < 0: a deletion
+	from := []byte(start(prefix, o.After))
+	log := tx.Bucket(logBucket)
+	c := log.Cursor()
 	for k, v := c.First(); k != nil; k, v = c.Next() {
 		at, err := revOf(k)
 		if err != nil {
@@ -117,19 +120,21 @@ func listAt(tx *bolt.Tx, prefix string, rev int64, o ListOptions) (ListResult, e
 		if at > rev {
 			break
 		}
-		r, err := decodeAt(v, at)
+		flags, _, key, _, err := header(v)
 		if err != nil {
-			return ListResult{}, err
+			return ListResult{}, fmt.Errorf("revision %d: %w", at, err)
 		}
-		if !strings.HasPrefix(r.key, prefix) || r.key < start(prefix, o.After) {
+		if !bytes.HasPrefix(key, []byte(prefix)) || bytes.Compare(key, from) < 0 {
 			continue
 		}
-		last[r.key] = r.kv(at)
-		gone[r.key] = r.deleted
+		if flags == recordDeleted {
+			at = -at
+		}
+		last[string(key)] = at
 	}
 	keys := make([]string, 0, len(last))
-	for k := range last {
-		if !gone[k] {
+	for k, at := range last {
+		if at > 0 {
 			keys = append(keys, k)
 		}
 	}
@@ -139,7 +144,11 @@ func listAt(tx *bolt.Tx, prefix string, rev int64, o ListOptions) (ListResult, e
 		keys, res.More = keys[:o.Limit], true
 	}
 	for _, k := range keys {
-		res.Items = append(res.Items, last[k])
+		r, err := decodeAt(log.Get(revBytes(last[k])), last[k])
+		if err != nil {
+			return ListResult{}, err
+		}
+		res.Items = append(res.Items, r.kv(last[k]))
 	}
 	return res, nil
 }

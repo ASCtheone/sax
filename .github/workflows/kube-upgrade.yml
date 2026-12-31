@@ -1,0 +1,67 @@
+name: Kube upgrade
+
+# A cluster made by the latest release upgrades in place to this commit's
+# packages (kube/test/upgrade.sh, docs/plan/sax-k.md k9.4): the 3-node
+# harness on the release's .debs, workloads on it, then one server at a
+# time and then each agent on the new .debs, the API and a Service
+# answering throughout; after, every object, pod and volume as it was,
+# and what the release lacked working.
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/kube-upgrade.yml"
+      - "kube/**"
+      - "packaging/linux/**"
+  push:
+    branches: [main]
+    paths:
+      - "kube/**"
+      - "packaging/linux/**"
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+    inputs:
+      from:
+        description: "The release to upgrade from (a tag; empty: the latest)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kube-upgrade-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  upgrade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # git describe names the version
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            engine/go.sum
+            kube/go.sum
+      - name: The release's packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FROM: ${{ inputs.from }}
+        run: |
+          tag=${FROM:-$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName -q .tagName)}
+          echo "upgrading from $tag"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" -D old \
+            -p 'sax_*_amd64.deb' -p 'sax-cm_*_amd64.deb' -p 'sax-k_*_amd64.deb'
+          ls -l old
+      - name: Build the packages
+        run: packaging/linux/build-tarball.sh --packages amd64 dist
+      - name: Upgrade
+        run: |
+          docker logout || true
+          kubectl version --client
+          kube/test/upgrade.sh old dist

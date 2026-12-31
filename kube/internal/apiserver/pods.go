@@ -41,8 +41,9 @@ func pods() *resource {
 				p.Status = corev1.PodStatus{Phase: corev1.PodPending, QOSClass: qosClass(&p.Spec)}
 			}
 		},
-		validate:  validatePod,
-		subWrites: map[string]func(cur, obj runtime.Object) (runtime.Object, error){ephemeralSub: writeEphemeral},
+		validate:    validatePod,
+		subWrites:   map[string]func(cur, obj runtime.Object) (runtime.Object, error){ephemeralSub: writeEphemeral, resizeSub: writeResize},
+		subValidate: map[string]func(obj, old runtime.Object) field.ErrorList{resizeSub: validatePodResize},
 		fields: func(obj runtime.Object) fields.Set {
 			p := obj.(*corev1.Pod)
 			return fields.Set{"spec.nodeName": p.Spec.NodeName, "status.phase": string(p.Status.Phase),
@@ -112,6 +113,14 @@ func defaultPodSpec(s *corev1.PodSpec) {
 		on := corev1.DefaultEnableServiceLinks
 		s.EnableServiceLinks = &on
 	}
+	for i := range s.Volumes {
+		if v := s.Volumes[i].Image; v != nil && v.PullPolicy == "" {
+			v.PullPolicy = corev1.PullIfNotPresent
+			if latest(v.Reference) {
+				v.PullPolicy = corev1.PullAlways
+			}
+		}
+	}
 	for _, cs := range [][]corev1.Container{s.InitContainers, s.Containers} {
 		for i := range cs {
 			defaultContainer(&cs[i])
@@ -120,6 +129,7 @@ func defaultPodSpec(s *corev1.PodSpec) {
 }
 
 func defaultContainer(c *corev1.Container) {
+	defaultRequests(c)
 	if c.TerminationMessagePath == "" {
 		c.TerminationMessagePath = corev1.TerminationMessagePathDefault
 	}
@@ -226,6 +236,7 @@ func validatePodSpec(s *corev1.PodSpec, path *field.Path) field.ErrorList {
 	for kind, cs := range map[string][]corev1.Container{"initContainers": s.InitContainers, "containers": s.Containers} {
 		for i, c := range cs {
 			errs = append(errs, validateContainer(&c, path.Child(kind).Index(i), names)...)
+			errs = append(errs, validateResizePolicy(&c, s.RestartPolicy, path.Child(kind).Index(i))...)
 		}
 	}
 	errs = append(errs, validateEphemeral(s, path, names)...)
