@@ -8,6 +8,7 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -41,6 +42,12 @@ type Options struct {
 	NodeGracePeriod time.Duration
 	// ACME is where Ingresses' certificates come from.
 	ACME ACME
+	// RootCA is the cluster's CA (PEM), published in every namespace for
+	// pods; none: not published.
+	RootCA []byte
+	// Dynamic is a client for any kind, for the garbage collector to
+	// collect custom resources, and what they own; nil: only built-in kinds.
+	Dynamic dynamic.Interface
 }
 
 func (o *Options) defaults() {
@@ -134,6 +141,9 @@ func runControllers(ctx context.Context, client kubernetes.Interface, o Options)
 	if err != nil {
 		return err
 	}
+	if o.Dynamic != nil {
+		g.custom = newCustomGC(g, o.Dynamic)
+	}
 	sch, err := newScheduler(client, f, o.Logf)
 	if err != nil {
 		return err
@@ -200,6 +210,11 @@ func runControllers(ctx context.Context, client kubernetes.Interface, o Options)
 	for typ, ok := range f.WaitForCacheSync(ctx.Done()) {
 		if !ok {
 			return fmt.Errorf("the %v cache didn't sync", typ)
+		}
+	}
+	if g.custom != nil {
+		if err := g.custom.start(ctx); err != nil {
+			return err
 		}
 	}
 	done := make(chan struct{}, len(loops)+1)

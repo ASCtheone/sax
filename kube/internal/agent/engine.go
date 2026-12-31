@@ -81,7 +81,7 @@ type ContainerSpec struct {
 	NanoCPUs    int64
 	Memory      int64
 	Privileged  bool
-	Isolation   string // "vm": the container gets its own micro-VM
+	Isolation   string // "vm": in a micro-VM (a pod's sandbox boots it, its containers join)
 	ReadOnly    bool
 	Tty, Stdin  bool
 	// StdinOnce closes the container's stdin when its first attach ends.

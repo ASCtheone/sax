@@ -130,8 +130,16 @@ func (e Env) joinControlPlane(ctx context.Context, c join.Client, node nodeFlags
 	if err != nil {
 		return err
 	}
-	if err := pki.New(filepath.Join(e.DataDir, "pki")).InstallCA([]byte(res.CA), []byte(res.CAKey)); err != nil {
+	certs := pki.New(filepath.Join(e.DataDir, "pki"))
+	if err := certs.InstallCA([]byte(res.CA), []byte(res.CAKey)); err != nil {
 		return err
+	}
+	// a server before k5.4 sends no key: this one then makes its own, and
+	// its tokens are good on it alone
+	if res.SAKey != "" {
+		if err := certs.InstallSAKey([]byte(res.SAKey)); err != nil {
+			return err
+		}
 	}
 	if err := writeRaftID(e.DataDir, id); err != nil {
 		return err

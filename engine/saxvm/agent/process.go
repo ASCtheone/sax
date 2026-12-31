@@ -35,6 +35,10 @@ type process struct {
 	lastCap int
 	// closeAfterStart is the helper's end of the spec pipe
 	closeAfterStart *os.File
+	// cgroup is a pod member's cgroup ("": the VM's own container), and
+	// cgroupDir it open until the process started
+	cgroup    string
+	cgroupDir *os.File
 	// init is the container's first process: when it exits, everything
 	// else in the VM is killed, as the kernel does to a PID namespace
 	init bool
@@ -115,6 +119,16 @@ func (p *process) command(req proto.Request) (*exec.Cmd, error) {
 	cmd := &exec.Cmd{Path: execSelf, Args: []string{execName}, ExtraFiles: []*os.File{r}}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	p.closeAfterStart = r
+	if p.cgroup != "" {
+		// a pod member's process starts in its cgroup (clone3)
+		cg, err := os.Open(p.cgroup)
+		if err != nil {
+			p.closeSpec()
+			return nil, fmt.Errorf("cgroup: %w", err)
+		}
+		p.cgroupDir = cg
+		cmd.SysProcAttr.UseCgroupFD, cmd.SysProcAttr.CgroupFD = true, int(cg.Fd())
+	}
 	return cmd, nil
 }
 
@@ -125,6 +139,10 @@ func (p *process) closeSpec() {
 	if p.closeAfterStart != nil {
 		p.closeAfterStart.Close()
 		p.closeAfterStart = nil
+	}
+	if p.cgroupDir != nil {
+		p.cgroupDir.Close()
+		p.cgroupDir = nil
 	}
 }
 
@@ -231,7 +249,10 @@ func (p *process) runPipes(cmd *exec.Cmd) error {
 func (p *process) reap(cmd *exec.Cmd) int {
 	_ = cmd.Wait()
 	untrack(cmd)
-	if p.init {
+	switch {
+	case p.init && p.cgroup != "":
+		killCgroup(p.cgroup) // a pod member's processes only
+	case p.init:
 		_ = unix.Kill(-1, unix.SIGKILL)
 	}
 	return exitCode(cmd.ProcessState)
@@ -310,16 +331,21 @@ func (p *process) pumpInput(cmd *exec.Cmd, w io.WriteCloser, resize func(proto.S
 			}
 		case proto.TypeSignal:
 			if n, err := proto.Code(b); err == nil {
-				deliver(cmd.Process.Pid, n)
+				deliver(cmd.Process.Pid, n, p.cgroup)
 			}
 		}
 	}
 }
 
-// deliver sends sig to pid, or to every process but the agent when sig is
-// negative (a kill --all).
-func deliver(pid int, sig int32) {
-	if sig < 0 {
+// deliver sends sig to pid, or when sig is negative (a kill --all) to
+// every process of the container: those in cgroup for a pod member, else
+// every process but the agent.
+func deliver(pid int, sig int32, cgroup string) {
+	switch {
+	case sig < 0 && cgroup != "":
+		signalCgroup(cgroup, unix.Signal(-sig))
+		return
+	case sig < 0:
 		_ = unix.Kill(-1, unix.Signal(-sig))
 		return
 	}

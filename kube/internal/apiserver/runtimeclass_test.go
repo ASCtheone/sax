@@ -68,9 +68,9 @@ func TestPodAdmission(t *testing.T) {
 			s["runtimeClassName"] = "saxvm"
 			s["nodeSelector"] = map[string]any{"runtime.k.sax.dev/saxvm": "false"}
 		}, 403, metav1.StatusReasonForbidden},
-		"two containers in a vm": {func(s map[string]any) {
+		"privileged init container in a vm": {func(s map[string]any) {
 			s["runtimeClassName"] = "saxvm"
-			s["containers"] = []any{map[string]any{"name": "a", "image": "i"}, map[string]any{"name": "b", "image": "i"}}
+			s["initContainers"] = []any{map[string]any{"name": "i", "image": "i", "securityContext": map[string]any{"privileged": true}}}
 		}, 422, metav1.StatusReasonInvalid},
 		"host network in a vm": {func(s map[string]any) {
 			s["runtimeClassName"] = "saxvm"
@@ -85,6 +85,11 @@ func TestPodAdmission(t *testing.T) {
 			expect(t, do(t, h, http.MethodPost, podsPath, withRuntime("p", c.mutate)), c.code, c.reason)
 		})
 	}
+	// a VM pod holds all of its containers (k5.7)
+	expect(t, do(t, h, http.MethodPost, podsPath, withRuntime("duo", func(s map[string]any) {
+		s["runtimeClassName"] = "saxvm"
+		s["containers"] = []any{map[string]any{"name": "a", "image": "i"}, map[string]any{"name": "b", "image": "i"}}
+	})), 201, "")
 	// a class without overhead or scheduling
 	m = expect(t, do(t, h, http.MethodPost, podsPath, withRuntime("plain", func(s map[string]any) { s["runtimeClassName"] = "plain" })), 201, "")
 	if dig(m, "spec", "overhead") != nil {

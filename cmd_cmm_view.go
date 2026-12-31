@@ -80,7 +80,7 @@ func cmmView(w io.Writer, run sessionRunner, g cmmGlobal, p *types.Project, atta
 	if len(tabs) == 0 {
 		return fmt.Errorf("project %s has no services to show", p.Name)
 	}
-	status, err := openView(run, name, tabs)
+	status, err := openView(run, "sax cmm", name, tabs)
 	if err != nil {
 		return err
 	}
@@ -99,13 +99,13 @@ func cmmView(w io.Writer, run sessionRunner, g cmmGlobal, p *types.Project, atta
 	return nil
 }
 
-// openView adds tabs to the view sax cmm opened, or starts it; a session
-// of that name it did not open is left alone.
-func openView(run sessionRunner, name string, tabs []server.TabSpec) (map[string]string, error) {
+// openView adds tabs to the view who (sax cmm, sax kview) opened, or
+// starts it; a session of that name it did not open is left alone.
+func openView(run sessionRunner, who, name string, tabs []server.TabSpec) (map[string]string, error) {
 	status := map[string]string{}
 	if run.Alive(name) {
 		if !cmmOwnsView(name) {
-			return nil, fmt.Errorf("a session named %q already exists and was not opened by sax cmm; rename or stop it first", name)
+			return nil, fmt.Errorf("a session named %q already exists and was not opened by %s; rename or stop it first", name, who)
 		}
 		for _, tab := range tabs {
 			existed, err := run.AddTab(name, tab)

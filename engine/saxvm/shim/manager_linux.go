@@ -65,6 +65,9 @@ func newCommand(ctx context.Context, id, address string, debug bool) (*exec.Cmd,
 func (Manager) Start(ctx context.Context, opts *bootapi.BootstrapParams) (_ *bootapi.BootstrapResult, retErr error) {
 	res := &bootapi.BootstrapResult{Version: 3, Protocol: "ttrpc"}
 	id := opts.GetInstanceID()
+	if cwd, err := os.Getwd(); err == nil {
+		id = groupID(cwd, id) // a pod's member: its sandbox's shim
+	}
 	cmd, err := newCommand(ctx, id, opts.GetContainerdGrpcAddress(), opts.GetLogLevel() <= bootapi.LogLevel_LOG_LEVEL_DEBUG)
 	if err != nil {
 		return nil, err
@@ -144,8 +147,10 @@ func (Manager) Stop(ctx context.Context, id string) (shim.StopStatus, error) {
 	}
 	// only mounts mountinfo lists under the share: nothing the guest
 	// wrote there is followed
-	if err := unmountTree(filepath.Join(dir, "share")); err != nil {
-		log.G(ctx).WithError(err).Warn("saxvm: could not unmount the shared directory")
+	for _, d := range []string{filepath.Join(dir, "share"), filepath.Join(dir, membersAlias)} {
+		if err := unmountTree(d); err != nil {
+			log.G(ctx).WithError(err).Warn("saxvm: could not unmount the shared directory")
+		}
 	}
 	if err := removeState(dir); err != nil {
 		log.G(ctx).WithError(err).Warn("saxvm: could not remove the state directory")

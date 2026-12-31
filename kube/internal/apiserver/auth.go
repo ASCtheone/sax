@@ -136,12 +136,15 @@ const (
 )
 
 // Attributes are what a request does, for authorization, as
-// Kubernetes' authorizer.Attributes for a resource request.
+// Kubernetes' authorizer.Attributes: a resource request's, or a
+// non-resource request's verb (the method, in lower case) and Path.
 type Attributes struct {
 	User                                   User
 	Verb                                   string // get list watch create update patch delete
 	APIGroup, APIVersion, Resource, Subres string
 	Namespace, Name                        string
+	ResourceRequest                        bool
+	Path                                   string
 }
 
 // Authorizer decides whether a user may do what a request does.
@@ -186,7 +189,7 @@ func (s *Server) authorize(r *http.Request, t target) error {
 	u, _ := UserFrom(r.Context())
 	gv := t.res.gvk.GroupVersion()
 	a := Attributes{User: u, Verb: requestVerb(r, t), APIGroup: gv.Group, APIVersion: gv.Version,
-		Resource: t.res.plural, Subres: t.sub, Namespace: t.ns, Name: t.name}
+		Resource: t.res.plural, Subres: t.sub, Namespace: t.ns, Name: t.name, ResourceRequest: true}
 	d, reason, err := s.authorizer.Authorize(r.Context(), a)
 	if d == DecisionAllow {
 		return nil

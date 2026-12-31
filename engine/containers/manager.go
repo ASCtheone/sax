@@ -340,6 +340,7 @@ func (m *Manager) createSpec(r Record) (CreateSpec, error) {
 	if m.runtimes.IsVM(r.HostConfig.Runtime) && s.HostNetwork { // never a VM in the machine's network
 		return CreateSpec{}, errs.Invalid("a container in its own VM (isolation vm) can't use the host network")
 	}
+	s.VMSandbox = m.vmSandbox(r)
 	return s, nil
 }
 

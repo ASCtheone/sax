@@ -24,6 +24,8 @@ type volumes struct {
 	// written again
 	filled map[string]string
 	made   map[string]bool
+	// tokens are the pod's service account tokens (projected.go)
+	tokens *podTokens
 }
 
 func newVolumes(e Engine, objs Objects) *volumes {
@@ -45,6 +47,10 @@ func (v *volumes) ensure(ctx context.Context, p *corev1.Pod) error {
 			files, err = v.configMapFiles(ctx, p.Namespace, vol.ConfigMap)
 		case vol.Secret != nil:
 			files, err = v.secretFiles(ctx, p.Namespace, vol.Secret)
+		case vol.Projected != nil:
+			files, err = v.projectedFiles(ctx, p, vol.Projected)
+		case vol.DownwardAPI != nil:
+			files, err = downwardFiles(p, vol.DownwardAPI.Items, vol.DownwardAPI.DefaultMode)
 		default:
 			continue // containerSpec says it isn't supported
 		}

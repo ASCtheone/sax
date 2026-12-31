@@ -29,9 +29,19 @@ dump() {
 	k get nodes -o wide 2>&1 || true
 	k get pods -A -o wide 2>&1 || true
 	k get endpointslices -A 2>&1 || true
+	echo "---- events"
+	k get events -A --sort-by=.lastTimestamp 2>&1 | tail -n 40 || true
+	# the pods that are not running, as describe tells why
+	k get pods -A --no-headers 2>/dev/null | awk '$4 != "Running" && $4 != "Completed" {print $1, $2}' | head -n 5 |
+		while read -r ns pod; do
+			echo "---- describe $ns/$pod"
+			k -n "$ns" get pod "$pod" -o 'jsonpath={range .status.initContainerStatuses[*]}{.name}: {.state}{"\n"}{end}{range .status.containerStatuses[*]}{.name}: {.state}{"\n"}{end}' 2>&1 || true
+		done
 	for n in $nodes; do
 		echo "---- $(node "$n")"
 		on "$n" 'journalctl -u sax-k-server -u sax-k-agent -n 60 --no-pager' 2>&1 || true
+		echo "---- $(node "$n"): errors"
+		on "$n" 'journalctl -u sax-k-agent -u sax-engine --no-pager | grep -i -E "error|fail|refus" | grep -v "Error on socket receive" | tail -n 30' 2>&1 || true
 	done
 	exit 1
 }

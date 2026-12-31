@@ -44,6 +44,9 @@ type CreateSpec struct {
 	Resources                           *specs.LinuxResources // cgroup limits; nil: none
 	Security                            Security              // --security-opt
 	Runtime                             string                // containerd shim type
+	// VMSandbox: the pod sandbox whose VM it runs in (its own ID for the
+	// sandbox), for the VM runtime (VMSandboxAnnotation)
+	VMSandbox string
 }
 
 // MountSpec is one resolved mount of a container.

@@ -27,29 +27,35 @@ func (s *Server) apiVersions(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// apiGroup is gv's group, with gv as its only version.
-func apiGroup(gv schema.GroupVersion) metav1.APIGroup {
-	v := metav1.GroupVersionForDiscovery{GroupVersion: gv.String(), Version: gv.Version}
-	return metav1.APIGroup{TypeMeta: metav1.TypeMeta{Kind: "APIGroup", APIVersion: "v1"},
-		Name: gv.Group, Versions: []metav1.GroupVersionForDiscovery{v}, PreferredVersion: v}
+// apiGroups is the groups beyond the core one, each with its versions,
+// the first preferred.
+func (s *Server) apiGroups() []metav1.APIGroup {
+	var groups []metav1.APIGroup
+	at := map[string]int{}
+	for _, gv := range s.allGroupVersions() {
+		v := metav1.GroupVersionForDiscovery{GroupVersion: gv.String(), Version: gv.Version}
+		i, ok := at[gv.Group]
+		if !ok {
+			at[gv.Group], i = len(groups), len(groups)
+			groups = append(groups, metav1.APIGroup{Name: gv.Group, PreferredVersion: v})
+		}
+		groups[i].Versions = append(groups[i].Versions, v)
+	}
+	return groups
 }
 
 // groupList is /apis: the groups beyond the core one.
 func (s *Server) groupList(w http.ResponseWriter, _ *http.Request) {
 	list := &metav1.APIGroupList{TypeMeta: metav1.TypeMeta{Kind: "APIGroupList", APIVersion: "v1"}, Groups: []metav1.APIGroup{}}
-	for _, gv := range s.groupVersions {
-		g := apiGroup(gv)
-		g.TypeMeta = metav1.TypeMeta{}
-		list.Groups = append(list.Groups, g)
-	}
+	list.Groups = append(list.Groups, s.apiGroups()...)
 	writeJSON(w, http.StatusOK, list)
 }
 
 // group is /apis/GROUP.
 func (s *Server) group(w http.ResponseWriter, r *http.Request) {
-	for _, gv := range s.groupVersions {
-		if gv.Group == r.PathValue("group") {
-			g := apiGroup(gv)
+	for _, g := range s.apiGroups() {
+		if g.Name == r.PathValue("group") {
+			g.TypeMeta = metav1.TypeMeta{Kind: "APIGroup", APIVersion: "v1"}
 			writeJSON(w, http.StatusOK, &g)
 			return
 		}
@@ -70,21 +76,28 @@ func requestGV(r *http.Request) schema.GroupVersion {
 // maps kinds and short names to, with their subresources.
 func (s *Server) resourceList(w http.ResponseWriter, r *http.Request) {
 	gv := requestGV(r)
-	if s.byGV[gv] == nil {
+	if !s.servesGV(gv) {
 		writeStatus(w, apierrors.NewNotFound(schema.GroupResource{Group: gv.Group}, ""))
 		return
 	}
 	list := &metav1.APIResourceList{TypeMeta: metav1.TypeMeta{Kind: "APIResourceList", APIVersion: "v1"}, GroupVersion: gv.String()}
-	for _, res := range s.order {
+	for _, res := range s.allResources() {
 		if res.gvk.GroupVersion() != gv {
 			continue
 		}
+		v := verbs
+		if res.verbs != nil {
+			v = res.verbs
+		}
 		list.APIResources = append(list.APIResources, metav1.APIResource{
 			Name: res.plural, SingularName: res.singular, Namespaced: res.namespaced, Kind: res.gvk.Kind,
-			Verbs: verbs, ShortNames: res.shortNames, Categories: res.categories,
+			Verbs: v, ShortNames: res.shortNames, Categories: res.categories,
 		})
 		for _, sub := range res.subresources() {
 			ar := metav1.APIResource{Name: res.plural + "/" + sub, Namespaced: res.namespaced, Kind: res.gvk.Kind, Verbs: subresourceVerbs}
+			if k, ok := res.subKinds[sub]; ok {
+				ar.Group, ar.Version, ar.Kind, ar.Verbs = k.Group, k.Version, k.Kind, k.Verbs
+			}
 			if sub == "binding" {
 				ar.Kind, ar.Verbs = "Binding", metav1.Verbs{"create"}
 			}
@@ -123,7 +136,7 @@ func openAPIKey(gv schema.GroupVersion) string {
 // openAPIPaths is /openapi/v3: where each group version's document is.
 func (s *Server) openAPIPaths(w http.ResponseWriter, _ *http.Request) {
 	paths := map[string]any{}
-	for _, gv := range append([]schema.GroupVersion{corev1.SchemeGroupVersion}, s.groupVersions...) {
+	for _, gv := range append([]schema.GroupVersion{corev1.SchemeGroupVersion}, s.allGroupVersions()...) {
 		sum := sha256.Sum256(s.openAPIDoc(gv))
 		paths[openAPIKey(gv)] = map[string]string{"serverRelativeURL": "/openapi/v3/" + openAPIKey(gv) + "?hash=" + hex.EncodeToString(sum[:8])}
 	}
@@ -133,7 +146,7 @@ func (s *Server) openAPIPaths(w http.ResponseWriter, _ *http.Request) {
 // openAPI is one group version's document.
 func (s *Server) openAPI(w http.ResponseWriter, r *http.Request) {
 	gv := requestGV(r)
-	if s.byGV[gv] == nil {
+	if !s.servesGV(gv) {
 		writeStatus(w, apierrors.NewNotFound(schema.GroupResource{Group: gv.Group}, ""))
 		return
 	}
@@ -146,8 +159,8 @@ func (s *Server) openAPI(w http.ResponseWriter, r *http.Request) {
 // fieldValidation parameter, which tells kubectl the server validates
 // fields itself.
 func (s *Server) openAPIDoc(gv schema.GroupVersion) []byte {
-	paths := map[string]any{}
-	for _, r := range s.order {
+	paths, schemas := map[string]any{}, map[string]any{}
+	for _, r := range s.allResources() {
 		if r.gvk.GroupVersion() != gv {
 			continue
 		}
@@ -171,10 +184,17 @@ func (s *Server) openAPIDoc(gv schema.GroupVersion) []byte {
 		// kubectl looks for fieldValidation on the patch operation
 		paths[path] = map[string]any{"post": op("create", "post", "201")}
 		paths[path+"/{name}"] = map[string]any{"patch": op("patch", "patch", "200")}
+		if r.custom != nil && r.custom.openAPI != nil {
+			schemas[openAPIName(r.gvk)] = r.custom.openAPI
+		}
 	}
-	return mustJSON(map[string]any{
+	doc := map[string]any{
 		"openapi": "3.0.0",
 		"info":    map[string]string{"title": "Kubernetes", "version": s.gitVersion()},
 		"paths":   paths,
-	})
+	}
+	if len(schemas) > 0 { // CRDs' schemas, for kubectl explain
+		doc["components"] = map[string]any{"schemas": schemas}
+	}
+	return mustJSON(doc)
 }

@@ -1,0 +1,69 @@
+# A shop: a web front, a database in a micro-VM and a worker.
+services:
+  web:
+    image: nginx:1.27
+    pull_policy: always
+    ports:
+      - "8080:80"
+      - "30443:443"
+    expose: ["9000"]
+    environment:
+      LOG_LEVEL: info
+      DB_HOST: db
+    labels:
+      com.example.tier: front
+    depends_on: [db]
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost/ || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 1500ms
+    deploy:
+      replicas: 3
+      resources:
+        limits: {cpus: "0.5", memory: 256M}
+        reservations: {memory: 128M}
+    extra_hosts: ["api.example.com=10.0.0.5"]
+  db:
+    image: postgres:17
+    expose: ["5432"]
+    user: "999:999"
+    volumes:
+      - data:/var/lib/postgresql/data
+    secrets: [db_password]
+    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "pg_isready"]
+    x-sax-k:
+      runtime: vm
+  worker:
+    image: example.com/shop/worker:2
+    entrypoint: ["/bin/worker"]
+    command: ["--queue", "jobs"]
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    tmpfs: [/tmp]
+    volumes:
+      - type: volume
+        target: /cache
+      - cache:/shared:ro
+    configs:
+      - source: app_conf
+        target: /etc/app.conf
+        mode: 0440
+volumes:
+  data:
+    x-sax-k:
+      size: 5Gi
+  cache:
+    external: true
+    name: shared-cache
+configs:
+  app_conf:
+    content: |
+      workers = 4
+secrets:
+  db_password:
+    file: ./db_password.txt

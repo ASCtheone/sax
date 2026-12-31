@@ -42,8 +42,10 @@ func TestRuntimesResolve(t *testing.T) {
 		// every VM runtime gets the restrictions, not only --isolation vm's
 		{rt: withKata, hc: container.HostConfig{Runtime: "fc", Privileged: true}, bad: "privileged"},
 		{rt: withKata, hc: container.HostConfig{Runtime: "kata", NetworkMode: "host"}, bad: "network host"},
-		{rt: withKata, hc: container.HostConfig{Isolation: "vm", NetworkMode: "container:abc"}, bad: "network container:abc"},
-		{rt: withKata, hc: container.HostConfig{Isolation: "vm", IpcMode: "container:abc"}, bad: "ipc container:abc"},
+		// joins are a pod's VM's, checked against the target at create
+		{rt: withKata, hc: container.HostConfig{Isolation: "vm", NetworkMode: "container:abc"}, name: "kata", shim: "io.containerd.kata.v2"},
+		{rt: withKata, hc: container.HostConfig{Isolation: "vm", IpcMode: "container:abc"}, name: "kata", shim: "io.containerd.kata.v2"},
+		{rt: withKata, hc: container.HostConfig{Isolation: "vm", IpcMode: "host"}, bad: "ipc host"},
 		// runc keeps them all
 		{rt: withKata, hc: container.HostConfig{Privileged: true, NetworkMode: "host"}, name: "runc", shim: "io.containerd.runc.v2"},
 		// what a VM can't share with the machine

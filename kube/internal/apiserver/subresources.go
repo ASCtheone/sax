@@ -47,8 +47,8 @@ func withStatus(res *resource, base, from runtime.Object) (runtime.Object, error
 	if err != nil {
 		return nil, err
 	}
-	out := res.newObj()
-	if err := json.Unmarshal(b, out); err != nil {
+	out, err := res.fromJSON(b)
+	if err != nil {
 		return nil, err
 	}
 	out.GetObjectKind().SetGroupVersionKind(res.gvk)
@@ -62,7 +62,7 @@ func clearStatus(res *resource, obj runtime.Object) (runtime.Object, error) {
 }
 
 // specChanged is whether a and b's specs differ (for generation).
-func specChanged(a, b runtime.Object) (bool, error) {
+func specChanged(res *resource, a, b runtime.Object) (bool, error) {
 	am, err := asMap(a)
 	if err != nil {
 		return false, err
@@ -70,6 +70,9 @@ func specChanged(a, b runtime.Object) (bool, error) {
 	bm, err := asMap(b)
 	if err != nil {
 		return false, err
+	}
+	if res.custom != nil {
+		return customSpecChanged(am, bm), nil
 	}
 	return !reflect.DeepEqual(am["spec"], bm["spec"]), nil
 }
@@ -88,7 +91,7 @@ func keepServerFields(t target, obj, cur runtime.Object) (runtime.Object, error)
 	if err != nil || !t.res.hasSpec {
 		return obj, err
 	}
-	changed, err := specChanged(obj, cur)
+	changed, err := specChanged(t.res, obj, cur)
 	if err != nil {
 		return nil, err
 	}

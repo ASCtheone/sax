@@ -36,12 +36,17 @@ type ControlPlaneResponse struct {
 	Members []Member `json:"members"`
 	// Cluster is the cluster's id, which its servers' messages carry.
 	Cluster string `json:"cluster"`
+	// SAKey is the service-account signing key (PEM): every server signs
+	// and checks tokens with it. Servers before k5.4 send none.
+	SAKey string `json:"saKey,omitempty"`
 }
 
 // Cluster is the control plane a server joins.
 type Cluster interface {
 	CAPEM() ([]byte, error)
 	CAKeyPEM() ([]byte, error)
+	// SAKeyPEM is the service-account signing key.
+	SAKeyPEM() ([]byte, error)
 	// ClusterID is the cluster's id.
 	ClusterID() string
 	// AddMember adds the server and is the servers then.
@@ -77,16 +82,20 @@ func ControlPlaneHandler(tokens *Tokens, c Cluster, logf func(string, ...any)) h
 		}
 		ca, err := c.CAPEM()
 		var key []byte
+		var saKey []byte
 		if err == nil {
 			key, err = c.CAKeyPEM()
 		}
+		if err == nil {
+			saKey, err = c.SAKeyPEM()
+		}
 		if err != nil {
-			http.Error(w, "no CA", http.StatusInternalServerError)
+			http.Error(w, "no CA or service-account key", http.StatusInternalServerError)
 			return
 		}
 		logf("control plane: server %x at %s joined, for %s", req.ID, req.URL, who)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(ControlPlaneResponse{CA: string(ca), CAKey: string(key), Members: members, Cluster: c.ClusterID()})
+		_ = json.NewEncoder(w).Encode(ControlPlaneResponse{CA: string(ca), CAKey: string(key), Members: members, Cluster: c.ClusterID(), SAKey: string(saKey)})
 	})
 }
 

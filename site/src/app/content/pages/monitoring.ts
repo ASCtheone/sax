@@ -22,6 +22,7 @@ export const monitoring: Page = {
         'The engine not answering for 30 seconds, and again when it is back.',
         'Low disk on the filesystem of `/var/lib/sax`: under 10% or under 5 GiB free.',
         'A systemd unit that failed, such as a scheduled backup (see below).',
+        'On a sax k cluster, once enabled (see below): a node NotReady, and Ready again; a pod in CrashLoopBackOff, killed for memory, or Pending for over 5 minutes; a failed Job.',
       ],
     },
     {
@@ -90,7 +91,10 @@ SAX_MONITOR_FORMAT=slack
 #SAX_MONITOR_DISK_MIN_FREE=5GiB
 #SAX_MONITOR_COOLDOWN=5m
 #SAX_MONITOR_RESTART_COUNT=3
-#SAX_MONITOR_RESTART_WINDOW=5m`,
+#SAX_MONITOR_RESTART_WINDOW=5m
+# a sax k cluster: a kubeconfig, auto (sax k's admin kubeconfig) or off
+#SAX_MONITOR_KUBECONFIG=off
+#SAX_MONITOR_K_PENDING_AFTER=5m`,
     },
     {
       kind: 'table',
@@ -107,8 +111,35 @@ SAX_MONITOR_FORMAT=slack
         ['`SAX_MONITOR_COOLDOWN`', '`--cooldown`', '`5m`', 'At most one alert per container and kind in this time; the rest are counted.'],
         ['`SAX_MONITOR_RESTART_COUNT`', '`--restart-count`', '`3`', 'Deaths of one container within the window that make a restart loop (`0`: off).'],
         ['`SAX_MONITOR_RESTART_WINDOW`', '`--restart-window`', '`5m`', 'The restart-loop window.'],
+        ['`SAX_MONITOR_KUBECONFIG`', '`--kubeconfig`', '`off`', 'A sax k cluster to watch: a kubeconfig file, `auto` (sax k\'s admin kubeconfig, `/var/lib/sax/k/admin.kubeconfig` or `~/.sax/k/admin.kubeconfig`, when there is one) or `off`.'],
+        ['`SAX_MONITOR_K_PENDING_AFTER`', '`--k-pending-after`', '`5m`', 'Alert on a cluster pod still Pending after this long.'],
         ['`SAX_ENGINE_SOCK`', '`--engine`', '`/run/sax/engine.sock`', 'The engine\'s Docker API socket.'],
       ],
+    },
+
+    { kind: 'h2', text: 'Cluster alerts' },
+    {
+      kind: 'p',
+      text:
+        'With `--kubeconfig` set (a file, or `auto` for sax k\'s admin kubeconfig on a sax k server) the monitor also watches the cluster, through `sax k` and the cluster\'s API: its nodes, and the pods and Jobs of every namespace. It follows them with watches, so an alert goes out as soon as the cluster reports the change, and it reconnects with backoff when a watch ends. Each problem alerts once when it appears, not again while it lasts; a pod Pending too long is checked every 30 seconds. The alerts carry `object` (`node/NAME`, `pod/NAMESPACE/NAME`, `job/NAMESPACE/NAME`) and the container, and go through the same cooldown and webhooks.',
+    },
+    {
+      kind: 'table',
+      head: ['Kind', 'Severity', 'When'],
+      rows: [
+        ['`node_not_ready`', 'critical', 'A node\'s Ready condition turns False or Unknown.'],
+        ['`node_ready`', 'resolved', 'That node is Ready again.'],
+        ['`crash_loop`', 'critical', 'A pod\'s container is in CrashLoopBackOff.'],
+        ['`pod_oom`', 'critical', 'A pod\'s container was killed for memory (OOMKilled), once per kill.'],
+        ['`pod_pending`', 'warning', 'A pod is still Pending after `--k-pending-after`, with the scheduler\'s reason.'],
+        ['`job_failed`', 'critical', 'A Job failed (its backoff limit or deadline).'],
+      ],
+    },
+    {
+      kind: 'code',
+      lang: 'bash',
+      code: `sax cm monitor --kubeconfig /etc/sax/cluster.kubeconfig --webhook https://ntfy.example.com/cluster
+sax cm monitor --kubeconfig off      # the engine only`,
     },
 
     { kind: 'h2', text: 'Webhook formats' },

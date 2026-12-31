@@ -91,8 +91,6 @@ func hostname(p *corev1.Pod) string {
 }
 
 // containerSpec is one of the pod's containers, in the sandbox's network.
-// A micro-VM pod's container (sandboxID "") has the pod's network itself,
-// in its own VM.
 func containerSpec(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.Container, sandboxID, podIP string, attempt int, init bool) (ContainerSpec, error) {
 	env, err := environment(ctx, objs, p, c, podIP)
 	if err != nil {
@@ -106,10 +104,6 @@ func containerSpec(ctx context.Context, objs Objects, p *corev1.Pod, c *corev1.C
 	s := ContainerSpec{
 		Image: c.Image, Env: env, WorkingDir: c.WorkingDir, Labels: labelsFor(p, c.Name, attempt, init),
 		NetworkMode: "container:" + sandboxID, IpcMode: "container:" + sandboxID, Tty: c.TTY, Stdin: c.Stdin, StdinOnce: c.StdinOnce,
-	}
-	if sandboxID == "" {
-		s.NetworkMode, s.IpcMode, s.Isolation, s.Hostname = "", "", "vm", hostname(p)
-		s.Ports = hostPorts([]corev1.Container{*c})
 	}
 	if len(c.Command) > 0 {
 		s.Entrypoint = expandAll(c.Command, vars)
@@ -211,12 +205,12 @@ func mounts(p *corev1.Pod, c *corev1.Container, claims map[string]string) ([]str
 			if src == "" {
 				return nil, nil, fmt.Errorf("volume %q: its claim has no volume", v.Name)
 			}
-		case v.EmptyDir != nil, v.ConfigMap != nil, v.Secret != nil:
+		case v.EmptyDir != nil, v.ConfigMap != nil, v.Secret != nil, v.Projected != nil, v.DownwardAPI != nil:
 		default:
-			return nil, nil, fmt.Errorf("volume %q: only emptyDir, hostPath, configMap, secret and persistentVolumeClaim volumes are supported yet", v.Name)
+			return nil, nil, fmt.Errorf("volume %q: only emptyDir, hostPath, configMap, secret, projected, downwardAPI and persistentVolumeClaim volumes are supported yet", v.Name)
 		}
 		bind := src + ":" + m.MountPath
-		if m.ReadOnly || v.ConfigMap != nil || v.Secret != nil || v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ReadOnly {
+		if m.ReadOnly || v.ConfigMap != nil || v.Secret != nil || v.Projected != nil || v.DownwardAPI != nil || v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ReadOnly {
 			bind += ":ro"
 		}
 		binds = append(binds, bind)

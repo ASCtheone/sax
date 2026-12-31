@@ -116,6 +116,16 @@ func TestSpecSandbox(t *testing.T) {
 	}
 }
 
+func TestSpecVMSandbox(t *testing.T) {
+	s := applySpec(t, specOpts(saxc.CreateSpec{Path: "/x", VMSandbox: "sb1"}))
+	if s.Annotations[saxc.VMSandboxAnnotation] != "sb1" {
+		t.Fatalf("annotations %v", s.Annotations)
+	}
+	if s := applySpec(t, specOpts(saxc.CreateSpec{Path: "/x"})); s.Annotations[saxc.VMSandboxAnnotation] != "" {
+		t.Fatalf("annotations %v", s.Annotations)
+	}
+}
+
 func TestCapNames(t *testing.T) {
 	if got := strings.Join(capNames([]string{"net_admin", "CAP_SYS_TIME"}), ","); got != "CAP_NET_ADMIN,CAP_SYS_TIME" {
 		t.Fatalf("capNames = %s", got)

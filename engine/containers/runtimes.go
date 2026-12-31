@@ -139,7 +139,9 @@ func (r Runtimes) Resolve(hc container.HostConfig) (name, shim string, err error
 }
 
 // vmCompatible refuses what a container in its own VM can't share with
-// the machine or another container: a network, PIDs, or all devices.
+// the machine or another container: a network, PIDs, or all devices. The
+// exception is a pod's VM (checked in checkJoins): --network and --ipc
+// container:SANDBOX join the VM of a sandbox made --ipc shareable.
 func vmCompatible(hc container.HostConfig) error {
 	bad := func(what string) error {
 		return errs.Invalid("a container in its own VM (isolation vm) can't use " + what)
@@ -147,11 +149,9 @@ func vmCompatible(hc container.HostConfig) error {
 	switch {
 	case hc.NetworkMode.IsHost():
 		return bad("--network host")
-	case hc.NetworkMode.IsContainer():
-		return bad("--network " + string(hc.NetworkMode))
 	case hc.PidMode.IsHost() || hc.PidMode.IsContainer():
 		return bad("--pid " + string(hc.PidMode))
-	case hc.IpcMode.IsHost() || hc.IpcMode.IsContainer():
+	case hc.IpcMode.IsHost():
 		return bad("--ipc " + string(hc.IpcMode))
 	case hc.Privileged:
 		return bad("--privileged")

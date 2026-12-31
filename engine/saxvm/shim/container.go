@@ -41,6 +41,10 @@ type container struct {
 	bundle string
 	guest  guest
 	init   *rproc
+	// member: it joined its pod's VM; its processes name it
+	member bool
+	// pod: its VM is a pod's, which members join
+	pod bool
 
 	mu     sync.Mutex
 	execs  map[string]*rproc

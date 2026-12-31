@@ -6,11 +6,15 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"reflect"
 	"strconv"
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
+	authenticationv1 "k8s.io/api/authentication/v1"
+	authorizationv1 "k8s.io/api/authorization/v1"
 	autoscalingv1 "k8s.io/api/autoscaling/v1"
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	batchv1 "k8s.io/api/batch/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -18,10 +22,13 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	nodev1 "k8s.io/api/node/v1"
 	policyv1 "k8s.io/api/policy/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	storagev1 "k8s.io/api/storage/v1"
+	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/serializer"
 	sigsjson "sigs.k8s.io/json"
@@ -35,9 +42,18 @@ const maxBody = 3 << 20
 
 // decodeStored is a stored object, at revision rev.
 func (r *resource) decodeStored(kv store.KeyValue) (runtime.Object, error) {
-	obj := r.newObj()
-	if err := json.Unmarshal(kv.Value, obj); err != nil {
+	decode := r.fromJSON
+	if r.fromStorage != nil { // stored in another version
+		decode = r.fromStorage
+	}
+	obj, err := decode(kv.Value)
+	if err != nil {
 		return nil, fmt.Errorf("stored %s: %w", kv.Key, err)
+	}
+	if r.custom != nil {
+		if err := r.custom.fromStorage(obj.(*unstructured.Unstructured), r.gvk.Version); err != nil {
+			return nil, err
+		}
 	}
 	m, err := meta.Accessor(obj)
 	if err != nil {
@@ -52,6 +68,9 @@ func (r *resource) decodeStored(kv store.KeyValue) (runtime.Object, error) {
 // store's revision.
 func encodeStored(obj runtime.Object) ([]byte, error) {
 	obj = obj.DeepCopyObject()
+	if conv := storageConverters[reflect.TypeOf(obj)]; conv != nil {
+		obj = conv(obj)
+	}
 	m, err := meta.Accessor(obj)
 	if err != nil {
 		return nil, err
@@ -60,6 +79,10 @@ func encodeStored(obj runtime.Object) ([]byte, error) {
 	m.SetManagedFields(nil) // no server-side apply yet
 	return json.Marshal(obj)
 }
+
+// storageConverters convert an object served in one version to the one
+// it is stored in, by its Go type (registered from init).
+var storageConverters = map[reflect.Type]func(runtime.Object) runtime.Object{}
 
 // fieldValidation is how unknown and duplicate fields are handled:
 // Kubernetes' fieldValidation parameter (default Warn).
@@ -84,7 +107,7 @@ func parseFieldValidation(s string) (fieldValidation, error) {
 // codecs decode protobuf bodies (kubectl's typed clients send them).
 var codecs = func() serializer.CodecFactory {
 	scheme := runtime.NewScheme()
-	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, appsv1.AddToScheme, batchv1.AddToScheme, policyv1.AddToScheme, storagev1.AddToScheme, networkingv1.AddToScheme, autoscalingv1.AddToScheme, coordinationv1.AddToScheme, nodev1.AddToScheme, discoveryv1.AddToScheme} {
+	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, appsv1.AddToScheme, batchv1.AddToScheme, policyv1.AddToScheme, storagev1.AddToScheme, networkingv1.AddToScheme, autoscalingv1.AddToScheme, autoscalingv2.AddToScheme, coordinationv1.AddToScheme, nodev1.AddToScheme, discoveryv1.AddToScheme, rbacv1.AddToScheme, authorizationv1.AddToScheme, authenticationv1.AddToScheme, apiextensionsv1.AddToScheme} {
 		if err := add(scheme); err != nil {
 			panic(err)
 		}
@@ -147,6 +170,14 @@ func (r *resource) decodeObject(data []byte, fv fieldValidation) (runtime.Object
 	}
 	if tm.APIVersion != "" && tm.APIVersion != r.gvk.GroupVersion().String() || tm.Kind != "" && tm.Kind != r.gvk.Kind {
 		return nil, nil, apierrors.NewBadRequest(fmt.Sprintf("the body is %s %s, not %s", tm.APIVersion, tm.Kind, r.gvk.GroupVersion().WithKind(r.gvk.Kind)))
+	}
+	if r.custom != nil {
+		u, warnings, err := r.custom.decode(data, fv)
+		if err != nil {
+			return nil, nil, err
+		}
+		u.SetGroupVersionKind(r.gvk)
+		return u, warnings, nil
 	}
 	obj := r.newObj()
 	strict, err := sigsjson.UnmarshalStrict(data, obj)

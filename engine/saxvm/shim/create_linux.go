@@ -58,7 +58,7 @@ func createVM(ctx context.Context, cfg vmm.Config, dir string, r *taskAPI.Create
 	if err != nil {
 		return nil, err
 	}
-	g := &vmGuest{host: h, oom: make(chan struct{}, 1)}
+	g := &vmGuest{host: h, oom: make(chan struct{}, 1), replies: make(chan ctlReply, 1)}
 	defer func() {
 		if err != nil {
 			_ = g.Shutdown(context.WithoutCancel(ctx))
@@ -74,8 +74,18 @@ func createVM(ctx context.Context, cfg vmm.Config, dir string, r *taskAPI.Create
 	if err := h.bind(p.Binds); err != nil {
 		return nil, err
 	}
+	if p.Setup.Pod {
+		if err := h.preparePod(); err != nil {
+			return nil, err
+		}
+	}
 	if err := h.seal(); err != nil {
 		return nil, err
+	}
+	if p.Setup.Pod {
+		if err := h.sealPod(); err != nil {
+			return nil, err
+		}
 	}
 	nics, err := hostnet.Setup(nsPath)
 	if err != nil {
@@ -108,6 +118,7 @@ func createVM(ctx context.Context, cfg vmm.Config, dir string, r *taskAPI.Create
 	if err := sendSetup(ctl, setup); err != nil {
 		return nil, fmt.Errorf("%w%s", err, vmm.ConsoleTail(dir))
 	}
+	g.caller = &ctlCaller{ctl: ctl, wmu: &g.ctlMu, replies: g.replies, done: vm.Done(), timeout: setupTimeout}
 	go g.readControl()
 	return g, nil
 }
@@ -179,6 +190,11 @@ type vmGuest struct {
 	stopOnce sync.Once
 	mu       sync.Mutex
 	released bool
+	// a pod VM's: the agent's answers to control requests, and the
+	// members that joined so far (their directories' numbers)
+	replies chan ctlReply
+	caller  *ctlCaller
+	joined  atomic.Int64
 }
 
 func (g *vmGuest) Dial(ctx context.Context) (net.Conn, error) {

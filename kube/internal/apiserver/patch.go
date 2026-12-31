@@ -37,7 +37,11 @@ func (s *Server) doPatch(r *http.Request, t target) (runtime.Object, []string, e
 	}
 	pt := types.PatchType(mt)
 	switch pt {
-	case types.JSONPatchType, types.MergePatchType, types.StrategicMergePatchType:
+	case types.StrategicMergePatchType:
+		if t.res.custom != nil { // nothing says how its lists merge
+			return nil, nil, unsupportedPatch(mt)
+		}
+	case types.JSONPatchType, types.MergePatchType:
 	case types.ApplyYAMLPatchType, types.ApplyCBORPatchType:
 		return nil, nil, apierrors.NewGenericServerResponse(http.StatusUnsupportedMediaType, "patch", t.res.groupResource(), t.name,
 			"server-side apply is not supported yet: use kubectl apply without --server-side", 0, false)

@@ -28,6 +28,10 @@ type Config struct {
 	LoopCount       int
 	LoopWindow      time.Duration
 	ManualWindow    time.Duration
+	// Kubeconfig is the sax k cluster to watch: a file, "auto" (sax k's
+	// admin kubeconfig if there is one) or "off". ResolveKubeconfig reads it.
+	Kubeconfig   string
+	PendingAfter time.Duration // a pod Pending this long alerts
 }
 
 // Defaults.
@@ -52,6 +56,8 @@ var flagSpecs = []flagSpec{
 	{"cooldown", "SAX_MONITOR_COOLDOWN", "5m", "at most one alert per container and kind in this time; the rest are counted"},
 	{"restart-count", "SAX_MONITOR_RESTART_COUNT", "3", "dies of one container within --restart-window that make a restart loop (0: off)"},
 	{"restart-window", "SAX_MONITOR_RESTART_WINDOW", "5m", "the restart loop window"},
+	{"kubeconfig", "SAX_MONITOR_KUBECONFIG", "off", "a sax k cluster to watch: a kubeconfig, auto (sax k's admin kubeconfig if present) or off"},
+	{"k-pending-after", "SAX_MONITOR_K_PENDING_AFTER", "5m", "alert on a cluster pod Pending this long"},
 }
 
 // ParseConfig reads the flags in args over the environment (lookup).
@@ -88,7 +94,7 @@ func buildConfig(get func(string) string, hooks []string) (Config, error) {
 	c := Config{
 		Engine: get("engine"), Project: get("project"), Listen: get("listen"), Root: get("root"),
 		PingInterval: 5 * time.Second, DiskInterval: time.Minute, RefreshInterval: 15 * time.Second,
-		ManualWindow: 2 * time.Minute,
+		ManualWindow: 2 * time.Minute, Kubeconfig: get("kubeconfig"),
 	}
 	format, err := ParseFormat(get("format"))
 	if err != nil {
@@ -106,6 +112,7 @@ func buildConfig(get func(string) string, hooks []string) (Config, error) {
 	c.Cooldown = parseDuration(get, "cooldown", &errs)
 	c.LoopWindow = parseDuration(get, "restart-window", &errs)
 	c.LoopCount = parseInt(get, "restart-count", &errs)
+	c.PendingAfter = parseDuration(get, "k-pending-after", &errs)
 	c.Disk = DiskLimits{MinPercent: parsePercent(get, "disk-min-percent", &errs), MinFree: parseSize(get, "disk-min-free", &errs)}
 	if c.Engine == "" {
 		errs = append(errs, errors.New("--engine: empty"))

@@ -142,6 +142,12 @@ func termMain(args []string) {
 		return
 	}
 
+	// A tab per pod of a sax k cluster: sax kview [flags]
+	if len(args) > 0 && args[0] == "kview" {
+		doKView(args[1:])
+		return
+	}
+
 	// cuc dev-container subcommand: sax cuc <command>
 	if len(args) > 0 && args[0] == "cuc" {
 		cucArgs := args[1:]
@@ -421,6 +427,10 @@ agent: sax --tail <name> [n]        last N lines from active pane (default 10)
                                     validate ./.sax.lan and ~/.sax.net (or -f file)
        sax -x <name> --net <router> <command...>
                                     run any session inside a router
+
+     k: sax kview [-n NS|-A] [-l SELECTOR] [--exec]
+                                    a session with a tab per pod of a sax k cluster, following
+                                    its logs (--exec: a shell in it); sax kview help
 
     cm: sax cm machine start [name]  boot a container machine (Linux VM with containerd and
                                     BuildKit; macOS); also stop, status, ls, ssh, df, rm

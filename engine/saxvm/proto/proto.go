@@ -60,6 +60,9 @@ type Setup struct {
 	ReadonlyPaths []string `json:"readonlyPaths,omitempty"`
 	// the container's seccomp profile, for every process in it
 	Seccomp *specs.LinuxSeccomp `json:"seccomp,omitempty"`
+	// Pod: the VM is a pod's and other containers join it (TypeAdd); the
+	// guest keeps the share and runs each container chrooted in its root
+	Pod bool `json:"pod,omitempty"`
 }
 
 // Mount is one OCI mount. A bind mount's Source is a path inside the shared
@@ -90,15 +93,18 @@ type Route struct {
 
 // Request starts one process in the container.
 type Request struct {
-	ID     string   `json:"id"`
-	Args   []string `json:"args"`
-	Env    []string `json:"env,omitempty"`
-	Cwd    string   `json:"cwd,omitempty"`
-	UID    uint32   `json:"uid"`
-	GID    uint32   `json:"gid"`
-	Groups []uint32 `json:"groups,omitempty"`
-	TTY    bool     `json:"tty,omitempty"`
-	Size   Size     `json:"size"`
+	ID string `json:"id"`
+	// Container is the pod member the process runs in; "" is the VM's
+	// own container (the sandbox's, in a pod VM)
+	Container string   `json:"container,omitempty"`
+	Args      []string `json:"args"`
+	Env       []string `json:"env,omitempty"`
+	Cwd       string   `json:"cwd,omitempty"`
+	UID       uint32   `json:"uid"`
+	GID       uint32   `json:"gid"`
+	Groups    []uint32 `json:"groups,omitempty"`
+	TTY       bool     `json:"tty,omitempty"`
+	Size      Size     `json:"size"`
 
 	// the process's limits, from the OCI spec
 	Caps       *Caps    `json:"caps,omitempty"` // nil: every capability
@@ -157,6 +163,12 @@ func (s Setup) Validate() error {
 		}
 	}
 	return nil
+}
+
+// within reports whether the relative path p is dir or under it.
+func within(p, dir string) bool {
+	c := path.Clean(p)
+	return c == dir || strings.HasPrefix(c, dir+"/")
 }
 
 func localPath(p string) bool {

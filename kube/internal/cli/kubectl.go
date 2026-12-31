@@ -23,7 +23,7 @@ var kubectlVerbs = map[string]bool{
 	"rollout": true, "create": true, "edit": true, "label": true, "annotate": true, "patch": true, "expose": true,
 	"run": true, "set": true, "wait": true, "port-forward": true, "cp": true, "explain": true, "api-resources": true,
 	"api-versions": true, "cluster-info": true, "attach": true, "diff": true, "replace": true, "cordon": true,
-	"uncordon": true, "drain": true, "taint": true, "events": true,
+	"uncordon": true, "drain": true, "taint": true, "events": true, "top": true, "autoscale": true,
 }
 
 // kubectlExit is how a kubectl command that fails ends, in place of

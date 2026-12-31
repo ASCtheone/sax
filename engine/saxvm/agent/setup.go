@@ -73,6 +73,10 @@ func mountOne(share, root string, m proto.Mount) error {
 	if err := os.MkdirAll(dest, 0o755); err != nil {
 		return err
 	}
+	// read-only as a mount, never as a filesystem: sysfs, proc and
+	// cgroup2 share one superblock in the VM, and a read-only mount of
+	// one made the agent's own cgroups (a pod VM's members) read-only
+	flags, ro := mountFlags(flags)
 	if err := unix.Mount(src, dest, typ, flags, data); err != nil {
 		if optionalTypes[m.Type] && (errors.Is(err, unix.ENODEV) || errors.Is(err, unix.ENOENT)) {
 			logf("skipping %s at %s: %v", m.Type, m.Dest, err)
@@ -80,10 +84,21 @@ func mountOne(share, root string, m proto.Mount) error {
 		}
 		return err
 	}
+	if ro {
+		if err := unix.Mount("", dest, "", unix.MS_BIND|unix.MS_REMOUNT|unix.MS_RDONLY|(flags&bindFlagMask), ""); err != nil {
+			return fmt.Errorf("read-only %s: %w", m.Dest, err)
+		}
+	}
 	if typ == "devtmpfs" {
 		return devSymlinks(dest)
 	}
 	return nil
+}
+
+// mountFlags are a mount's flags without MS_RDONLY, and whether it was
+// asked for: the mount is made read-only by a remount of its own.
+func mountFlags(flags uintptr) (uintptr, bool) {
+	return flags &^ unix.MS_RDONLY, flags&unix.MS_RDONLY != 0
 }
 
 func bindOne(src, dest string, opts []string) error {

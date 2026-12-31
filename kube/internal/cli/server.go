@@ -11,12 +11,14 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
 	"k8s.io/apimachinery/pkg/util/rand"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 
 	"github.com/asc/sax/kube/internal/apiserver"
@@ -67,7 +69,7 @@ func server(ctx context.Context, args []string, e Env) error {
 		return usageError{fmt.Errorf("--advertise-address %q isn't an IPv4 address", *advertise)}
 	}
 	certs := pki.New(filepath.Join(*dir, "pki"))
-	if err := certs.Ensure(hosts); err != nil {
+	if err := certs.Ensure(append(slices.Clone(hosts), serviceIP(*serviceCIDR)...)); err != nil {
 		return err
 	}
 	tlsConf, err := certs.ServerTLS()
@@ -136,9 +138,16 @@ func server(ctx context.Context, args []string, e Env) error {
 		return err
 	}
 	go srv.Compact(ctx, compactEvery, logf)
+	go srv.ScrapeMetrics(ctx, apiserver.MetricsResolution, logf)
 	if *controllers {
+		rootCA, err := certs.CAPEM()
+		if err != nil {
+			stopServing()
+			<-served
+			return err
+		}
 		stop, err := startControllers(ctx, srv, controller.Options{Logf: logf, ClusterCIDR: *clusterCIDR, NodeCIDRSize: *nodeCIDRSize,
-			NodeGracePeriod: *nodeGrace, ACME: controller.ACME{Directory: *acmeDir, Email: *acmeEmail}}, e.ErrOut)
+			NodeGracePeriod: *nodeGrace, ACME: controller.ACME{Directory: *acmeDir, Email: *acmeEmail}, RootCA: rootCA}, e.ErrOut)
 		if err != nil {
 			stopServing()
 			<-served
@@ -192,6 +201,18 @@ func (e Env) startAPI(ctx context.Context, c apiConfig) (*apiserver.Server, erro
 			return nil, err
 		}
 	}
+	if err := srv.EnableRBAC(ctx, c.logf); err != nil {
+		return nil, err
+	}
+	saKey, err := c.certs.ServiceAccountKey()
+	if err != nil {
+		return nil, err
+	}
+	if err := srv.EnableServiceAccountTokens(apiserver.ServiceAccountTokens{Key: saKey}); err != nil {
+		return nil, err
+	}
+	// every server serves the CRDs in the store, whichever made them
+	go srv.SyncCRDs(ctx, c.logf)
 	advertise := c.advertise
 	if !c.advertised {
 		advertise = netip.AddrPort{}
@@ -224,6 +245,13 @@ func startControllers(ctx context.Context, srv *apiserver.Server, o controller.O
 	}()
 	client, err := kubernetes.NewForConfig(controller.Config(pipe.DialContext))
 	if err != nil {
+		cancel()
+		stopServing()
+		<-served
+		return nil, err
+	}
+	// for the garbage collector, which collects custom resources too
+	if o.Dynamic, err = dynamic.NewForConfig(controller.Config(pipe.DialContext)); err != nil {
 		cancel()
 		stopServing()
 		<-served

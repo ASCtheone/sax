@@ -27,6 +27,7 @@ var Commands = []Command{
 	{Name: "net", Module: "term", Summary: "virtual networks: run a project's apps behind a router"},
 	{Name: "cmm", Module: "term", Summary: "compose on a machine"},
 	{Name: "cuc", Module: "term", Summary: "dev container: up, claude, down, status"},
+	{Name: "kview", Module: "term", Summary: "a session with a tab per pod of a sax k cluster"},
 	{Name: "themes", Module: "term", Summary: "list and set color themes"},
 	{Name: "theme", Module: "term", Hidden: true},
 	{Name: "completion", Module: "term", Summary: "shell completion script"},

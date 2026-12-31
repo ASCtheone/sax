@@ -85,7 +85,7 @@ func (s *Server) deleteNamespace(t target, pre *metav1.Preconditions, o writeOpt
 
 // emptyNamespace deletes every object in namespace ns.
 func (s *Server) emptyNamespace(ns string) error {
-	for _, res := range s.order {
+	for _, res := range s.stored() {
 		if !res.namespaced {
 			continue
 		}

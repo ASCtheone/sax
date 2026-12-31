@@ -180,6 +180,24 @@ export const mcpServer: Page = {
         ['`sax_cmm_config`', 'The resolved compose project: name, directory, services and the YAML (bounded).'],
       ],
     },
+    { kind: 'h2', text: 'Cluster tools' },
+    {
+      kind: 'p',
+      text:
+        'The `k_*` tools drive a sax k cluster through `sax k` (the k module). Each takes `kubeconfig` and `context`; without them it uses what `sax k` uses: `$KUBECONFIG`, `~/.kube/config`, then this machine\'s admin kubeconfig. Output is bounded, never streamed.',
+    },
+    {
+      kind: 'table',
+      head: ['Tool', 'Description'],
+      rows: [
+        ['`k_get`', 'Objects of a kind (`pods`, `deploy,svc`, `nodes`, ...) by name, or by label and field selector, in a namespace or all of them, as JSON (at most 200; `brief` gives refs and pod phases only).'],
+        ['`k_apply`', 'Apply a manifest (YAML or JSON, one or more objects); returns `sax k apply`\'s output.'],
+        ['`k_delete`', 'Delete objects of a kind by name or label selector; never a whole kind without one.'],
+        ['`k_logs`', 'The last lines of a pod\'s logs (`container`, `previous` for the crashed one). Not a stream.'],
+        ['`k_exec`', 'Run a command in a pod\'s container (no TTY) and return exit code, stdout and stderr (bounded, with a timeout).'],
+        ['`k_status`', 'Nodes and whether they are Ready, pods by phase, and problems: NotReady nodes, CrashLoopBackOff, OOMKilled, image pull errors, pods Pending too long, failed Jobs.'],
+      ],
+    },
     { kind: 'h2', text: 'Example agent flows' },
     { kind: 'h3', text: 'Start a dev server and watch it' },
     {

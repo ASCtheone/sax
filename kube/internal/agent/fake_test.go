@@ -78,13 +78,43 @@ func (f *fakeEngine) Create(_ context.Context, name string, s ContainerSpec) (st
 			return "", fmt.Errorf("conflict: the name %s is in use", name)
 		}
 	}
-	if s.Isolation == "vm" && (!f.vm || strings.HasPrefix(s.NetworkMode, "container:") || s.IpcMode != "") {
-		return "", fmt.Errorf("isolation vm: refused (vm runtime %v, network %q, ipc %q)", f.vm, s.NetworkMode, s.IpcMode)
+	if err := f.checkVM(s); err != nil {
+		return "", err
 	}
 	f.nextID++
 	id := fmt.Sprintf("c%03d", f.nextID)
 	f.containers[id] = &fakeContainer{name: name, spec: s, state: ContainerState{ID: id, Name: name, ImageID: "sha256:" + s.Image, Labels: s.Labels, Created: true}}
 	return id, nil
+}
+
+// checkVM refuses VM containers as the engine does: without a VM runtime,
+// or joining anything but a pod's VM (a VM sandbox --ipc shareable).
+func (f *fakeEngine) checkVM(s ContainerSpec) error {
+	if s.Isolation != "vm" {
+		if t := f.containers[strings.TrimPrefix(s.NetworkMode, "container:")]; t != nil && t.spec.Isolation == "vm" {
+			return fmt.Errorf("can't join container %s: it runs in its own VM", t.state.ID)
+		}
+		return nil
+	}
+	refused := func(why string) error {
+		return fmt.Errorf("isolation vm: %s (vm runtime %v, network %q, ipc %q)", why, f.vm, s.NetworkMode, s.IpcMode)
+	}
+	if !f.vm {
+		return refused("no VM runtime")
+	}
+	target, ok := strings.CutPrefix(s.NetworkMode, "container:")
+	switch {
+	case !ok && s.IpcMode != "" && s.IpcMode != ipcShareable:
+		return refused("--ipc without --network container:")
+	case !ok:
+		return nil
+	case s.IpcMode != "" && s.IpcMode != "container:"+target:
+		return refused("--ipc names another container")
+	}
+	if t := f.containers[target]; t == nil || t.spec.Isolation != "vm" || t.spec.IpcMode != ipcShareable {
+		return refused("joins only a pod's VM")
+	}
+	return nil
 }
 
 func (f *fakeEngine) Start(_ context.Context, id string) error {
