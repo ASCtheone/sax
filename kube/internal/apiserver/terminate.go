@@ -49,6 +49,7 @@ func (s *Server) terminatePod(t target, pre *metav1.Preconditions, grace *int64,
 		}
 		at := metav1.NewTime(s.now().Add(time.Duration(g) * time.Second).Truncate(time.Second))
 		p.DeletionTimestamp, p.DeletionGracePeriodSeconds = &at, &g
+		p.Generation++ // as kube-apiserver's: a graceful delete is a change to the pod's spec
 		data, err := encodeStored(p)
 		if err != nil {
 			return nil, false, apierrors.NewInternalError(err)
