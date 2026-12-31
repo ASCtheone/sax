@@ -111,7 +111,7 @@ func (c *customKinds) resources() []*resource {
 	return slices.Clone(c.all)
 }
 
-// stored is one resource a CRD: its stored version's, for what goes
+// stored is one resource per CRD (its stored version), for what goes
 // through every object once (namespace deletion, orphaning).
 func (c *customKinds) stored() []*resource {
 	c.mu.RLock()
@@ -187,7 +187,10 @@ func (s *Server) lookup(gv schema.GroupVersion, plural string) *resource {
 	if r := s.byGV[gv][plural]; r != nil {
 		return r
 	}
-	return s.custom.lookup(gv, plural)
+	if r := s.custom.lookup(gv, plural); r != nil {
+		return r
+	}
+	return s.customFromStore(gv, plural)
 }
 
 // servesGV is whether gv has any resources.

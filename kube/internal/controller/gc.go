@@ -53,6 +53,8 @@ type ownerKind struct {
 type gc struct {
 	dependents map[string]dependentKind // by plural
 	owners     map[string]ownerKind     // by apiVersion/kind
+	// custom is the custom resources' part, with a dynamic client
+	custom *customGC
 	*loop
 }
 
@@ -123,6 +125,9 @@ func newGC(client kubernetes.Interface, f informers.SharedInformerFactory, logf 
 		owners: ownerKinds(client, f),
 	}
 	c.loop = newLoop("garbage-collector", logf, c.sync)
+	for plural, dk := range moreDependents(client, f) {
+		c.dependents[plural] = dk
+	}
 	for plural, dk := range c.dependents {
 		if err := dk.informer.AddIndexers(cache.Indexers{ownerIndex: ownerUIDs}); err != nil {
 			return nil, err
@@ -210,7 +215,11 @@ func ownerKinds(client kubernetes.Interface, f informers.SharedInformerFactory) 
 // dependent queues obj if it has owners.
 func (c *gc) dependent(plural string, obj any) {
 	if m := object(obj); m != nil && len(m.GetOwnerReferences()) > 0 {
-		c.q.Add(plural + "/" + m.GetNamespace() + "/" + m.GetName())
+		key := m.GetName() // as the informer keys it
+		if m.GetNamespace() != "" {
+			key = m.GetNamespace() + "/" + key
+		}
+		c.q.Add(plural + "/" + key)
 	}
 }
 
@@ -220,20 +229,38 @@ func (c *gc) ownerGone(obj any) {
 	if m == nil {
 		return
 	}
-	for plural, dk := range c.dependents {
+	queue := func(plural string, dk dependentKind) {
 		deps, err := dk.informer.GetIndexer().ByIndex(ownerIndex, string(m.GetUID()))
 		if err != nil {
-			continue
+			return
 		}
 		for _, d := range deps {
 			c.dependent(plural, d)
 		}
 	}
+	for plural, dk := range c.dependents {
+		queue(plural, dk)
+	}
+	if c.custom != nil {
+		c.custom.each(queue)
+	}
+}
+
+// dependentKind is a queue key's kind: a built-in plural, or a custom
+// resource's (widgets.example.com).
+func (c *gc) dependentKind(plural string) (dependentKind, bool) {
+	if dk, ok := c.dependents[plural]; ok {
+		return dk, true
+	}
+	if c.custom != nil {
+		return c.custom.kind(plural)
+	}
+	return dependentKind{}, false
 }
 
 func (c *gc) sync(ctx context.Context, k string) error {
 	plural, rest, _ := strings.Cut(k, "/")
-	dk, ok := c.dependents[plural]
+	dk, ok := c.dependentKind(plural)
 	if !ok {
 		return nil
 	}
@@ -285,6 +312,10 @@ func (c *gc) sync(ctx context.Context, k string) error {
 // present: it never deletes on a guess.
 func (c *gc) ownerPresent(ctx context.Context, ns string, ref metav1.OwnerReference) (bool, error) {
 	ok, known := c.owners[ref.APIVersion+"/"+ref.Kind]
+	if !known && c.custom != nil {
+		present, _, err := c.custom.ownerPresent(ctx, ns, ref)
+		return present, err
+	}
 	if !known {
 		return true, nil
 	}

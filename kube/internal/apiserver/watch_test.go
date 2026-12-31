@@ -191,7 +191,8 @@ func TestDiscovery(t *testing.T) {
 		"map[name:node.k8s.io preferredVersion:map[groupVersion:node.k8s.io/v1 version:v1] versions:[map[groupVersion:node.k8s.io/v1 version:v1]]] "+
 		"map[name:storage.k8s.io preferredVersion:map[groupVersion:storage.k8s.io/v1 version:v1] versions:[map[groupVersion:storage.k8s.io/v1 version:v1]]] "+
 		"map[name:networking.k8s.io preferredVersion:map[groupVersion:networking.k8s.io/v1 version:v1] versions:[map[groupVersion:networking.k8s.io/v1 version:v1]]] "+
-		"map[name:discovery.k8s.io preferredVersion:map[groupVersion:discovery.k8s.io/v1 version:v1] versions:[map[groupVersion:discovery.k8s.io/v1 version:v1]]]]" {
+		"map[name:discovery.k8s.io preferredVersion:map[groupVersion:discovery.k8s.io/v1 version:v1] versions:[map[groupVersion:discovery.k8s.io/v1 version:v1]]] "+
+		"map[name:apiextensions.k8s.io preferredVersion:map[groupVersion:apiextensions.k8s.io/v1 version:v1] versions:[map[groupVersion:apiextensions.k8s.io/v1 version:v1]]]]" {
 		t.Fatalf("/apis %v", g)
 	}
 	if ag := expect(t, do(t, h, http.MethodGet, "/apis/apps", nil), 200, ""); ag["kind"] != "APIGroup" || ag["name"] != "apps" {

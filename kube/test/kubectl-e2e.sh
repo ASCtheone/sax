@@ -164,6 +164,69 @@ check 'pod/micro created' kubectl -n demo run micro --image=nginx --overrides='{
 check '64Mi' kubectl -n demo get pod micro -o 'jsonpath={.spec.overhead.memory}'
 eventually "didn't match Pod's node affinity/selector" kubectl -n demo get pod micro -o 'jsonpath={.status.conditions[0].message}'
 check 'RuntimeClass "nope" not found' sh -c "kubectl -n demo run nope --image=nginx --overrides='{\"spec\":{\"runtimeClassName\":\"nope\"}}' 2>&1 || true"
+# custom resources: a CRD with a schema, status and scale, and printer
+# columns; its objects applied, read, patched, scaled and deleted, as
+# kubectl does them; deleting the CRD deletes them and the kind
+cat >"$work/crd.yaml" <<'YAML'
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: widgets.example.com
+spec:
+  group: example.com
+  scope: Namespaced
+  names: {plural: widgets, singular: widget, kind: Widget, shortNames: [wd]}
+  versions:
+  - name: v1
+    served: true
+    storage: true
+    schema:
+      openAPIV3Schema:
+        type: object
+        properties:
+          spec:
+            type: object
+            properties:
+              replicas: {type: integer, minimum: 0}
+              size: {type: string, default: small}
+              selector: {type: string}
+          status:
+            type: object
+            properties:
+              replicas: {type: integer}
+    subresources:
+      status: {}
+      scale: {specReplicasPath: .spec.replicas, statusReplicasPath: .status.replicas, labelSelectorPath: .spec.selector}
+    additionalPrinterColumns:
+    - {name: Size, type: string, jsonPath: .spec.size}
+    - {name: Replicas, type: integer, jsonPath: .spec.replicas}
+    - {name: Age, type: date, jsonPath: .metadata.creationTimestamp}
+YAML
+check 'customresourcedefinition.apiextensions.k8s.io/widgets.example.com created' kubectl apply -f "$work/crd.yaml"
+check 'condition met' kubectl wait --for condition=established crd/widgets.example.com --timeout=30s
+check 'widgets.example.com' kubectl get crd
+cat >"$work/widget.yaml" <<'YAML'
+apiVersion: example.com/v1
+kind: Widget
+metadata: {name: w1}
+spec: {replicas: 1, selector: app=w1}
+YAML
+check 'widget.example.com/w1 created' kubectl -n demo apply -f "$work/widget.yaml"
+check 'NAME   SIZE    REPLICAS   AGE' kubectl -n demo get widgets
+check 'w1     small   1' kubectl -n demo get wd
+check 'widget.example.com/w1 unchanged' kubectl -n demo apply -f "$work/widget.yaml"
+sed 's/replicas: 1/replicas: 2/' "$work/widget.yaml" >"$work/widget2.yaml"
+check 'widget.example.com/w1 configured' kubectl -n demo apply -f "$work/widget2.yaml"
+check 'widget.example.com/w1 patched' kubectl -n demo patch widget w1 --type=merge -p '{"spec":{"size":"large"}}'
+check 'large 2' kubectl -n demo get widget w1 -o 'jsonpath={.spec.size} {.spec.replicas}'
+check 'widget.example.com/w1 scaled' kubectl -n demo scale widget w1 --replicas=4
+check '4' kubectl -n demo get widget w1 -o 'jsonpath={.spec.replicas}'
+check 'unknown field "spec.bogus"' sh -c "kubectl -n demo patch widget w1 --type=merge -p '{\"spec\":{\"bogus\":1}}' 2>&1 || true"
+check 'Invalid value' sh -c "kubectl -n demo patch widget w1 --type=merge -p '{\"spec\":{\"replicas\":-1}}' 2>&1 || true"
+check 'widget.example.com "w1" deleted' kubectl -n demo delete widget w1
+kubectl -n demo apply -f "$work/widget.yaml" >/dev/null
+check 'customresourcedefinition.apiextensions.k8s.io "widgets.example.com" deleted' kubectl delete crd widgets.example.com
+check 'NotFound' sh -c 'kubectl -n demo get widgets 2>&1 || true'
 kill $kpid 2>/dev/null || true
 wait $kpid 2>/dev/null || true
 check 'namespace "demo" deleted' kubectl delete ns demo

@@ -14,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/util/retry"
 
@@ -25,6 +26,7 @@ import (
 type cluster struct {
 	t      *testing.T
 	client kubernetes.Interface
+	dyn    dynamic.Interface
 	ctx    context.Context
 	logs   *logs
 }
@@ -58,10 +60,17 @@ func newCluster(t *testing.T) *cluster {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &cluster{t: t, client: client, ctx: ctx, logs: &logs{}}
+	dyn, err := dynamic.NewForConfig(Config(l.DialContext))
+	if err != nil {
+		t.Fatal(err)
+	}
+	synced := make(chan struct{})
+	go func() { srv.SyncCRDs(ctx, func(string, ...any) {}); close(synced) }()
+	c := &cluster{t: t, client: client, dyn: dyn, ctx: ctx, logs: &logs{}}
 	t.Cleanup(func() {
 		cancel()
 		<-served
+		<-synced
 		st.Close()
 		if t.Failed() {
 			for _, line := range c.logs.lines {
@@ -81,7 +90,7 @@ func (c *cluster) runWith(id string, edit func(*Options)) context.CancelFunc {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		o := Options{Identity: id, Logf: c.logs.logf,
+		o := Options{Identity: id, Logf: c.logs.logf, Dynamic: c.dyn,
 			LeaseDuration: 2 * time.Second, RenewDeadline: time.Second, RetryPeriod: 100 * time.Millisecond, Workers: 2}
 		if edit != nil {
 			edit(&o)

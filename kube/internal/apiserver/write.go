@@ -183,6 +183,9 @@ func (s *Server) doCreate(r *http.Request, t target) (runtime.Object, []string, 
 	if err != nil {
 		return nil, nil, storeErr(t, m.GetName(), err)
 	}
+	if t.res == s.crdResource() {
+		s.crdWritten(kv.ModRevision)
+	}
 	out, err := t.res.decodeStored(kv)
 	return out, warns, err
 }
@@ -338,6 +341,9 @@ func (s *Server) update(t target, o writeOptions, mutate func(cur runtime.Object
 		if err != nil {
 			return nil, storeErr(t, t.name, err)
 		}
+		if t.res == s.crdResource() {
+			s.crdWritten(kv.ModRevision)
+		}
 		return t.res.decodeStored(kv)
 	}
 	return nil, storeErr(t, t.name, store.ErrConflict)
@@ -374,8 +380,18 @@ func (s *Server) delete(w http.ResponseWriter, r *http.Request, t target) {
 		s.writeObject(w, r, t.res, http.StatusOK, obj)
 		return
 	}
+	isCRD := t.res == s.crdResource()
+	if isCRD {
+		if pre, err = s.emptyCRD(t, pre, o); err != nil {
+			writeStatus(w, err)
+			return
+		}
+	}
 	o.orphan = policy == metav1.DeletePropagationOrphan
 	obj, err := s.remove(t, t.ns, t.name, pre, o)
+	if err == nil && isCRD && !o.dryRun {
+		err = s.crdDeleted(obj)
+	}
 	if err != nil {
 		writeStatus(w, err)
 		return
