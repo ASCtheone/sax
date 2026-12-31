@@ -117,9 +117,12 @@ func (s *Server) Handler() http.Handler {
 	}
 	mux.HandleFunc("GET /version", s.version)
 	mux.HandleFunc("GET /api", s.apiVersions)
+	mux.HandleFunc("GET /api/{$}", s.apiVersions) // kubectl proxy asks for /api/
 	mux.HandleFunc("GET /api/v1", s.resourceList)
 	mux.HandleFunc("GET /apis", s.groupList)
+	mux.HandleFunc("GET /apis/{$}", s.groupList)
 	mux.HandleFunc("GET /apis/{group}", s.group)
+	mux.HandleFunc("GET /apis/{group}/{$}", s.group)
 	mux.HandleFunc("GET /apis/{group}/{version}", s.resourceList)
 	mux.HandleFunc("GET /openapi/v2", s.openAPIV2)
 	mux.HandleFunc("GET /openapi/v3", s.openAPIPaths)
@@ -216,6 +219,12 @@ func (s *Server) serveResource(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h := t.res.handlers[t.sub]; h != nil {
+		if t.sub == "" && (wantsTable(r) || wantsMetadata(r)) {
+			// a kind that is never stored (a review) has no table or
+			// metadata, as in Kubernetes
+			writeStatus(w, notAcceptable(r))
+			return
+		}
 		h(s, w, r, t)
 		return
 	}
@@ -336,4 +345,10 @@ func (s *Server) Compact(ctx context.Context, interval time.Duration, logf func(
 		}
 		prev = rev
 	}
+}
+
+// notAcceptable is 406: the client asked for a form the kind hasn't.
+func notAcceptable(r *http.Request) error {
+	return apierrors.NewGenericServerResponse(http.StatusNotAcceptable, r.Method, schema.GroupResource{}, "",
+		"only the following media types are accepted: application/json, application/yaml, application/vnd.kubernetes.protobuf", 0, false)
 }

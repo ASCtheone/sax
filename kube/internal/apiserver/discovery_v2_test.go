@@ -122,4 +122,10 @@ func TestAggregatedDiscoveryDocument(t *testing.T) {
 	if m := decode(t, do(t, h, http.MethodGet, "/api", nil)); m["kind"] != "APIVersions" {
 		t.Fatalf("/api %v", m["kind"])
 	}
+	// with a trailing slash too (kubectl proxy, the discovery e2e test)
+	for path, kind := range map[string]string{"/api/": "APIVersions", "/apis/": "APIGroupList", "/apis/apps/": "APIGroup"} {
+		if m := decode(t, do(t, h, http.MethodGet, path, nil)); m["kind"] != kind {
+			t.Errorf("%s: %v, want %s", path, m["kind"], kind)
+		}
+	}
 }
