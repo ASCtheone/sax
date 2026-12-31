@@ -137,24 +137,6 @@ func TestCRDNameConflicts(t *testing.T) {
 	}
 }
 
-func TestCRDWebhookConversion(t *testing.T) {
-	s, h := testServer(t)
-	syncing(t, s)
-	crd := editCRD(func(spec map[string]any) {
-		spec["conversion"] = map[string]any{"strategy": "Webhook", "webhook": map[string]any{"conversionReviewVersions": []any{"v1"},
-			"clientConfig": map[string]any{"url": "https://convert.example.com"}}}
-	})
-	expect(t, do(t, h, http.MethodPost, crdsPath, crd), 201, "")
-	expect(t, do(t, h, http.MethodPost, "/apis/example.com/v1/namespaces/default/widgets", widget("a", nil)), 201, "")
-	m := expect(t, do(t, h, http.MethodGet, "/apis/example.com/v1beta1/namespaces/default/widgets/a", nil), 501, "")
-	if !strings.Contains(fmt.Sprint(m["message"]), "not supported yet") {
-		t.Fatalf("conversion: %v", m)
-	}
-	b := widget("b", nil)
-	b["apiVersion"] = "example.com/v1beta1"
-	expect(t, do(t, h, http.MethodPost, "/apis/example.com/v1beta1/namespaces/default/widgets", b), 501, "")
-}
-
 // TestCRDOnEveryServer is two servers on one store, as on Raft: one makes
 // a CRD, the other serves it from the store's watch.
 func TestCRDOnEveryServer(t *testing.T) {

@@ -32,9 +32,10 @@ type customKind struct {
 	// storage is the version objects are stored at; reading them at
 	// another version only rewrites apiVersion (conversion None)
 	storage string
-	// webhook: the CRD converts through a webhook, which sax k can't
-	// call yet, so only the storage version is readable
+	// webhook: the CRD converts through a webhook, which convert calls
+	// (without convert, only the storage version is readable)
 	webhook bool
+	convert func(u *unstructured.Unstructured, apiVersion string) (*unstructured.Unstructured, error)
 	// terminating: the CRD is being deleted, so it takes no new objects
 	terminating bool
 	schema      *customSchema
@@ -102,13 +103,17 @@ func (r *resource) encode(obj runtime.Object) ([]byte, error) {
 		return nil, err
 	}
 	u := obj.DeepCopyObject().(*unstructured.Unstructured)
-	u.SetAPIVersion(schema.GroupVersion{Group: r.gvk.Group, Version: r.custom.storage}.String())
+	u.SetAPIVersion(r.gvk.GroupVersion().String())
+	u, err := r.custom.toVersion(u, r.gvk.Group, r.custom.storage)
+	if err != nil {
+		return nil, err
+	}
 	return encodeStored(u)
 }
 
 // convertible is an error when objects can't be turned into version v.
 func (c *customKind) convertible(v string) error {
-	if !c.webhook || v == c.storage {
+	if !c.webhook || v == c.storage || c.convert != nil {
 		return nil
 	}
 	return apierrors.NewGenericServerResponse(http.StatusNotImplemented, "", schema.GroupResource{}, "",
@@ -123,6 +128,11 @@ func (c *customKind) fromStorage(u *unstructured.Unstructured, v string) error {
 		if err := c.convertible(v); err != nil {
 			return err
 		}
+		out, err := c.toVersion(u, gv.Group, v)
+		if err != nil {
+			return err
+		}
+		u.Object = out.Object
 	}
 	if c.schema != nil {
 		defaulting.Default(u.Object, c.schema.structural)

@@ -81,10 +81,12 @@ func (s *Server) crdFromKV(res *resource, kv store.KeyValue, logf func(string, .
 		logf("custom resource definition %s: %v", name, err)
 		return name, nil
 	}
-	rs, err := crdResources(obj.(*apiextensionsv1.CustomResourceDefinition))
+	crd := obj.(*apiextensionsv1.CustomResourceDefinition)
+	rs, err := crdResources(crd)
 	if err != nil {
 		logf("custom resource definition %s: %v", name, err)
 	}
+	s.wireConversion(crd, rs)
 	return name, rs
 }
 
