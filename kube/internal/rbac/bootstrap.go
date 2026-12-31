@@ -1,0 +1,168 @@
+package rbac
+
+import (
+	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// Labels of the bootstrap policy, as Kubernetes' (its roles carry
+// BootstrappingLabel; a ClusterRole labelled AggregateLabelPrefix+
+// "aggregate-to-view" adds its rules to view).
+const (
+	BootstrappingLabel   = "kubernetes.io/bootstrapping"
+	AggregateLabelPrefix = "rbac.authorization.k8s.io/"
+)
+
+// Groups and the node role. Kubernetes limits a node to its own pods
+// with its Node authorizer; sax k binds its nodes to a plain role
+// instead, which reaches every pod (see NodeRole).
+const (
+	NodesGroup           = "system:nodes"
+	MastersGroup         = "system:masters"
+	AuthenticatedGroup   = "system:authenticated"
+	UnauthenticatedGroup = "system:unauthenticated"
+	NodeRole             = "system:node"
+)
+
+var (
+	read  = []string{"get", "list", "watch"}
+	write = []string{"create", "delete", "deletecollection", "patch", "update"}
+	all   = append(append([]string(nil), read...), write...)
+)
+
+func rules(verbs []string, group string, resources ...string) rbacv1.PolicyRule {
+	return rbacv1.PolicyRule{Verbs: verbs, APIGroups: []string{group}, Resources: resources}
+}
+
+func paths(verbs []string, urls ...string) rbacv1.PolicyRule {
+	return rbacv1.PolicyRule{Verbs: verbs, NonResourceURLs: urls}
+}
+
+func clusterRole(name string, labels map[string]string, r ...rbacv1.PolicyRule) rbacv1.ClusterRole {
+	l := map[string]string{BootstrappingLabel: "rbac-defaults"}
+	for k, v := range labels {
+		l[k] = v
+	}
+	return rbacv1.ClusterRole{
+		TypeMeta: metav1.TypeMeta{APIVersion: rbacv1.SchemeGroupVersion.String(), Kind: "ClusterRole"},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: l,
+			Annotations: map[string]string{rbacv1.AutoUpdateAnnotationKey: "true"}},
+		Rules: r,
+	}
+}
+
+// aggregated is a role made of the roles labelled to aggregate to it.
+func aggregated(name, to string, labels map[string]string) rbacv1.ClusterRole {
+	r := clusterRole(name, labels)
+	r.AggregationRule = &rbacv1.AggregationRule{ClusterRoleSelectors: []metav1.LabelSelector{
+		{MatchLabels: map[string]string{AggregateLabelPrefix + to: "true"}}}}
+	return r
+}
+
+func aggregateTo(to string) map[string]string {
+	return map[string]string{AggregateLabelPrefix + to: "true"}
+}
+
+// ClusterRoles are the bootstrap roles, after Kubernetes' (a subset of
+// its controllers' roles: sax k's controllers are a superuser).
+func ClusterRoles() []rbacv1.ClusterRole {
+	return []rbacv1.ClusterRole{
+		clusterRole("cluster-admin", nil, rules([]string{"*"}, "*", "*"), paths([]string{"*"}, "*")),
+		clusterRole("system:discovery", nil, paths([]string{"get"}, "/api", "/api/*", "/apis", "/apis/*",
+			"/healthz", "/livez", "/openapi", "/openapi/*", "/readyz", "/version", "/version/")),
+		clusterRole("system:public-info-viewer", nil, paths([]string{"get"}, "/healthz", "/livez", "/readyz", "/version", "/version/")),
+		clusterRole("system:basic-user", nil,
+			rules([]string{"create"}, "authorization.k8s.io", "selfsubjectaccessreviews", "selfsubjectrulesreviews"),
+			rules([]string{"create"}, "authentication.k8s.io", "selfsubjectreviews")),
+		aggregated("admin", "aggregate-to-admin", nil),
+		aggregated("edit", "aggregate-to-edit", aggregateTo("aggregate-to-admin")),
+		aggregated("view", "aggregate-to-view", aggregateTo("aggregate-to-edit")),
+		clusterRole("system:aggregate-to-admin", aggregateTo("aggregate-to-admin"),
+			rules([]string{"create"}, "authorization.k8s.io", "localsubjectaccessreviews"),
+			rules(all, rbacv1.GroupName, "rolebindings", "roles")),
+		clusterRole("system:aggregate-to-edit", aggregateTo("aggregate-to-edit"), editRules()...),
+		clusterRole("system:aggregate-to-view", aggregateTo("aggregate-to-view"), viewRules()...),
+		clusterRole(NodeRole, nil, nodeRules()...),
+	}
+}
+
+func viewRules() []rbacv1.PolicyRule {
+	return []rbacv1.PolicyRule{
+		rules(read, "", "configmaps", "endpoints", "persistentvolumeclaims", "persistentvolumeclaims/status", "pods",
+			"replicationcontrollers", "replicationcontrollers/scale", "serviceaccounts", "services", "services/status",
+			"bindings", "events", "limitranges", "namespaces/status", "pods/log", "pods/status",
+			"replicationcontrollers/status", "resourcequotas", "resourcequotas/status", "namespaces"),
+		rules(read, "discovery.k8s.io", "endpointslices"),
+		rules(read, "apps", "controllerrevisions", "daemonsets", "daemonsets/status", "deployments", "deployments/scale",
+			"deployments/status", "replicasets", "replicasets/scale", "replicasets/status", "statefulsets",
+			"statefulsets/scale", "statefulsets/status"),
+		rules(read, "autoscaling", "horizontalpodautoscalers", "horizontalpodautoscalers/status"),
+		rules(read, "batch", "cronjobs", "cronjobs/status", "jobs", "jobs/status"),
+		rules(read, "policy", "poddisruptionbudgets", "poddisruptionbudgets/status"),
+		rules(read, "networking.k8s.io", "ingresses", "ingresses/status", "networkpolicies"),
+	}
+}
+
+func editRules() []rbacv1.PolicyRule {
+	return []rbacv1.PolicyRule{
+		rules(read, "", "pods/attach", "pods/exec", "pods/portforward", "pods/proxy", "secrets", "services/proxy"),
+		rules([]string{"impersonate"}, "", "serviceaccounts"),
+		rules(write, "", "pods", "pods/attach", "pods/exec", "pods/portforward", "pods/proxy"),
+		rules([]string{"create"}, "", "pods/eviction", "serviceaccounts/token"),
+		rules(write, "", "configmaps", "events", "persistentvolumeclaims", "replicationcontrollers",
+			"replicationcontrollers/scale", "secrets", "serviceaccounts", "services", "services/proxy"),
+		rules(write, "apps", "daemonsets", "deployments", "deployments/rollback", "deployments/scale", "replicasets",
+			"replicasets/scale", "statefulsets", "statefulsets/scale"),
+		rules(write, "autoscaling", "horizontalpodautoscalers"),
+		rules(write, "batch", "cronjobs", "jobs"),
+		rules(write, "networking.k8s.io", "ingresses", "networkpolicies"),
+		rules(write, "policy", "poddisruptionbudgets"),
+	}
+}
+
+// nodeRules are what a node's agent does: its node, its lease, the pods
+// (every node's: there is no Node authorizer) and their status, what
+// pods use (ConfigMaps, Secrets, claims and volumes, runtime classes,
+// service account tokens), and what its proxy, DNS, Ingress and
+// network policies follow.
+func nodeRules() []rbacv1.PolicyRule {
+	return []rbacv1.PolicyRule{
+		rules([]string{"create", "get", "list", "watch", "patch", "update"}, "", "nodes"),
+		rules([]string{"patch", "update"}, "", "nodes/status", "pods/status"),
+		rules([]string{"get", "list", "watch", "delete"}, "", "pods"),
+		rules(read, "", "configmaps", "secrets", "services", "endpoints", "namespaces", "persistentvolumeclaims"),
+		rules([]string{"get", "list", "watch", "delete"}, "", "persistentvolumes"),
+		rules([]string{"create"}, "", "serviceaccounts/token"),
+		rules([]string{"create", "patch", "update"}, "", "events"),
+		rules([]string{"create", "get", "list", "watch", "patch", "update", "delete"}, "coordination.k8s.io", "leases"),
+		rules(read, "discovery.k8s.io", "endpointslices"),
+		rules(read, "node.k8s.io", "runtimeclasses"),
+		rules(read, "networking.k8s.io", "ingresses", "ingressclasses", "networkpolicies"),
+		rules(read, "storage.k8s.io", "storageclasses"),
+	}
+}
+
+func binding(name, role string, subjects ...rbacv1.Subject) rbacv1.ClusterRoleBinding {
+	return rbacv1.ClusterRoleBinding{
+		TypeMeta: metav1.TypeMeta{APIVersion: rbacv1.SchemeGroupVersion.String(), Kind: "ClusterRoleBinding"},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{BootstrappingLabel: "rbac-defaults"},
+			Annotations: map[string]string{rbacv1.AutoUpdateAnnotationKey: "true"}},
+		RoleRef:  rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: role},
+		Subjects: subjects,
+	}
+}
+
+func group(name string) rbacv1.Subject {
+	return rbacv1.Subject{Kind: rbacv1.GroupKind, APIGroup: rbacv1.GroupName, Name: name}
+}
+
+// ClusterRoleBindings are the bootstrap bindings.
+func ClusterRoleBindings() []rbacv1.ClusterRoleBinding {
+	return []rbacv1.ClusterRoleBinding{
+		binding("cluster-admin", "cluster-admin", group(MastersGroup)),
+		binding("system:discovery", "system:discovery", group(AuthenticatedGroup)),
+		binding("system:basic-user", "system:basic-user", group(AuthenticatedGroup)),
+		binding("system:public-info-viewer", "system:public-info-viewer", group(AuthenticatedGroup), group(UnauthenticatedGroup)),
+		binding(NodeRole, NodeRole, group(NodesGroup)),
+	}
+}

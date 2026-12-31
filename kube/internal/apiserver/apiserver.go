@@ -72,6 +72,8 @@ type Server struct {
 	authorizer     Authorizer
 	admitters      []Admitter
 	metrics        metricsStore // the nodes' and pods' usage, scraped
+	// saTokens issues and checks service account tokens, once enabled
+	saTokens *ServiceAccountTokens
 }
 
 // New is a server on st.
@@ -126,7 +128,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeStatus(w, apierrors.NewNotFound(schema.GroupResource{}, ""))
 	})
-	return mux
+	return s.impersonation(s.authorizePaths(mux))
 }
 
 func (s *Server) version(w http.ResponseWriter, _ *http.Request) {
@@ -197,6 +199,10 @@ func (s *Server) serveResource(w http.ResponseWriter, r *http.Request) {
 	}
 	if t.res.serve != nil {
 		t.res.serve(s, w, r, t)
+		return
+	}
+	if h := t.res.handlers[t.sub]; h != nil {
+		h(s, w, r, t)
 		return
 	}
 	q := r.URL.Query()

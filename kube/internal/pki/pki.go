@@ -70,6 +70,9 @@ func (p *PKI) Ensure(hosts []string) error {
 	if err != nil {
 		return err
 	}
+	if err := p.ensureSAKey(); err != nil {
+		return err
+	}
 	hosts = append(append(slices.Clone(hosts), "localhost", "127.0.0.1", "::1"), APIServerNames...)
 	slices.Sort(hosts)
 	hosts = slices.Compact(hosts)

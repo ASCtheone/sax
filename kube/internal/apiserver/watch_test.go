@@ -184,6 +184,7 @@ func TestDiscovery(t *testing.T) {
 		t.Fatalf("/api %v", v)
 	}
 	g := expect(t, do(t, h, http.MethodGet, "/apis", nil), 200, "")
+	// the built-in groups first, then the registered ones (RBAC's...)
 	if g["kind"] != "APIGroupList" || !strings.HasPrefix(fmt.Sprint(g["groups"]), "[map[name:apps preferredVersion:map[groupVersion:apps/v1 version:v1] versions:[map[groupVersion:apps/v1 version:v1]]] "+
 		"map[name:batch preferredVersion:map[groupVersion:batch/v1 version:v1] versions:[map[groupVersion:batch/v1 version:v1]]] "+
 		"map[name:policy preferredVersion:map[groupVersion:policy/v1 version:v1] versions:[map[groupVersion:policy/v1 version:v1]]] "+
@@ -191,7 +192,7 @@ func TestDiscovery(t *testing.T) {
 		"map[name:node.k8s.io preferredVersion:map[groupVersion:node.k8s.io/v1 version:v1] versions:[map[groupVersion:node.k8s.io/v1 version:v1]]] "+
 		"map[name:storage.k8s.io preferredVersion:map[groupVersion:storage.k8s.io/v1 version:v1] versions:[map[groupVersion:storage.k8s.io/v1 version:v1]]] "+
 		"map[name:networking.k8s.io preferredVersion:map[groupVersion:networking.k8s.io/v1 version:v1] versions:[map[groupVersion:networking.k8s.io/v1 version:v1]]] "+
-		"map[name:discovery.k8s.io preferredVersion:map[groupVersion:discovery.k8s.io/v1 version:v1] versions:[map[groupVersion:discovery.k8s.io/v1 version:v1]]]") { // the built-in groups first
+		"map[name:discovery.k8s.io preferredVersion:map[groupVersion:discovery.k8s.io/v1 version:v1] versions:[map[groupVersion:discovery.k8s.io/v1 version:v1]]]") {
 		t.Fatalf("/apis %v", g)
 	}
 	if ag := expect(t, do(t, h, http.MethodGet, "/apis/apps", nil), 200, ""); ag["kind"] != "APIGroup" || ag["name"] != "apps" {
@@ -212,7 +213,7 @@ func TestDiscovery(t *testing.T) {
 		"nodes Node false [no] <nil>;nodes/status Node false <nil> <nil>;secrets Secret true <nil> <nil>;"+
 		"persistentvolumes PersistentVolume false [pv] <nil>;persistentvolumes/status PersistentVolume false <nil> <nil>;"+
 		"persistentvolumeclaims PersistentVolumeClaim true [pvc] <nil>;persistentvolumeclaims/status PersistentVolumeClaim true <nil> <nil>;"+
-		"services Service true [svc] [all];services/status Service true <nil> <nil>;serviceaccounts ServiceAccount true [sa] <nil>" {
+		"services Service true [svc] [all];services/status Service true <nil> <nil>;serviceaccounts ServiceAccount true [sa] <nil>;serviceaccounts/token TokenRequest true <nil> <nil>" {
 		t.Fatalf("/api/v1 %v", got)
 	}
 	if got := resources("/apis/apps/v1"); got != "deployments Deployment true [deploy] [all];deployments/status Deployment true <nil> <nil>;deployments/scale Scale true <nil> <nil>;"+

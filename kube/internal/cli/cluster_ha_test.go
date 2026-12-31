@@ -16,6 +16,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	"github.com/asc/sax/kube/internal/agent"
+	"github.com/asc/sax/kube/internal/pki"
 )
 
 func freePort(t *testing.T, ip string) string {
@@ -107,6 +108,11 @@ func TestJoinControlPlane(t *testing.T) {
 	ca2, _ := os.ReadFile(filepath.Join(ne.DataDir, "pki", "ca.crt"))
 	if string(ca1) != string(ca2) {
 		t.Fatal("the servers have different CAs")
+	}
+	sa1, _ := os.ReadFile(filepath.Join(e.DataDir, "pki", pki.SAKey))
+	sa2, _ := os.ReadFile(filepath.Join(ne.DataDir, "pki", pki.SAKey))
+	if len(sa1) == 0 || string(sa1) != string(sa2) {
+		t.Fatal("the servers have different service-account keys")
 	}
 	// what one server is told, the other answers
 	c1, c2 := adminClient(t, e.DataDir), adminClient(t, ne.DataDir)

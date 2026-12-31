@@ -205,12 +205,12 @@ func mounts(p *corev1.Pod, c *corev1.Container, claims map[string]string) ([]str
 			if src == "" {
 				return nil, nil, fmt.Errorf("volume %q: its claim has no volume", v.Name)
 			}
-		case v.EmptyDir != nil, v.ConfigMap != nil, v.Secret != nil:
+		case v.EmptyDir != nil, v.ConfigMap != nil, v.Secret != nil, v.Projected != nil, v.DownwardAPI != nil:
 		default:
-			return nil, nil, fmt.Errorf("volume %q: only emptyDir, hostPath, configMap, secret and persistentVolumeClaim volumes are supported yet", v.Name)
+			return nil, nil, fmt.Errorf("volume %q: only emptyDir, hostPath, configMap, secret, projected, downwardAPI and persistentVolumeClaim volumes are supported yet", v.Name)
 		}
 		bind := src + ":" + m.MountPath
-		if m.ReadOnly || v.ConfigMap != nil || v.Secret != nil || v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ReadOnly {
+		if m.ReadOnly || v.ConfigMap != nil || v.Secret != nil || v.Projected != nil || v.DownwardAPI != nil || v.PersistentVolumeClaim != nil && v.PersistentVolumeClaim.ReadOnly {
 			bind += ":ro"
 		}
 		binds = append(binds, bind)

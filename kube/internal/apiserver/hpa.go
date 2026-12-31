@@ -128,8 +128,8 @@ func validateHPA(h *autoscalingv2.HorizontalPodAutoscaler) field.ErrorList {
 		errs = append(errs, validateMetric(m, spec.Child("metrics").Index(i))...)
 	}
 	if b := h.Spec.Behavior; b != nil {
-		errs = append(errs, validateRules(b.ScaleUp, spec.Child("behavior", "scaleUp"))...)
-		errs = append(errs, validateRules(b.ScaleDown, spec.Child("behavior", "scaleDown"))...)
+		errs = append(errs, validateScalingRules(b.ScaleUp, spec.Child("behavior", "scaleUp"))...)
+		errs = append(errs, validateScalingRules(b.ScaleDown, spec.Child("behavior", "scaleDown"))...)
 	}
 	return errs
 }
@@ -189,7 +189,7 @@ const (
 	maxPolicyPeriod        = 1800
 )
 
-func validateRules(r *autoscalingv2.HPAScalingRules, p *field.Path) field.ErrorList {
+func validateScalingRules(r *autoscalingv2.HPAScalingRules, p *field.Path) field.ErrorList {
 	if r == nil {
 		return nil
 	}
