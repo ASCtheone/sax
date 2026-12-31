@@ -182,6 +182,12 @@ func TestUsagePair(t *testing.T) {
 	if _, ok := u.next(usagePoint{cpu: 1, at: at.Add(8 * time.Second)}).rate(); ok {
 		t.Error("a rate across a restart")
 	}
+	// a node's failure is news once, until it changes or it works again
+	var m metricsStore
+	down := fmt.Errorf("refused")
+	if !m.newFailure("n", down) || m.newFailure("n", down) || m.newFailure("n", nil) || !m.newFailure("n", down) {
+		t.Error("failures logged more than once, or not again after working")
+	}
 }
 
 func TestParsePromText(t *testing.T) {

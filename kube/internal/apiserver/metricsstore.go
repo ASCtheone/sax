@@ -76,6 +76,25 @@ type metricsStore struct {
 	nodes map[string]*nodeUsage
 	// asked is when the metrics API was last asked, for a follower
 	asked time.Time
+	// failing is each node's last scrape error, logged once
+	failing map[string]string
+}
+
+// newFailure records node's scrape error (nil: it worked), and is
+// whether it is a new one, to log.
+func (m *metricsStore) newFailure(node string, err error) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	msg := ""
+	if err != nil {
+		msg = err.Error()
+	}
+	if m.failing == nil {
+		m.failing = map[string]string{}
+	}
+	changed := m.failing[node] != msg
+	m.failing[node] = msg
+	return changed && err != nil
 }
 
 // record adds node's scrape, taken at now: containers it no longer has

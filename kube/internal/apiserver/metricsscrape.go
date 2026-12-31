@@ -75,8 +75,10 @@ func (s *Server) scrapeNodes(ctx context.Context, logf func(string, ...any)) {
 		}
 		wg.Go(func() {
 			sc, err := s.scrapeNode(ctx, n)
-			if err != nil {
+			if s.metrics.newFailure(n.Name, err) {
 				logf("metrics: scrape node %s: %v", n.Name, err)
+			}
+			if err != nil {
 				return
 			}
 			s.metrics.record(n.Name, sc, s.now())
