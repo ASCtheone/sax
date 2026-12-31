@@ -75,13 +75,47 @@ func (s *Server) deleteNamespace(t target, pre *metav1.Preconditions, o writeOpt
 			return nil, apierrors.NewInternalError(err)
 		}
 	}
-	if err := s.emptyNamespace(t.name); err != nil {
+	if _, err := s.finishNamespace(t.name); err != nil {
 		return nil, err
 	}
-	if _, err := s.st.Delete(t.res.key("", t.name), 0); err != nil && !errors.Is(err, store.ErrNotFound) {
-		return nil, storeErr(t, t.name, err)
-	}
 	return cur, nil
+}
+
+// finishNamespace empties terminating namespace name, pods first, and
+// deletes it: done is false while pods with finalizers remain (a write
+// that finalizes the last one calls it again).
+func (s *Server) finishNamespace(name string) (done bool, err error) {
+	kv, err := s.st.Get(s.namespaces.key("", name))
+	if errors.Is(err, store.ErrNotFound) {
+		return true, nil
+	}
+	if err != nil {
+		return false, apierrors.NewInternalError(err)
+	}
+	obj, err := s.namespaces.decodeStored(kv)
+	if err != nil {
+		return false, apierrors.NewInternalError(err)
+	}
+	if obj.(*corev1.Namespace).DeletionTimestamp == nil {
+		return false, nil
+	}
+	stay, err := s.podsFirst(name)
+	if err != nil {
+		return false, err
+	}
+	if stay > 0 {
+		if err := s.contentRemains(name, stay); err != nil && !errors.Is(err, store.ErrConflict) {
+			return false, apierrors.NewInternalError(err)
+		}
+		return false, nil
+	}
+	if err := s.emptyNamespace(name); err != nil {
+		return false, err
+	}
+	if _, err := s.st.Delete(s.namespaces.key("", name), 0); err != nil && !errors.Is(err, store.ErrNotFound) {
+		return false, apierrors.NewInternalError(err)
+	}
+	return true, nil
 }
 
 // emptyNamespace deletes every object in namespace ns.
