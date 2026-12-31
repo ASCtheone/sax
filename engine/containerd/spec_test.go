@@ -42,6 +42,20 @@ func TestSpecOpts(t *testing.T) {
 	}
 }
 
+func TestSpecSysctls(t *testing.T) {
+	s := applySpec(t, specOpts(saxc.CreateSpec{Path: "/x", Sysctls: map[string]string{"kernel.shm_rmid_forced": "1"}}))
+	if s.Linux.Sysctl["kernel.shm_rmid_forced"] != "1" {
+		t.Fatalf("sysctls %v", s.Linux.Sysctl)
+	}
+	if s = applySpec(t, specOpts(saxc.CreateSpec{Path: "/x"})); len(s.Linux.Sysctl) != 0 {
+		t.Fatalf("sysctls without any: %v", s.Linux.Sysctl)
+	}
+	bare := &oci.Spec{}
+	if err := withSysctls(map[string]string{"a": "b"})(context.Background(), nil, &containers.Container{}, bare); err != nil || bare.Linux.Sysctl["a"] != "b" {
+		t.Fatalf("a spec without Linux: %v %+v", err, bare.Linux)
+	}
+}
+
 // dockerd mounts nothing on /run: images ship files there (mariadb's
 // /run/mysqld); containerd's default spec has a tmpfs on it.
 func TestSpecNoRunTmpfs(t *testing.T) {

@@ -39,6 +39,7 @@ type CreateSpec struct {
 	// generated /etc files bind-mounted into the container ("" = none)
 	HostsFile, ResolvFile, HostnameFile string
 	CapAdd, CapDrop                     []string
+	Sysctls                             map[string]string // namespaced kernel parameters (--sysctl)
 	Labels                              map[string]string
 	Mounts                              []MountSpec           // parents before children
 	Resources                           *specs.LinuxResources // cgroup limits; nil: none

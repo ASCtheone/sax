@@ -59,6 +59,9 @@ func specOpts(s saxc.CreateSpec) []oci.SpecOpts {
 		opts = append(opts, oci.WithPrivileged, oci.WithAllDevicesAllowed, oci.WithHostDevices)
 	}
 	opts = append(opts, withResources(s.Resources))
+	if len(s.Sysctls) > 0 {
+		opts = append(opts, withSysctls(s.Sysctls))
+	}
 	if s.VMSandbox != "" { // the VM runtime runs a pod's containers in one VM
 		opts = append(opts, oci.WithAnnotations(map[string]string{saxc.VMSandboxAnnotation: s.VMSandbox}))
 	}
@@ -70,6 +73,23 @@ func specOpts(s saxc.CreateSpec) []oci.SpecOpts {
 		return append(opts, failOpt(err))
 	}
 	return append(opts, sec...)
+}
+
+// withSysctls sets the container's namespaced kernel parameters, which
+// the runtime writes once in its namespaces (--sysctl).
+func withSysctls(sysctls map[string]string) oci.SpecOpts {
+	return func(_ context.Context, _ oci.Client, _ *containers.Container, s *specs.Spec) error {
+		if s.Linux == nil {
+			s.Linux = &specs.Linux{}
+		}
+		if s.Linux.Sysctl == nil {
+			s.Linux.Sysctl = map[string]string{}
+		}
+		for k, v := range sysctls {
+			s.Linux.Sysctl[k] = v
+		}
+		return nil
+	}
 }
 
 // failOpt fails creating the spec with err.
