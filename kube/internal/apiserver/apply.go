@@ -73,6 +73,9 @@ func (s *Server) applyPatch(t target, doc []byte, o writeOptions) (*unstructured
 	if tm.APIVersion == "" || tm.Kind == "" {
 		return nil, nil, apierrors.NewBadRequest("the apply patch must set apiVersion and kind")
 	}
+	if err := strictTyped(t.res, doc, o.fv); err != nil {
+		return nil, nil, err
+	}
 	// decoded for its unknown and duplicate fields, which it reports
 	_, warns, err := t.res.decodeObject(doc, o.fv)
 	if err != nil {
@@ -107,6 +110,10 @@ func (s *Server) doApply(r *http.Request, t target, pt types.PatchType, force bo
 	if err != nil {
 		return nil, 0, nil, err
 	}
+	yamlWarns, err := strictYAML(body, pt, o.fv)
+	if err != nil {
+		return nil, 0, nil, err
+	}
 	doc, err := applyBody(body, pt)
 	if err != nil {
 		return nil, 0, nil, err
@@ -115,6 +122,7 @@ func (s *Server) doApply(r *http.Request, t target, pt types.PatchType, force bo
 	if err != nil {
 		return nil, 0, nil, err
 	}
+	warns = append(yamlWarns, warns...)
 	sub := t.sub
 	fm, err := t.res.fieldManager(sub)
 	if err != nil {
@@ -143,6 +151,40 @@ func (s *Server) doApply(r *http.Request, t target, pt types.PatchType, force bo
 		}
 	}
 	return nil, 0, nil, storeErr(t, t.name, store.ErrConflict)
+}
+
+// strictYAML finds a YAML apply patch's duplicate keys, which YAMLToJSON
+// drops: refused (Strict) or warnings (Warn), as Kubernetes reports them.
+func strictYAML(body []byte, pt types.PatchType, fv fieldValidation) ([]string, error) {
+	if pt != types.ApplyYAMLPatchType || fv == validateIgnore {
+		return nil, nil
+	}
+	if err := sigsyaml.UnmarshalStrict(body, &map[string]any{}); err != nil {
+		if fv == validateStrict {
+			return nil, apierrors.NewBadRequest("error strict decoding YAML: " + err.Error())
+		}
+		return []string{err.Error()}, nil
+	}
+	return nil, nil
+}
+
+// strictTyped refuses, for Strict, a custom resource's apply patch with
+// fields its schema doesn't declare, as Kubernetes' field manager does
+// ("PATH: field not declared in schema"), before they are pruned.
+func strictTyped(res *resource, doc []byte, fv fieldValidation) error {
+	if res.custom == nil || res.custom.types == nil || fv != validateStrict {
+		return nil
+	}
+	var m map[string]any
+	if err := sigsjson.UnmarshalCaseSensitivePreserveInts(doc, &m); err != nil {
+		return apierrors.NewBadRequest("decode the apply patch: " + err.Error())
+	}
+	u := &unstructured.Unstructured{Object: m}
+	if _, err := res.custom.types.ObjectToTyped(u); err != nil {
+		return apierrors.NewBadRequest(fmt.Sprintf("failed to create typed patch object (%s; %s): %v",
+			types.NamespacedName{Namespace: u.GetNamespace(), Name: u.GetName()}, u.GroupVersionKind(), err))
+	}
+	return nil
 }
 
 // applyErr is an apply's error as an API error: a conflict's own (409
