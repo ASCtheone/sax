@@ -87,7 +87,7 @@ func TestVMSpecs(t *testing.T) {
 	if sb.Isolation != "vm" || sb.IpcMode != ipcShareable || sb.NanoCPUs != 2_000_000_000 || sb.Memory != 100<<20 || sb.NetworkMode != "pods" {
 		t.Fatalf("sandbox %+v", sb)
 	}
-	m := vmMember(ContainerSpec{NetworkMode: "container:x", IpcMode: "container:x", Memory: 5})
+	m := vmMember(ContainerSpec{NetworkMode: "container:x", IpcMode: "container:x", Resources: Resources{Memory: 5}})
 	if m.Isolation != "vm" || m.NetworkMode != "container:x" || m.IpcMode != "container:x" || m.Memory != 5 {
 		t.Fatalf("member %+v", m)
 	}

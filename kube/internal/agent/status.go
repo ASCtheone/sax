@@ -42,11 +42,13 @@ func (w *worker) containerStatus(p *corev1.Pod, c *corev1.Container, r *run, ini
 			reason = "PodInitializing"
 		}
 		cs.State.Waiting = &corev1.ContainerStateWaiting{Reason: reason}
+		w.statusResources(&cs, c, nil)
 		if wt, ok := w.waiting[c.Name]; ok {
 			cs.State.Waiting = &wt
 		}
 		return cs
 	}
+	w.statusResources(&cs, c, r)
 	cs.RestartCount = int32(r.attempt)
 	cs.ContainerID, cs.ImageID = containerID(r.id), r.state.ImageID
 	if r.previous != nil {
@@ -119,12 +121,20 @@ func (w *worker) status(p *corev1.Pod) corev1.PodStatus {
 		cond.Reason, cond.Message, cond.ObservedGeneration = c.Reason, c.Message, p.Generation
 		st.Conditions = append(st.Conditions, cond)
 	}
+	if !w.terminal(p) {
+		for _, c := range w.resizeConditions(p) {
+			cond := condition(p, c.Type, true, w.a.now())
+			cond.Reason, cond.Message, cond.ObservedGeneration = c.Reason, c.Message, p.Generation
+			st.Conditions = append(st.Conditions, cond)
+		}
+	}
 	return st
 }
 
 // kubeletCondition are the pod conditions the agent owns.
 var kubeletCondition = map[corev1.PodConditionType]bool{corev1.PodReadyToStartContainers: true,
-	corev1.PodInitialized: true, corev1.ContainersReady: true, corev1.PodReady: true}
+	corev1.PodInitialized: true, corev1.ContainersReady: true, corev1.PodReady: true,
+	corev1.PodResizePending: true, corev1.PodResizeInProgress: true}
 
 // podConditions are the conditions the agent owns, with kubelet's reasons:
 // the init containers not done, the containers not ready, a pod that

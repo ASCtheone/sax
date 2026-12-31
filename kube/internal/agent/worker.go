@@ -27,6 +27,9 @@ type run struct {
 	msgRead bool
 	// previous is the run before, while it is kept (for its exit)
 	previous *ContainerState
+	// applied is the resources its container has (nil: not known, as
+	// for a run adopted after the agent restarted)
+	applied *corev1.ResourceRequirements
 }
 
 // worker runs one pod: its sandbox, init containers and containers.
@@ -53,11 +56,20 @@ type worker struct {
 	mountErr string
 	// hostNet: the pod is on the node's network, its IP the node's
 	hostNet bool
+	// alloc is the resources allocated to each container (resize.go),
+	// and resize how the pod's resize stands
+	alloc  map[string]corev1.ResourceRequirements
+	resize resizeState
 }
 
 func newWorker(a *Agent, uid types.UID) *worker {
-	return &worker{a: a, uid: uid, vol: newVolumes(a.engine, a.objs, a.allocatable), inits: map[string]*run{}, main: map[string]*run{}, eph: map[string]*run{},
-		waiting: map[string]corev1.ContainerStateWaiting{}, backoff: map[string]time.Time{}}
+	w := &worker{a: a, uid: uid, vol: newVolumes(a.engine, a.objs, a.allocatable), inits: map[string]*run{}, main: map[string]*run{}, eph: map[string]*run{},
+		waiting: map[string]corev1.ContainerStateWaiting{}, backoff: map[string]time.Time{}, alloc: map[string]corev1.ResourceRequirements{}}
+	w.vol.pull = func(ctx context.Context, image string, policy corev1.PullPolicy) error {
+		_, err := a.ensureImage(ctx, image, policy, nil)
+		return err
+	}
+	return w
 }
 
 // adopt takes over the pod's containers the engine has (after the agent
@@ -192,6 +204,9 @@ func (w *worker) step(ctx context.Context, p *corev1.Pod) error {
 	}
 	if w.sandbox == nil || !w.sandbox.state.Running {
 		return nil
+	}
+	if err := w.actuate(ctx, p); err != nil {
+		return err
 	}
 	if !w.initsDone(p) {
 		return w.stepInits(ctx, p)
@@ -366,6 +381,8 @@ func (w *worker) start(ctx context.Context, p *corev1.Pod, c *corev1.Container, 
 		roots[name] = dir
 	}
 	spec, err := containerSpec(ctx, w.a.objs, withHostIP(p, w.a.hostIP()), c, w.sandbox.id, w.podIP(), attempt, init, w.a.allocatable(), roots)
+	res := w.allocated(c)
+	spec.Resources = cgroupResources(res)
 	if w.vm {
 		spec = vmMember(spec) // in the sandbox's VM
 	}
@@ -414,7 +431,7 @@ func (w *worker) start(ctx context.Context, p *corev1.Pod, c *corev1.Container, 
 	if err != nil {
 		return err
 	}
-	r := &run{id: id, attempt: attempt, state: st, probes: newProber(c), msgFile: msgFile}
+	r := &run{id: id, attempt: attempt, state: st, probes: newProber(c), msgFile: msgFile, applied: &res}
 	if old != nil {
 		prev := old.state
 		r.previous = &prev
