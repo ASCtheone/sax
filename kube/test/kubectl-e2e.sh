@@ -43,7 +43,20 @@ eventually() { # eventually WANT CMD...: CMD's output comes to contain WANT
 # as the node would
 kubelet() {
 	ip=2
+	beat=0
 	while :; do
+		# node-1's heartbeat, as a kubelet renews its lease: else the node
+		# goes NotReady 40s in, however long the steps before take
+		if [ "$beat" -le 0 ]; then
+			kubectl apply -f - >/dev/null 2>&1 <<LEASE || true
+apiVersion: coordination.k8s.io/v1
+kind: Lease
+metadata: {name: node-1, namespace: kube-node-lease}
+spec: {holderIdentity: node-1, leaseDurationSeconds: 40, renewTime: "$(date -u +%Y-%m-%dT%H:%M:%S.000000Z)"}
+LEASE
+			beat=30
+		fi
+		beat=$((beat - 1))
 		for p in $(kubectl -n "$1" get pods -o 'jsonpath={range .items[?(@.metadata.deletionTimestamp)]}{.metadata.name}{" "}{end}' 2>/dev/null); do
 			kubectl -n "$1" delete pod "$p" --grace-period=0 --force >/dev/null 2>&1 || true
 		done
