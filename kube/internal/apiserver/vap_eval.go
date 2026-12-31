@@ -100,11 +100,16 @@ func failureMessage(v admissionregistrationv1.Validation, msgs []plugincel.Evalu
 // policy takes none (or the binding names none), none when they are
 // missing and the binding allows that.
 func (pa *policyAdmission) params(p *admissionregistrationv1.ValidatingAdmissionPolicy, b *admissionregistrationv1.ValidatingAdmissionPolicyBinding, reqNS string) ([]runtime.Object, error) {
-	pk, ref := p.Spec.ParamKind, b.Spec.ParamRef
+	return policyParams(pa.s, p.Spec.ParamKind, b.Spec.ParamRef, reqNS)
+}
+
+// policyParams is the params ref gives a policy of paramKind pk (a
+// validating or mutating one).
+func policyParams(s *Server, pk *admissionregistrationv1.ParamKind, ref *admissionregistrationv1.ParamRef, reqNS string) ([]runtime.Object, error) {
 	if pk == nil || ref == nil {
 		return []runtime.Object{nil}, nil
 	}
-	res := pa.s.kindResource(schema.FromAPIVersionAndKind(pk.APIVersion, pk.Kind))
+	res := s.kindResource(schema.FromAPIVersionAndKind(pk.APIVersion, pk.Kind))
 	if res == nil {
 		return nil, fmt.Errorf("paramKind kind `%v` not known", pk.String())
 	}
@@ -119,7 +124,7 @@ func (pa *policyAdmission) params(p *admissionregistrationv1.ValidatingAdmission
 	case ref.Namespace != "":
 		return nil, errors.New("paramRef.namespace must not be provided for a cluster-scoped `paramKind`")
 	}
-	params, err := pa.readParams(res, ns, ref)
+	params, err := readParams(s, res, ns, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -131,9 +136,9 @@ func (pa *policyAdmission) params(p *admissionregistrationv1.ValidatingAdmission
 
 // readParams reads params from the store, by name or by selector: they
 // are read at each write, so a param made just before is seen.
-func (pa *policyAdmission) readParams(res *resource, ns string, ref *admissionregistrationv1.ParamRef) ([]runtime.Object, error) {
+func readParams(s *Server, res *resource, ns string, ref *admissionregistrationv1.ParamRef) ([]runtime.Object, error) {
 	if ref.Name != "" {
-		kv, err := pa.s.st.Get(res.key(ns, ref.Name))
+		kv, err := s.st.Get(res.key(ns, ref.Name))
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, nil
 		}
@@ -150,7 +155,7 @@ func (pa *policyAdmission) readParams(res *resource, ns string, ref *admissionre
 	if err != nil {
 		return nil, err
 	}
-	l, err := pa.s.st.List(res.prefix(ns), store.ListOptions{})
+	l, err := s.st.List(res.prefix(ns), store.ListOptions{})
 	if err != nil {
 		return nil, err
 	}

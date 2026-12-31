@@ -18,9 +18,10 @@ import (
 	"k8s.io/apiserver/pkg/warning"
 )
 
-// EnableAdmissionPolicies turns ValidatingAdmissionPolicies on (before
-// the server serves): every write is checked by the policies bound to
-// it, which the server follows from the store until ctx ends.
+// EnableAdmissionPolicies turns Mutating- and ValidatingAdmissionPolicies
+// on (before the server serves): every write is changed and checked by
+// the policies bound to it, which the server follows from the store
+// until ctx ends.
 func (s *Server) EnableAdmissionPolicies(ctx context.Context, logf func(string, ...any)) error {
 	cache := newPolicyCache(s, logf)
 	rev, err := cache.list()
@@ -28,6 +29,13 @@ func (s *Server) EnableAdmissionPolicies(ctx context.Context, logf func(string, 
 		return err
 	}
 	go cache.follow(ctx, rev)
+	mcache := newMutatingPolicyCache(s, logf)
+	if rev, err = mcache.list(); err != nil {
+		return err
+	}
+	go mcache.follow(ctx, rev)
+	// mutating policies mutate before the validating ones validate
+	s.AddAdmitter(newMutatingPolicyAdmission(s, mcache, logf))
 	s.AddAdmitter(newPolicyAdmission(s, cache, logf))
 	return nil
 }
