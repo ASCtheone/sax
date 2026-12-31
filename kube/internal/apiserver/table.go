@@ -66,13 +66,9 @@ func (s *Server) table(res *resource, objs []runtime.Object, includeObject strin
 		var embed any
 		switch includeObject {
 		case "", string(metav1.IncludeMetadata):
-			pom := &metav1.PartialObjectMetadata{TypeMeta: metav1.TypeMeta{Kind: "PartialObjectMetadata", APIVersion: "meta.k8s.io/v1"}}
-			if a, ok := obj.(metav1.ObjectMetaAccessor); ok {
-				if om, ok := a.GetObjectMeta().(*metav1.ObjectMeta); ok {
-					om.DeepCopyInto(&pom.ObjectMeta)
-				}
-			} else { // unstructured
-				pom.ObjectMeta = meta.AsPartialObjectMetadata(m).ObjectMeta
+			pom, err := partialMetadata(obj)
+			if err != nil {
+				return nil, apierrors.NewInternalError(err)
 			}
 			embed = pom
 		case string(metav1.IncludeObject):

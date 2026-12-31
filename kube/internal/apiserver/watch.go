@@ -81,7 +81,7 @@ func (s *Server) watch(w http.ResponseWriter, r *http.Request, t target) {
 		}
 	}
 	events, err := s.st.Watch(ctx, t.res.prefix(t.ns), from)
-	ws := &watchStream{s: s, w: w, res: t.res, table: wantsTable(r), include: q.Get("includeObject")}
+	ws := &watchStream{s: s, w: w, res: t.res, table: wantsTable(r), metadata: wantsMetadata(r), include: q.Get("includeObject")}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	// the client's request returns now, not at the first event
@@ -115,12 +115,14 @@ func objectKey(res *resource, obj runtime.Object) string {
 
 // watchStream writes a watch's events.
 type watchStream struct {
-	s       *Server
-	w       http.ResponseWriter
-	res     *resource
-	table   bool
-	include string
-	started bool // a Table's columns went with the first event
+	s     *Server
+	w     http.ResponseWriter
+	res   *resource
+	table bool
+	// metadata: objects go as PartialObjectMetadata
+	metadata bool
+	include  string
+	started  bool // a Table's columns went with the first event
 }
 
 // follow streams events; with have (a filtered watch), an object that
@@ -181,6 +183,12 @@ func (ws *watchStream) send(typ watch.EventType, obj runtime.Object) bool {
 		}
 		ws.started = true
 		payload = tbl
+	} else if ws.metadata {
+		pom, err := partialMetadata(obj)
+		if err != nil {
+			return ws.fail(apierrors.NewInternalError(err))
+		}
+		payload = pom
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
