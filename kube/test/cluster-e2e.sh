@@ -20,13 +20,22 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/cluster-up.sh"
 
+steps=
 for f in "$here"/e2e.d/*.sh; do
 	b=$(basename "$f")
-	run=
+	set -f # STEPS' patterns are matched against the names, not expanded
 	for p in ${STEPS:-*}; do
-		case $b in $p) run=1 ;; esac
+		case $b in $p)
+			steps="$steps $f"
+			break
+			;;
+		esac
 	done
-	[ -z "$run" ] || . "$f"
+	set +f
+done
+[ -n "$steps" ] || dump "no step matches STEPS=${STEPS:-*}"
+for f in $steps; do
+	. "$f"
 done
 
 say "ok: the 3-node demo passes (and a 4th node behind NAT)"
