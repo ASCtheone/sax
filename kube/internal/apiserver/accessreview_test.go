@@ -61,7 +61,7 @@ func TestSubjectAccessReview(t *testing.T) {
 	// a local review must ask about its own namespace
 	local := authzPath + "/namespaces/default/localsubjectaccessreviews"
 	m = expect(t, do(t, admin, http.MethodPost, local, map[string]any{"spec": map[string]any{"user": "system:node:n1", "groups": []any{"system:nodes"},
-		"resourceAttributes": map[string]any{"verb": "get", "resource": "configmaps", "namespace": "default"}}}), 201, "")
+		"resourceAttributes": map[string]any{"verb": "get", "resource": "services", "namespace": "default"}}}), 201, "")
 	if dig(m, "status", "allowed") != true {
 		t.Fatalf("local: %v", m["status"])
 	}

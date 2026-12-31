@@ -173,7 +173,7 @@ func rulesReview(ctx context.Context, s *Server, t target, obj runtime.Object) e
 	if r.Spec.Namespace == "" {
 		return apierrors.NewInvalid(t.res.gvk.GroupKind(), "", field.ErrorList{field.Required(field.NewPath("spec", "namespace"), "")})
 	}
-	authz, ok := s.authorizer.(*rbacAuthorizer)
+	authz, ok := rbacOf(s.authorizer)
 	if !ok {
 		r.Status = authorizationv1.SubjectRulesReviewStatus{Incomplete: true, EvaluationError: "the authorizer can't list rules",
 			ResourceRules: []authorizationv1.ResourceRule{}, NonResourceRules: []authorizationv1.NonResourceRule{}}

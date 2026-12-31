@@ -23,7 +23,10 @@ const reconcileAttempts = 3
 func (s *Server) reconcileBootstrapPolicy() error {
 	roles := clusterRoleStore{s: s, res: s.byGV[rbacv1.SchemeGroupVersion]["clusterroles"]}
 	for _, r := range rbac.ClusterRoles() {
-		o := reconciliation.ReconcileRoleOptions{Role: reconciliation.ClusterRoleRuleOwner{ClusterRole: &r}, Client: roles, Confirm: true}
+		o := reconciliation.ReconcileRoleOptions{Role: reconciliation.ClusterRoleRuleOwner{ClusterRole: &r}, Client: roles, Confirm: true,
+			// k5.10 narrowed the node role: a cluster from before loses
+			// what the Node authorizer now limits
+			RemoveExtraPermissions: r.Name == rbac.NodeRole}
 		if err := retryConflicts(func() error { _, err := o.Run(); return err }); err != nil {
 			return fmt.Errorf("rbac: reconcile clusterrole %s: %w", r.Name, err)
 		}
