@@ -44,6 +44,8 @@ type worker struct {
 	vm      bool
 	// mountErr is the last FailedMount event's message, not to repeat it
 	mountErr string
+	// hostNet: the pod is on the node's network, its IP the node's
+	hostNet bool
 }
 
 func newWorker(a *Agent, uid types.UID) *worker {
@@ -179,6 +181,7 @@ func (w *worker) step(ctx context.Context, p *corev1.Pod) error {
 // ensureSandbox starts the pod's sandbox, again (with every container) if
 // it stopped.
 func (w *worker) ensureSandbox(ctx context.Context, p *corev1.Pod) error {
+	w.hostNet = p.Spec.HostNetwork
 	if w.sandbox != nil && w.sandbox.state.Running {
 		return nil
 	}
@@ -200,6 +203,10 @@ func (w *worker) ensureSandbox(ctx context.Context, p *corev1.Pod) error {
 		sb.Ports = nil // the node's iptables publish them (startServices): by address and protocol
 	}
 	sb.NetworkMode = w.a.podNet
+	if p.Spec.HostNetwork {
+		// the node's network: its name, addresses and ports are the node's
+		sb.NetworkMode, sb.Hostname, sb.Domainname, sb.Ports = hostNetworkMode, "", "", nil
+	}
 	if w.vm {
 		sb = vmSandbox(sb, p) // the sandbox boots the pod's VM
 	}
@@ -373,6 +380,9 @@ func (w *worker) network() *run {
 // podIP is the pod's IP while its network is up.
 func (w *worker) podIP() string {
 	if r := w.network(); r != nil && r.state.Running {
+		if w.hostNet {
+			return w.a.hostIP()
+		}
 		return r.state.IP
 	}
 	return ""

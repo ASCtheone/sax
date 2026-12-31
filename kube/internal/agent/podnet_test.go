@@ -179,6 +179,26 @@ func TestPodNetwork(t *testing.T) {
 			t.Errorf("the engine publishes %v", s.Ports)
 		}
 	}
+	// a hostNetwork pod: on the node's network, with the node's address
+	hn2 := simple("hostnet", "app")
+	hn2.Spec.HostNetwork = true
+	e.create(hn2)
+	hostPod := e.waitPod("hostnet", "running", phase(corev1.PodRunning))
+	if hostPod.Status.PodIP == "" || hostPod.Status.PodIP != hostPod.Status.HostIP {
+		t.Errorf("hostNetwork pod IP %q, host %q", hostPod.Status.PodIP, hostPod.Status.HostIP)
+	}
+	var onHost int
+	for _, s := range e.engine.running(sandboxName) {
+		if s.NetworkMode == "host" {
+			onHost++
+			if s.Hostname != "" {
+				t.Errorf("a host network sandbox named %q", s.Hostname)
+			}
+		}
+	}
+	if onHost != 1 {
+		t.Errorf("%d sandboxes on the host network", onHost)
+	}
 }
 
 func TestPodNetworkDown(t *testing.T) {

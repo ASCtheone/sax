@@ -62,6 +62,9 @@ func volumeName(p *corev1.Pod, vol string) string {
 	return "k8s-" + string(p.UID) + "-" + vol
 }
 
+// hostNetworkMode is the engine's network mode for the node's network.
+const hostNetworkMode = "host"
+
 // sandboxSpec is the pod's sandbox: the pause container whose network the
 // containers join, with the pod's hostname and host ports.
 func sandboxSpec(p *corev1.Pod, image string, attempt int) ContainerSpec {

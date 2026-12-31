@@ -75,6 +75,7 @@ func (w *worker) containerStatus(p *corev1.Pod, c *corev1.Container, r *run, ini
 // status is the pod's status now.
 func (w *worker) status(p *corev1.Pod) corev1.PodStatus {
 	ip := w.a.hostIP()
+	w.hostNet = p.Spec.HostNetwork
 	st := corev1.PodStatus{QOSClass: p.Status.QOSClass, HostIP: ip, Conditions: nil}
 	if ip != "" {
 		st.HostIPs = []corev1.HostIP{{IP: ip}}

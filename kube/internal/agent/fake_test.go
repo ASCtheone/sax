@@ -129,6 +129,8 @@ func (f *fakeEngine) Start(_ context.Context, id string) error {
 	c.state.Created, c.state.Running, c.state.StartedAt = false, true, now
 	c.logs = append(c.logs, "started "+c.spec.Image, "attempt "+c.state.Labels[restartLabel])
 	switch {
+	case c.spec.NetworkMode == hostNetworkMode:
+		c.state.IP = ""
 	case c.spec.NetworkMode == "":
 		c.state.IP = fmt.Sprintf("10.88.0.%d", f.nextID)
 	case strings.HasPrefix(c.spec.NetworkMode, "container:"):
