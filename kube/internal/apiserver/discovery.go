@@ -1,8 +1,6 @@
 package apiserver
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"net/http"
 
 	autoscalingv1 "k8s.io/api/autoscaling/v1"
@@ -123,78 +121,4 @@ func (s *Server) resourceList(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	writeJSON(w, http.StatusOK, list)
-}
-
-// openAPIKey is gv's path in /openapi/v3: api/v1, apis/GROUP/VERSION.
-func openAPIKey(gv schema.GroupVersion) string {
-	if gv.Group == "" {
-		return "api/" + gv.Version
-	}
-	return "apis/" + gv.String()
-}
-
-// openAPIPaths is /openapi/v3: where each group version's document is.
-func (s *Server) openAPIPaths(w http.ResponseWriter, _ *http.Request) {
-	paths := map[string]any{}
-	for _, gv := range append([]schema.GroupVersion{corev1.SchemeGroupVersion}, s.allGroupVersions()...) {
-		sum := sha256.Sum256(s.openAPIDoc(gv))
-		paths[openAPIKey(gv)] = map[string]string{"serverRelativeURL": "/openapi/v3/" + openAPIKey(gv) + "?hash=" + hex.EncodeToString(sum[:8])}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"paths": paths})
-}
-
-// openAPI is one group version's document.
-func (s *Server) openAPI(w http.ResponseWriter, r *http.Request) {
-	gv := requestGV(r)
-	if !s.servesGV(gv) {
-		writeStatus(w, apierrors.NewNotFound(schema.GroupResource{Group: gv.Group}, ""))
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_, _ = w.Write(s.openAPIDoc(gv))
-}
-
-// openAPIDoc is gv's OpenAPI v3 document, as far as kubectl reads it:
-// each resource's create and patch operations, their kind and the
-// fieldValidation parameter, which tells kubectl the server validates
-// fields itself.
-func (s *Server) openAPIDoc(gv schema.GroupVersion) []byte {
-	paths, schemas := map[string]any{}, map[string]any{}
-	for _, r := range s.allResources() {
-		if r.gvk.GroupVersion() != gv {
-			continue
-		}
-		path := "/" + openAPIKey(gv) + "/" + r.plural
-		if r.namespaced {
-			path = "/" + openAPIKey(gv) + "/namespaces/{namespace}/" + r.plural
-		}
-		var params []map[string]any
-		for _, p := range []string{"dryRun", "fieldManager", "fieldValidation", "pretty"} {
-			params = append(params, map[string]any{"name": p, "in": "query", "schema": map[string]string{"type": "string"}, "uniqueItems": true})
-		}
-		op := func(id, action, code string) map[string]any {
-			return map[string]any{
-				"operationId":                     id + r.gvk.Kind,
-				"parameters":                      params,
-				"x-kubernetes-action":             action,
-				"x-kubernetes-group-version-kind": map[string]string{"group": r.gvk.Group, "version": r.gvk.Version, "kind": r.gvk.Kind},
-				"responses":                       map[string]any{code: map[string]string{"description": "OK"}},
-			}
-		}
-		// kubectl looks for fieldValidation on the patch operation
-		paths[path] = map[string]any{"post": op("create", "post", "201")}
-		paths[path+"/{name}"] = map[string]any{"patch": op("patch", "patch", "200")}
-		if r.custom != nil && r.custom.openAPI != nil {
-			schemas[openAPIName(r.gvk)] = r.custom.openAPI
-		}
-	}
-	doc := map[string]any{
-		"openapi": "3.0.0",
-		"info":    map[string]string{"title": "Kubernetes", "version": s.gitVersion()},
-		"paths":   paths,
-	}
-	if len(schemas) > 0 { // CRDs' schemas, for kubectl explain
-		doc["components"] = map[string]any{"schemas": schemas}
-	}
-	return mustJSON(doc)
 }

@@ -40,8 +40,8 @@ type customKind struct {
 	// terminating: the CRD is being deleted, so it takes no new objects
 	terminating bool
 	schema      *customSchema
-	// openAPI is the schema in /openapi/v3, for kubectl explain
-	openAPI map[string]any
+	// def is the CRD, which /openapi/v2 and /openapi/v3 are built from
+	def *apiextensionsv1.CustomResourceDefinition
 	// types convert its objects for server-side apply (nil: deduced)
 	types managedfields.TypeConverter
 }

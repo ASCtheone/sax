@@ -84,6 +84,11 @@ check 'configmap/app patched' kubectl -n demo patch cm app --type=json -p '[{"op
 check '{"b":"2","c":"3"}' kubectl -n demo get cm app -o 'jsonpath={.data}'
 check 'web    1' kubectl -n demo get cm -l tier=front
 check 'unknown field "bogus"' sh -c "printf 'apiVersion: v1\nkind: ConfigMap\nmetadata: {name: s, namespace: demo}\nbogus: 1\n' | kubectl apply -f - 2>&1 || true"
+# kubectl explain reads /openapi/v3: a built-in kind's nested fields
+check 'FIELD: containers <[]Container>' kubectl explain pod.spec.containers
+check 'imagePullPolicy	<string>' kubectl explain pod.spec.containers
+check 'GROUP:      apps' kubectl explain deployments.spec.strategy
+check 'ConfigMap holds configuration data' kubectl explain configmap
 check '(server dry run)' kubectl -n demo create cm dry --dry-run=server
 check 'not found' sh -c 'kubectl -n demo get cm dry 2>&1 || true'
 kubectl -n demo get cm -w --output-watch-events -o json >"$work/watch.txt" 2>&1 &
@@ -308,6 +313,12 @@ YAML
 check 'customresourcedefinition.apiextensions.k8s.io/widgets.example.com created' kubectl apply -f "$work/crd.yaml"
 check 'condition met' kubectl wait --for condition=established crd/widgets.example.com --timeout=30s
 check 'widgets.example.com' kubectl get crd
+# kubectl explain reads the CRD's schema from /openapi/v3 (and /openapi/v2
+# carries it), and --validate=strict has the server refuse unknown fields
+eventually 'FIELD: spec <Object>' kubectl explain widgets.spec
+check 'replicas	<integer>' kubectl explain widgets.spec
+check 'com.example.v1.Widget' sh -c "kubectl get --raw /openapi/v2 | grep -o com.example.v1.Widget | head -1"
+check 'unknown field "spec.bogus"' sh -c "printf 'apiVersion: example.com/v1\nkind: Widget\nmetadata: {name: strict}\nspec: {bogus: 1}\n' | kubectl -n demo apply --validate=strict -f - 2>&1 || true"
 cat >"$work/widget.yaml" <<'YAML'
 apiVersion: example.com/v1
 kind: Widget
@@ -357,6 +368,7 @@ check 'deployment.apps/ssa-web serverside-applied' kubectl apply --server-side -
 eventually 'status' kubectl -n demo get deploy ssa-web -o 'jsonpath={.metadata.managedFields[*].subresource}'
 check 'customresourcedefinition.apiextensions.k8s.io "widgets.example.com" deleted' kubectl delete crd widgets.example.com
 check 'NotFound' sh -c 'kubectl -n demo get widgets 2>&1 || true'
+eventually 'gone' sh -c 'kubectl get --raw /openapi/v3 | grep -q example.com && echo there || echo gone'
 # a ValidatingAdmissionPolicy and its binding refuse a deployment of
 # more than 5 replicas
 cat >"$work/vap.yaml" <<'YAML'
